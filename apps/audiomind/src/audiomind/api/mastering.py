@@ -426,6 +426,12 @@ async def _process_preset_on_demand(
         settings.output_dir / f"{session_id}_{preset_id}_mastered.wav"
     ).resolve()
 
+    # Epoch: the session generation at ACCEPT time. A reset bumps
+    # ``master_epoch``; any stale in-flight job aborts on the guard inside
+    # ``_run_preset_job`` (anti-resurrection): a reset can never be
+    # overwritten by a job that was already accepted.
+    accept_epoch = session.master_epoch
+
     def _job() -> None:
         with demo_guard.gate():
             _run_preset_job(
@@ -434,10 +440,26 @@ async def _process_preset_on_demand(
                 params=params,
                 preset_id=preset_id,
                 output_path=output_path,
+                accept_epoch=accept_epoch,
             )
 
     # CASE 1 / CASE 3 — create or join the shared flight future.
-    future = demo_guard.get_or_create_flight(session_id, preset_id, _job)
+    if not demo_guard.demo_budget_available():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Demo: presupuesto de procesamiento agotado; "
+                "inténtalo de nuevo en unos minutos."
+            ),
+        )
+
+    # Create or join the shared flight future. Demo slot booking happens
+    # ATOMICALLY inside ``get_or_create_flight`` for the creating caller
+    # (joined single-flight requests never book): the slot is consumed when
+    # the real pipeline runs and released on a pre-DSP epoch-guard abort.
+    future, _created = demo_guard.get_or_create_flight(
+        session_id, preset_id, _job, accept_epoch
+    )
     try:
         await asyncio.wrap_future(future)
     except Exception as e:
@@ -459,15 +481,29 @@ def _run_preset_job(
     params: MasteringParameters,
     preset_id: str,
     output_path: Path,
+    accept_epoch: int,
 ) -> None:
     """Heavy DSP + bookkeeping for one preset (runs in a gated pool thread).
 
     Analysis is produced here when the upload-time background analysis is
     missing (the engine tolerates ``analysis_result=None`` with safe
     defaults, mirroring the legacy /process path).
+
+    Anti-resurrection guard: ``accept_epoch`` is the session generation at
+    accept time. If the session was RESET meanwhile (``master_epoch`` was
+    bumped), this stale closure aborts BEFORE the pipeline — no DSP runs
+    and the reserved demo slot is released — and again AFTER it, so a
+    reset can never be overwritten by a job that was already running.
     """
+    if session.master_epoch != accept_epoch:
+        # Stale job: a reset already reverted this session while the job
+        # was queued. Abort before any DSP; release the booked demo slot.
+        demo_guard.release_dsp_reservation()
+        return
+
     # Meter: this is the ONLY place the heavy pipeline runs, so the count
-    # is the authoritative "DSP executions" evidence for demo validation.
+    # is the authoritative "DSP executions" evidence for demo validation
+    # (it consumes the demo slot reserved at accept time).
     demo_guard.record_dsp_execution()
     if session.analysis is None and session.status != ProcessingStatus.ANALYZING:
         try:
@@ -531,6 +567,13 @@ def _run_preset_job(
                 validation = ValidationReport(**verdict)
         except Exception:
             validation = None
+
+        if session.master_epoch != accept_epoch:
+            # A reset landed while the pipeline was running: never let a
+            # stale job resurrect mastered state. The rendered WAV stays on
+            # disk but UNTRACKED (mirrors reset semantics); session state
+            # is not touched and must not be saved below.
+            return
 
         entry.output_path = str(output_path)
         entry.master_result = master_result
@@ -729,6 +772,10 @@ async def process_session(
 
     def _run_processing():
         """CPU-bound work executed in a thread so the event loop stays free."""
+        # Anti-resurrection: the event loop is free while this runs, so a
+        # reset may interleave; if it did, the epoch bump means this stale
+        # result must never be applied to the session.
+        accept_epoch = session.master_epoch
         with demo_guard.gate():
             result = process_audio(
                 input_path=session.original_path,
@@ -737,6 +784,8 @@ async def process_session(
                 analysis_result=session.analysis,
                 progress_cb=update_progress,
             )
+            if session.master_epoch != accept_epoch:
+                return  # reset landed mid-run: discard the result entirely
             session.mastered_path = result["output_path"]
 
             # ── Layer 2 gate: validate against the active preset, with at
@@ -1020,6 +1069,13 @@ async def reset_session_master(session_id: str) -> SessionData:
     session.reference_filename = None
     session.reference_comparison = None
     session.preset_masters = {}
+
+    # Anti-resurrection token: bump the session generation so any
+    # background master job accepted BEFORE this reset aborts on its epoch
+    # guard (pre-DSP: no DSP runs, slot released; post-DSP: output stays on
+    # disk untracked). A reset can never be overwritten by stale work.
+    session.master_epoch += 1
+
     session.status = ProcessingStatus.UPLOADED
     session.progress = 0.0
     session.error = None

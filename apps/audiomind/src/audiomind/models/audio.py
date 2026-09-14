@@ -589,7 +589,7 @@ class MasteringReport(BaseModel):
         lra: Approximate Loudness Range (EBU 3342-style) in LU.
         crest_factor_db: Measured crest factor of the delivered file.
         target_lufs: The ACTUAL loudness target used (None = none applied).
-        warnings: Input QC / delivery warnings, in Spanish (Rioplatense).
+        warnings: Input QC / delivery warnings, in Spanish (neutral Latin American).
     """
 
     input_sr: int | None = None
@@ -732,6 +732,12 @@ class SessionData(BaseModel):
     # stays the legacy "last processed / currently selected" pointer and is
     # kept in sync on every successful preset process.
     preset_masters: dict[str, PresetMasterEntry] = Field(default_factory=dict)
+    # Monotonic per-session generation token, bumped by every reset.
+    # Background master jobs capture it at ACCEPT time and refuse to apply
+    # their output when it changed (anti-resurrection: a reset must never
+    # be overwritten by a job that was already running). Persisted so a
+    # restarted backend keeps the same semantics for restored sessions.
+    master_epoch: int = 0
 
 
 class BeatData(BaseModel):

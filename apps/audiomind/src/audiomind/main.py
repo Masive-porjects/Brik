@@ -77,9 +77,10 @@ async def demo_stats():
     """Read-only demo validation meter (no secrets, no mutation).
 
     Reports the number of heavy-DSP pipeline executions since process
-    start (cache hits never increment it) plus live session state, so
-    local validation can prove "DSP executions = 0 after upload" and
-    "N DSP for N distinct preset requests" over the real HTTP path.
+    start (cache hits never increment it) plus the pending (accepted but
+    not yet executed) reservation count and live session state, so local
+    validation can prove "DSP executions = 0 after upload" and "N DSP for
+    N distinct preset requests" over the real HTTP path.
     """
     from audiomind.api.upload import sessions
 
@@ -91,5 +92,6 @@ async def demo_stats():
         "max_file_size_mb": settings.max_file_size_mb,
         "session_ttl_minutes": settings.session_ttl_minutes,
         "dsp_executions": demo_guard.dsp_execution_count(),
+        "dsp_reserved": demo_guard.dsp_reserved_count(),
         "active_sessions": len(sessions),
     }

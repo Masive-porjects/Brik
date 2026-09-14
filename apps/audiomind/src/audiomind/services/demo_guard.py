@@ -26,14 +26,30 @@ from pathlib import Path
 
 from audiomind.config import settings
 
-_lock = threading.Lock()
-_flights: dict[tuple[str, str], Future[None]] = {}
+_lock = threading.RLock()
+# Reentrant on purpose: ``get_or_create_flight`` books the demo slot
+# (``reserve_dsp_slot``) INSIDE its own critical section so a fast pool
+# worker can never consume a reservation (``record_dsp_execution``) before
+# it exists — both functions acquire the same lock, and the submitting
+# thread holds it until after the booking.
+# Flight values are (future, session_epoch_at_accept): a flight created
+# under a STALE session epoch (the session was reset while the job was
+# queued/running) is replaced by the next request — its own epoch guard
+# aborts the old closure before any DSP runs (see mastering.py).
+_flights: dict[tuple[str, str], tuple[Future[None], int]] = {}
 
 # Heavy-DSP execution counter: incremented ONLY where the real pipeline
 # runs (mastering._run_preset_job). Cache hits, pre-built copies, and
 # pre-render-cache copies never call it, so it is the authoritative
 # "DSP executions" meter for demo validation over the real HTTP path.
 _dsp_executions: int = 0
+
+# Demo DSP budget: accepted-but-not-yet-executed background jobs/tracks.
+# A NEW job reserves one slot at 202-accept time; the slot is consumed by
+# ``record_dsp_execution`` (preset jobs) or released at DSP start / on an
+# early epoch-guard abort (legacy + album jobs). Deduplicated single-flight
+# requests never reserve. Exposed read-only via ``/api/demo/stats``.
+_dsp_reserved: int = 0
 
 _gate = threading.BoundedSemaphore(max(1, settings.max_concurrent_dsp))
 
@@ -56,31 +72,57 @@ class DemoDurationError(Exception):
 
 
 def get_or_create_flight(
-    session_id: str, preset_id: str, job_fn: Callable[[], None]
-) -> Future[None]:
-    """Return the in-flight Future for (session, preset), creating it once.
+    session_id: str,
+    preset_id: str,
+    job_fn: Callable[[], None],
+    epoch: int = 0,
+) -> tuple[Future[None], bool]:
+    """Return ``(future, created)`` for ``(session, preset)`` — single-flight.
+
+    ``created`` is True ONLY for the caller that actually submitted the job
+    (it must reserve the demo DSP slot exactly once); concurrent callers
+    join the SAME future with ``created=False`` and must NOT reserve again.
+
+    A flight still registered under a STALE ``epoch`` — the session was
+    reset while its job was queued/running — is replaced by this call: the
+    old closure aborts itself on the epoch guard before any DSP runs.
+
+    Creating a flight books ONE demo DSP slot atomically (inside the same
+    critical section that submits the job), so the job can never record an
+    execution without a reservation to consume. The slot is consumed when
+    the pipeline really runs (`record_dsp_execution`) and released on an
+    early pre-DSP abort (`release_dsp_reservation`).
 
     The map is read AND written under ``_lock``, so concurrent ``/process``
     calls racing for the same key share one Future and one DSP job. The key
     is removed in the Future's done callback.
-
-    ``job_fn`` is submitted to ``DSP_THREAD_POOL`` only when no Future
-    exists yet.
     """
     with _lock:
         existing = _flights.get((session_id, preset_id))
-        if existing is not None:
-            return existing
+        if existing is not None and existing[1] == epoch:
+            return existing[0], False
         future = DSP_THREAD_POOL.submit(job_fn)
-        _flights[(session_id, preset_id)] = future
-    future.add_done_callback(lambda _f: _pop_flight(session_id, preset_id))
-    return future
+        # Book the demo slot in the SAME critical section as the submit:
+        # the pool worker may start ``job_fn`` immediately, and its
+        # ``record_dsp_execution`` also takes ``_lock`` — so it cannot
+        # consume the slot before this reservation exists (a job that
+        # recorded before reserving would leak an unbalanced slot).
+        reserve_dsp_slot()
+        _flights[(session_id, preset_id)] = (future, epoch)
+    future.add_done_callback(lambda _f: _pop_flight(session_id, preset_id, future))
+    return future, True
 
 
-def _pop_flight(session_id: str, preset_id: str) -> None:
-    """Remove a finished flight key (called from the Future callback)."""
+def _pop_flight(session_id: str, preset_id: str, future: Future[None]) -> None:
+    """Remove a finished flight key, but ONLY when it is still the SAME future.
+
+    Identity check: a replaced (stale-epoch) flight never pops the newer
+    entry registered under the same key.
+    """
     with _lock:
-        _flights.pop((session_id, preset_id), None)
+        entry = _flights.get((session_id, preset_id))
+        if entry is not None and entry[0] is future:
+            _flights.pop((session_id, preset_id), None)
 
 
 def clear_flights() -> None:
@@ -116,22 +158,68 @@ def reset_gate() -> None:
 
 
 def record_dsp_execution() -> None:
-    """Count one real heavy-DSP pipeline run (called by the job itself)."""
-    global _dsp_executions
+    """Count one real heavy-DSP pipeline run (called by the job itself).
+
+    Consumes one demo budget reservation: every accepted NEW job reserved
+    exactly one slot, and reaching the real pipeline means the slot is
+    used. ``max(0, ...)`` keeps the counter sane if a caller ever
+    over-releases.
+    """
+    global _dsp_executions, _dsp_reserved
     with _lock:
         _dsp_executions += 1
+        _dsp_reserved = max(0, _dsp_reserved - 1)
+
+
+def reserve_dsp_slot() -> None:
+    """Book ONE demo DSP slot for a NEW accepted background job.
+
+    Called only by the route that created a flight (``created=True``);
+    joined single-flight requests never call it. The slot is consumed when
+    the real pipeline runs (``record_dsp_execution``) and released on early
+    aborts (epoch guard, see mastering.py).
+    """
+    global _dsp_reserved
+    with _lock:
+        _dsp_reserved += 1
+
+
+def release_dsp_reservation(count: int = 1) -> None:
+    """Return reserved slots that will never reach the DSP pipeline."""
+    global _dsp_reserved
+    with _lock:
+        _dsp_reserved = max(0, _dsp_reserved - count)
+
+
+def dsp_reserved_count() -> int:
+    """Accepted-but-not-yet-executed DSP slots (pending demo budget)."""
+    with _lock:
+        return _dsp_reserved
+
+
+def demo_budget_available() -> bool:
+    """Demo budget gate checked before accepting a NEW background job.
+
+    The demo enforces hard limits only on duration, file size and DSP
+    concurrency (all validated before this call); there is no configured
+    cap on TOTAL DSP executions, so this is trivially True today. A future
+    cap can live here without touching any call site.
+    """
+    return True
 
 
 def dsp_execution_count() -> int:
     """Current total of DSP pipelines executed since process start."""
-    return _dsp_executions
+    with _lock:
+        return _dsp_executions
 
 
 def reset_dsp_count() -> None:
-    """Forget the counter (tests / benchmark reset)."""
-    global _dsp_executions
+    """Reset the execution AND reservation counters (benchmarks/tests)."""
+    global _dsp_executions, _dsp_reserved
     with _lock:
         _dsp_executions = 0
+        _dsp_reserved = 0
 
 
 # ── Demo duration probe / message ─────────────────────────────────────
