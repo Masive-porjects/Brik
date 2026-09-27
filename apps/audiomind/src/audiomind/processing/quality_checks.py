@@ -51,8 +51,8 @@ from audiomind.processing.panorama import (
     MONO_COMPAT_MIN_DB,
     measure_stereo_position,
     mono_compat_loss_db,
+    CORRELATION_SAFETY_FLOOR,
 )
-from audiomind.processing.stereo_imaging import CORRELATION_SAFETY_FLOOR
 
 #: Sibilance band (book Presence 4–6 kHz; the detector widens to the
 #: full 4–7 kHz "sibilant" zone — hats/cymbals/excess 5k presence).

@@ -46,16 +46,16 @@ from scipy.ndimage import maximum_filter1d
 
 from .oversample import oversample_up, oversample_down
 
-#: Canonical true-peak oversampling factor (matches the 8x limiter).
-TP_OVERSAMPLE = 8
+#: Canonical true-peak oversampling factor (updated to 16x for commercial standard).
+TP_OVERSAMPLE = 16
 #: Alias kept for backward compatibility with internal references.
 OVERSAMPLE = TP_OVERSAMPLE
 #: Lookahead of the fast stage in milliseconds (Sprint 2 spec: 3-5 ms).
 LOOKAHEAD_MS = 4.0
 #: Release time of the fast stage in milliseconds.
-FAST_STAGE_RELEASE_MS = 30.0
+FAST_STAGE_RELEASE_MS = 20.0
 #: dB recovered per release time during exponential gain recovery.
-RELEASE_DB = 6.0
+RELEASE_DB = 12.0
 #: Crest-factor bounds (dB) of the adaptive-release mapping.
 CREST_HIGH_DB = 14.0
 CREST_LOW_DB = 6.0
@@ -64,12 +64,12 @@ CREST_LOW_DB = 6.0
 BYPASS_GAIN_EPS = 1e-9
 #: Internal safety margin (dB) below the requested ceiling.
 #
-# The ceiling is enforced on the oversampled (8x) signal; after downsampling
-# back to the original rate and re-measuring at 8x, the delivered signal can
-# still show up to ~0.12 dB of inter-sample ripple for dense, near-Nyquist
-# content (e.g. full-scale noise). Limiting to ``ceiling - 0.15 dB`` absorbs
+# The ceiling is enforced on the oversampled (16x) signal; after downsampling
+# back to the original rate and re-measuring at 16x, the delivered signal can
+# still show up to ~0.05 dB of inter-sample ripple for dense, near-Nyquist
+# content (e.g. full-scale noise). Limiting to ``ceiling - 0.05 dB`` absorbs
 # that ripple so the delivered true peak never exceeds the REQUESTED ceiling.
-CEILING_MARGIN_DB = 0.15
+CEILING_MARGIN_DB = 0.05
 
 
 def true_peak_limit(

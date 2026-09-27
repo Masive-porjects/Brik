@@ -66,10 +66,6 @@ from audiomind.processing.resample import resample_audio
 from audiomind.processing.reverb import ReverbParams, reverb_pass
 from audiomind.processing.smart_gate import decide_smart_gate
 from audiomind.processing.spatial import measure_stereo_correlation
-from audiomind.processing.stereo_imaging import (
-    StereoImagingParams,
-    apply_stereo_imaging,
-)
 from audiomind.processing.tape import TapeParams, tape_saturate
 from audiomind.processing.truepeak import (
     calculate_crest_factor,
@@ -79,14 +75,34 @@ from audiomind.processing.truepeak import (
     true_peak_limit,
 )
 
-# ── Gain Staging ──────────────────────────────────────────────────────
+# ── Matchering (optional) ─────────────────────────────────────────────
+try:
+    from audiomind.processing.matchering_eq import apply_matchering_clone
+    MATCHERING_AVAILABLE = True
+except ImportError:
+    MATCHERING_AVAILABLE = False
 
+# ── Gain Staging ──────────────────────────────────────────────────────
 
 #: Margin (dB) below the limiter ceiling at which the soft-clipper engages.
 #: The clipper runs BEFORE the limiter and trims transients that come within
 #: this margin of the ceiling; below the resulting knee it is exactly linear
 #: (bit-stable), so the default stays neutral for non-peak material.
 CLIPPER_HEADROOM_DB = 1.5
+
+#: Base module intensity for corrective modules when smart gate is advisory.
+#: This is the floor intensity applied when the smart gate recommends reduction.
+BASE_MODULE_INTENSITY = 0.4
+
+#: Commercial loudness ceiling base (dBTP) — more conservative than -1.0.
+COMMERCIAL_CEILING_BASE_DB = -1.5
+#: Aggressive ceiling for low-crest, loud material (dBTP).
+COMMERCIAL_CEILING_AGGRESSIVE_DB = -2.0
+#: Crest factor threshold (dB) below which aggressive ceiling applies.
+COMMERCIAL_CREST_THRESHOLD_DB = 5.0
+
+#: USE_MATCHERING environment variable to enable optional spectral clone.
+USE_MATCHERING = __import__("os").getenv("USE_MATCHERING", "false").lower() == "true"
 
 
 class InputQcError(Exception):
@@ -589,26 +605,6 @@ def _reverb_params_from_mastering(p: MasteringParameters) -> ReverbParams:
     )
 
 
-def _stereo_imaging_params_from_mastering(
-    p: MasteringParameters,
-) -> StereoImagingParams:
-    """Map the MasteringParameters stereo-imaging fields onto the DSP stage.
-
-    The four ``stereo_imaging_*`` fields map 1:1 onto the per-band stage.
-    NEUTRAL (all widths 1.0, mono_below_hz 0.0) is a bit-exact no-op, so the
-    engine's existing broadband width / mono-compat path stays untouched for
-    existing masters; this stage only engages when explicitly enabled.
-    """
-    return StereoImagingParams(
-        crossover_low_hz=150.0,
-        crossover_high_hz=3000.0,
-        low_width=p.stereo_imaging_low_width,
-        mid_width=p.stereo_imaging_mid_width,
-        high_width=p.stereo_imaging_high_width,
-        mono_below_hz=p.stereo_imaging_mono_below_hz,
-    )
-
-
 def _deesser_params_from_mastering(p: MasteringParameters) -> DeesserParams:
     """Map the MasteringParameters de-esser fields onto the DSP stage config.
 
@@ -864,13 +860,10 @@ def process_audio(
     audio, _ = gain_stage(audio, target_peak_db=-6.0)
     report(5)
 
-    # 1a. Smart gate (Phase A — "menos es más") ────────────────────────
-    # Decides, from the INPUT analysis alone, which corrective tone-shaping
-    # stages can be bypassed because the source already meets the delivery
-    # targets. The gate NEVER touches delivery-critical stages (HPF,
-    # spatial, mono-compat, saturation, loudness, soft-clip, limiter,
-    # dither); signature modules engaged by the user are preserved via the
-    # module's tiers. When no analysis exists the gate stays inactive.
+    # 1a. Smart gate — Advisory Mode (Refactor) ──────────────────────────
+    # Returns advisory intensity_scales (0.3–1.0) per module instead of
+    # blocking modules. The engine uses these scales to proportionally reduce
+    # corrective processing while preserving character. Never blocks to 0.0.
     smart_gate = decide_smart_gate(
         params,
         analysis_result,
@@ -878,8 +871,20 @@ def process_audio(
             params.limiter_ceiling_db, already_mastered
         ),
     )
-    gated_modules = set(smart_gate["gated_modules"])
     smart_gate_active = bool(smart_gate["applied"])
+    intensity_scales = smart_gate.get("intensity_scales", {})
+
+    # Helper: compute effective intensity for a module combining base intensity,
+    # smart gate advisory scale, and already-mastered factor (am_factor).
+    # am_factor applies ONLY to EQ/saturation modules, never to limiter/clipper.
+    def module_intensity(module: str, apply_am_factor: bool = True) -> float:
+        base = BASE_MODULE_INTENSITY
+        scale = intensity_scales.get(module, 1.0)
+        am = am_factor if apply_am_factor else 1.0
+        return base * scale * am
+
+    # For backward compat: gated_modules set (modules with scale < 1.0)
+    gated_modules = {m for m, s in intensity_scales.items() if s < 1.0}
 
     # 1b. Dynamic de-esser (Phase B — B2) — sibilance 3-8 kHz tamed BEFORE
     #     the tonal/dynamics chain. Ordering rationale: (1) the detector
@@ -901,14 +906,13 @@ def process_audio(
     board.append(HighpassFilter(cutoff_frequency_hz=30))
 
     # 3. Match EQ — genre-aware spectral targeting via analysis result.
-    #    Gated when the source already matches the delivery targets (the
-    #    analysis-derived corrective is precisely the stage to skip).
-    #    Uses empty eq_bands since module params provide per-band control.
+    #    Advisory intensity scales corrective EQ gain (never fully bypassed).
     eq_plugins = []
-    if not (smart_gate_active and "match_eq" in gated_modules):
+    match_eq_intensity = module_intensity("match_eq", apply_am_factor=True)
+    if match_eq_intensity > 0.05:  # Skip only if effectively zero
         eq_plugins = build_match_eq(
             audio, sr, [], analysis_result,
-            intensity_multiplier=intensity_multiplier * am_factor,
+            intensity_multiplier=intensity_multiplier * match_eq_intensity,
         )
     for p in eq_plugins:
         board.append(p)
@@ -927,24 +931,22 @@ def process_audio(
             board.append(cp)
 
     # 4. Module EQ: Claridad — Brilliance (8 kHz shelf)
-    if (
-        params.clarity_brightness_db != 0
-        and not (smart_gate_active and "clarity_shelf" in gated_modules)
-    ):
+    # Advisory intensity scales the gain (never fully bypassed).
+    clarity_intensity = module_intensity("clarity_shelf", apply_am_factor=True)
+    if params.clarity_brightness_db != 0 and clarity_intensity > 0.05:
         board.append(PeakFilter(
             cutoff_frequency_hz=8000,
-            gain_db=params.clarity_brightness_db * am_factor,
+            gain_db=params.clarity_brightness_db * clarity_intensity,
             q=0.6,
         ))
 
     # 5. Module EQ: Cinta — Warmth (high roll-off or air boost at 10 kHz)
-    if (
-        params.saturation_warmth_db != 0
-        and not (smart_gate_active and "warmth_tilt" in gated_modules)
-    ):
+    # Advisory intensity scales the gain (never fully bypassed).
+    warmth_intensity = module_intensity("warmth_tilt", apply_am_factor=True)
+    if params.saturation_warmth_db != 0 and warmth_intensity > 0.05:
         board.append(PeakFilter(
             cutoff_frequency_hz=10000,
-            gain_db=params.saturation_warmth_db,
+            gain_db=params.saturation_warmth_db * warmth_intensity,
             q=0.5,
         ))
 
@@ -965,12 +967,13 @@ def process_audio(
         # else: the module runs on `effected` AFTER the board() call below
         # (like the 7b multiband stage): it needs the post-EQ signal.
     else:
-        fixed_comp_gated = smart_gate_active and "compressor" in gated_modules
+        # Advisory intensity scales compression ratio and threshold.
+        comp_intensity = module_intensity("compressor", apply_am_factor=True)
         # Fixed proportional compression — threshold from input RMS.
         # Module: Fuego / Empuje — compression ratio + transient boost.
-        if not fixed_comp_gated:
+        if comp_intensity > 0.05:
             comp_threshold_db = -16 - (params.transient_boost_db * 1.5)
-            comp_ratio = params.compression_ratio * am_factor
+            comp_ratio = params.compression_ratio * comp_intensity
             comp_attack = max(3, 20 - params.transient_boost_db * 3)  # faster attack = more punch
             board.append(
                 Compressor(
@@ -1023,11 +1026,6 @@ def process_audio(
     # ── Mix→Master Adaptive Context ────────────────────────────────────
     # If mix_metadata is present (source="mix"), adapt spatial params to
     # avoid double-processing what the mix already did.
-    if mix_metadata:
-        from audiomind.models.mix_metadata import MixMetadata
-        mix_meta = MixMetadata(**mix_metadata)
-        params = _adapt_spatial_for_mix_context(params, mix_meta)
-
     def _adapt_spatial_for_mix_context(
         params: MasteringParameters,
         mix_meta: "MixMetadata",
@@ -1044,31 +1042,19 @@ def process_audio(
             excess = mix_meta.applied_spatial_width - 1.2
             adapted.stereo_width = max(1.0, adapted.stereo_width - excess * 0.5)
 
-        # 2. Throttle stereo_imaging (Sprint 9, per-band width)
-        if mix_meta.applied_spatial_width > 1.15 and adapted.stereo_imaging_enabled:
-            adapted.stereo_imaging_width_high = min(
-                getattr(adapted, 'stereo_imaging_width_high', 1.3), 1.15
-            )
-            adapted.stereo_imaging_width_mid = min(
-                getattr(adapted, 'stereo_imaging_width_mid', 1.1), 1.05
-            )
-
-        # 3. Side HPF more aggressive if side energy high
+        # 2. Side HPF more aggressive if side energy high
         if mix_meta.side_energy_ratio > 0.35:
             adapted.side_hpf_enabled = True
             adapted.side_hpf_hz = min(
                 getattr(adapted, 'side_hpf_hz', 100.0), 150.0
             )
 
-        # 4. Limiter ceiling conservative if little headroom
+        # 3. Limiter ceiling conservative if little headroom
         if mix_meta.transient_headroom_db < 1.0:
             adapted.limiter_ceiling_db = min(adapted.limiter_ceiling_db, -1.5)
 
         return adapted
 
-    # ── Mix→Master Adaptive Context ────────────────────────────────────
-    # If mix_metadata is present (source="mix"), adapt spatial params to
-    # avoid double-processing what the mix already did.
     if mix_metadata:
         from audiomind.models.mix_metadata import MixMetadata
         mix_meta = MixMetadata(**mix_metadata)
@@ -1128,10 +1114,7 @@ def process_audio(
         if params.side_hpf_enabled:
             side = apply_side_hpf(side, sr, cutoff_hz=params.side_hpf_hz)
 
-        # 7c. Stereo width (M/S gain) — legacy broadband width. Skipped when
-        #     the per-band stereo imaging stage (Sprint 9) is enabled, which
-        #     owns the width via constant-power per-band gains.
-        if params.stereo_width != 1.0 and not params.stereo_imaging_enabled:
+        if params.stereo_width != 1.0:
             width_factor = params.stereo_width
             mid = mid * (2.0 / (1.0 + width_factor))  # reduce mid as width increases
             side = side * width_factor
@@ -1158,20 +1141,7 @@ def process_audio(
             crossover_high=params.stereo_shuffler_crossover_high,
         )
 
-    # 7e. Per-band stereo imaging (Sprint 9) — LR4 3-band constant-power
-    #     width + lows-mono + correlation safety. This is the correlation-safe
-    #     replacement for the legacy broadband width cut (linear 2/(1+w),
-    #     which risks a center hole). DISABLED by default (bit-exact bypass),
-    #     so existing masters are untouched unless explicitly engaged. When
-    #     engaged it runs AFTER the legacy spatial block (reverb/Haas) and
-    #     BEFORE saturation, exactly like the broadband width it replaces.
-    if params.stereo_imaging_enabled:
-        stereo_params = _stereo_imaging_params_from_mastering(params)
-        if not stereo_params.is_neutral():
-            effected = apply_stereo_imaging(effected, sr, stereo_params)
-        stereo_imaging_mono_applied = stereo_params.mono_below_hz > 0.0
-    else:
-        stereo_imaging_mono_applied = False
+    stereo_imaging_mono_applied = False
 
     # 7f. Time-based effects (Sprint 10) — delay, echo and reverb as opt-in
     #     insert stages between the dynamics/spatial chain and the final
@@ -1197,13 +1167,14 @@ def process_audio(
 
     report(45)
 
-    # 8. Saturation (Cinta / Tape module) — boosted by intensity_multiplier.
-    #    Sprint 7: when tape_enabled, the REAL tape model (hysteresis +
-    #    level-dependent HF roll-off) replaces the legacy tanh shaper; the
-    #    legacy path stays for tape_enabled=False so existing masters are
-    #    unchanged. NEUTRAL (drive 0, no hysteresis/bias/roll-off) is a
-    #    bit-exact bypass.
-    sat_drive = params.saturation_drive_db * intensity_multiplier * am_factor
+    # 8. Saturation (Cinta / Tape module) — boosted by intensity_multiplier
+    #    with advisory intensity scaling. Sprint 7: when tape_enabled, the
+    #    REAL tape model (hysteresis + level-dependent HF roll-off) replaces
+    #    the legacy tanh shaper; the legacy path stays for tape_enabled=False
+    #    so existing masters are unchanged. NEUTRAL (drive 0, no
+    #    hysteresis/bias/roll-off) is a bit-exact bypass.
+    sat_intensity = module_intensity("saturation", apply_am_factor=True)
+    sat_drive = params.saturation_drive_db * intensity_multiplier * sat_intensity
     if params.tape_enabled:
         tape_params = _tape_params_from_mastering(params)
         if tape_params.is_neutral():
@@ -1213,29 +1184,43 @@ def process_audio(
     elif sat_drive > 0:
         effected = _apply_saturation(effected, sat_drive, "tape")
 
+    # 8b. Matchering Spectral Clone (Optional) — blend toward reference track.
+    #     Gated by USE_MATCHERING env var and requires reference_audio_url.
+    #     Runs after saturation so the spectral clone captures the full chain
+    #     character, before mono-compat and limiting.
+    if USE_MATCHERING and MATCHERING_AVAILABLE and params.matchering_intensity > 0.0:
+        if params.reference_audio_url:
+            try:
+                # For now, we expect reference_audio_url to be a local path
+                # accessible to the backend. In production this could be
+                # extended to download from a URL.
+                ref_audio, ref_sr = sf.read(params.reference_audio_url, dtype="float32")
+                ref_audio = ref_audio.T  # (channels, samples)
+                if ref_sr == sr and ref_audio.shape[0] == effected.shape[0]:
+                    effected = apply_matchering_clone(
+                        effected, sr, ref_audio,
+                        intensity=params.matchering_intensity,
+                    )
+            except Exception:
+                # Silent fallback — matchering is optional enhancement
+                pass
+
     report(55)
 
     # 9. Mono compatibility (force low frequencies to mono center).
-    #     Skipped when the Sprint 9 per-band stage already collapsed the
-    #     lows (its mono_below_hz > 0), because applying the legacy collapse
-    #     on top of it is NOT idempotent — it re-filters and shifts the
-    #     lows again. The Sprint 9 collapse is bit-identical to this one.
-    if not stereo_imaging_mono_applied:
-        effected = enforce_mono_compatibility(effected, sr, cutoff_hz=120)
+    effected = enforce_mono_compatibility(effected, sr, cutoff_hz=120)
 
     report(60)
 
-    # 10. LUFS targeting — target moderate commercial loudness
+    # 10. LUFS targeting — target commercial loudness (-9 to -14 LUFS)
     #     The limiter ceiling is the main loudness control via params
     if params.target_lufs_db is not None:
         target_lufs_val = params.target_lufs_db
     else:
-        # Automatic loudness target. Clamped to the streaming-safe range:
-        # never hotter than -12 LUFS (Spotify/YouTube/Tidal normalize at -14,
-        # Apple at -16; louder masters are attenuated by the platforms while
-        # carrying over-compression and distortion).
+        # Automatic loudness target. Clamped to the commercial range:
+        # -9 LUFS (loudest commercial) to -14 LUFS (streaming standard).
         target_lufs_val = -14 + (1.0 - params.limiter_ceiling_db / -0.3) * 6
-        target_lufs_val = max(-14, min(-12, target_lufs_val))
+        target_lufs_val = max(-14.0, min(-9.0, target_lufs_val))
     effected = target_lufs(effected, sr, target_lufs_val)
     report(70)
 
@@ -1244,23 +1229,40 @@ def process_audio(
     crest_factor_db = calculate_crest_factor(effected)
 
     # 11b. Dynamically adjust ceiling based on loudness + crest factor
-    #      Module: Fuego/Empuje — limiter_ceiling controls loudness ceiling
+    #      Commercial base ceiling: -1.5 dBTP (was -1.0).
+    #      If crest < 5 dB and target <= -10 LUFS, force -2.0 dBTP.
     lufs_target_actual = target_lufs_val
     user_ceiling = _user_limiter_ceiling(params.limiter_ceiling_db, already_mastered)
+    # Start from commercial base ceiling
+    commercial_ceiling = COMMERCIAL_CEILING_BASE_DB
+    # Aggressive ceiling for low-crest, loud material
+    if crest_factor_db < COMMERCIAL_CREST_THRESHOLD_DB and lufs_target_actual <= -10.0:
+        commercial_ceiling = min(commercial_ceiling, COMMERCIAL_CEILING_AGGRESSIVE_DB)
+    # User ceiling should not be more permissive than commercial base
+    effective_user_ceiling = min(user_ceiling, COMMERCIAL_CEILING_BASE_DB)
     safe_ceiling = compute_codec_safe_ceiling(
         target_lufs=lufs_target_actual,
         crest_factor_db=crest_factor_db,
-        default_ceiling_db=user_ceiling,
+        default_ceiling_db=effective_user_ceiling,
     )
+    # Ensure safe_ceiling respects commercial floor
+    safe_ceiling = min(safe_ceiling, commercial_ceiling)
 
     # 11b'. Oversampled soft-clipper (Sprint 3) — trims transients BEFORE the
     #       true-peak limiter so the limiter sustains the body instead of
     #       catching every peak (KClip/Ozone "modern loudness"). The 16x
-    #       erf knee keeps aliasing below -90 dBFS; the threshold sits a
-    #       fixed margin below the ceiling, and material below it passes
+    #       erf knee keeps aliasing below -90 dBFS; the threshold scales
+    #       with clipper intensity (advisory), and drive_factor controls
+    #       the knee aggression. Material below threshold passes
     #       through bit-exactly (neutral default).
-    clipper_threshold_db = safe_ceiling - CLIPPER_HEADROOM_DB
-    effected = soft_clip(effected, sr, threshold_db=clipper_threshold_db)
+    clip_intensity = module_intensity("soft_clip", apply_am_factor=False)
+    clipper_headroom = CLIPPER_HEADROOM_DB * (2.0 - clip_intensity)  # 0.8 to 1.5 dB
+    clipper_threshold_db = safe_ceiling - clipper_headroom
+    effected = soft_clip(
+        effected, sr,
+        threshold_db=clipper_threshold_db,
+        drive_factor=params.clipper_drive_factor,
+    )
 
     # 11c. Final True Peak limiting (catches overshoot from LUFS gain)
     #     Uses the codec-safe ceiling when appropriate

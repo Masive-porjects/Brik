@@ -25,8 +25,8 @@ from audiomind.processing.panorama import (
     MONO_COMPAT_MIN_DB,
     measure_stereo_position,
     mono_compat_loss_db,
+    CORRELATION_SAFETY_FLOOR,
 )
-from audiomind.processing.stereo_imaging import CORRELATION_SAFETY_FLOOR
 
 _SR = 44100
 

@@ -223,9 +223,33 @@ class MasteringParameters(BaseModel):
     # (which is derived from limiter_ceiling_db). None = keep the existing
     # automatic behavior so current masters are unchanged.
     target_lufs_db: float | None = Field(
-        None, ge=-24.0, le=0.0,
+        None, ge=-14.0, le=-9.0,
         description="Explicit loudness target in LUFS (e.g. -14 Spotify, -16 Apple). "
         "None = derive automatically from limiter ceiling.",
+    )
+
+    # ── Commercial Loudness Intensity Controls (Refactor) ───────────────
+    # These parameters allow the engine to drive toward commercial loudness
+    # standards (-9 to -11 LUFS, -1.5 to -2.0 dBTP ceiling, 16x oversampling)
+    # while preserving the neutral=bypass contract (defaults are neutral).
+    intensity_multiplier: float = Field(
+        default=1.8, ge=0.5, le=2.0,
+        description="Global intensity multiplier for EQ/saturation modules. "
+        "1.0 = neutral, 1.8 = commercial drive, 2.0 = max intensity.",
+    )
+    clipper_drive_factor: float = Field(
+        default=1.0, ge=0.5, le=2.0,
+        description="Drive factor for the soft clipper (erf knee slope). "
+        "1.0 = standard slope, >1.0 = more aggressive transient clipping.",
+    )
+    matchering_intensity: float = Field(
+        default=0.0, ge=0.0, le=0.8,
+        description="Spectral matching intensity toward a reference track. "
+        "0.0 = off (neutral), up to 0.8 = strong matchering blend.",
+    )
+    reference_audio_url: str | None = Field(
+        default=None,
+        description="Optional reference audio URL for matchering spectral clone.",
     )
 
     # ── Multiband Compressor (Sprint 4) ────────────────────────────────

@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from audiomind.processing.splitter import STEM_NAMES
+# Stem names kept for compatibility after splitter removal.
+STEM_NAMES = ("drums", "bass", "other", "vocals")
 
 #: The vocals stem every version trims (the only element that differs).
 VOCALS_STEM = "vocals"

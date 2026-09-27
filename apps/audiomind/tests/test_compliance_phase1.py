@@ -272,10 +272,11 @@ def test_strict_mode_api_422(tmp_path, monkeypatch):
 
 
 def test_tp_oversample_shared_constant():
-    """TP_OVERSAMPLE == 8 and loudness metering defaults to it."""
+    """TP_OVERSAMPLE == 16 and loudness metering defaults to it."""
     from audiomind.processing.loudness import LoudnessMeter, true_peak_db
+    import inspect
 
-    assert TP_OVERSAMPLE == 8
+    assert TP_OVERSAMPLE == 16
     params = inspect.signature(true_peak_db).parameters
     assert params["oversample"].default == TP_OVERSAMPLE
     params = inspect.signature(LoudnessMeter.true_peak).parameters

@@ -37,7 +37,7 @@ from audiomind.processing.emphasis import (
 )
 from audiomind.processing.magic_frequencies import MAGIC_PROFILES
 from audiomind.processing.mix_engine import build_mix
-from audiomind.processing.splitter import STEM_NAMES
+from audiomind.processing.render_versions import STEM_NAMES
 from tests.test_mix_engine import _fake_split
 
 #: The genre space the analyzer can return (``_detect_genre`` rule set).

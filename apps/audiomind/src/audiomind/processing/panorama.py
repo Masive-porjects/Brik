@@ -51,7 +51,19 @@ from typing import Any
 
 import numpy as np
 
-from audiomind.processing.stereo_imaging import CORRELATION_SAFETY_FLOOR
+#: Correlation safety floor (reused from stereo_imaging.py, kept here after stereo_imaging removal).
+#: Anti-phase (correlation < -0.1) is never corrected; reported to human decision.
+CORRELATION_SAFETY_FLOOR = -0.1
+
+#: Pseudo-stereo correlation threshold. Stems with correlation > 0.98 get
+#: "pseudo-stereo" note — their own stereo creation is a later step.
+PSEUDO_STEREO_CORRELATION = 0.98
+
+#: Mono compatibility floor (dB). Mono loss below this is flagged.
+MONO_COMPAT_MIN_DB = -3.0
+
+#: Mono loss floor (dB) for JSON-safe reporting (anti-phase gives -∞ in theory).
+_MONO_LOSS_FLOOR_DB = -60.0
 
 #: Role targets (Owsinski ch. 4): center role = |balance| ≤ 3 dB; wide role
 #: = inside the extremes |balance| ≤ 12 dB. ``max_correction_db`` caps how

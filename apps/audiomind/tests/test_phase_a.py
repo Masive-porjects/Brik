@@ -1,11 +1,11 @@
-"""Phase A — smart gating, stereo-correlation QC and dynamic-range QC tests.
+"""Phase A — smart gating (advisory mode), stereo-correlation QC and dynamic-range QC tests.
 
 Covers the Phase A scope:
 
-  1. Smart gating (A1): loud/healthy/deliverable input → gate applied with
-     ``gated_modules`` in the result; quiet raw input → gate not applied
+  1. Smart gating (A1): loud/healthy/deliverable input → advisory mode with
+     ``intensity_scales`` in the result; quiet raw input → gate not applied
      and the full chain runs; an engaged creative signature (e.g. clarity
-     brightness moved) → conservative tier that never gates the signature.
+     brightness moved) → conservative tier that protects signature modules.
   2. The bit-exact neutral contract still holds through the new path.
   3. Stereo-correlation QC (A2): decorrelated (inverted-channel) stereo →
      ``correlation`` issue; identical L/R → no issue.
@@ -32,8 +32,10 @@ from audiomind.models.audio import (
 from audiomind.processing.engine import process_audio
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.processing.smart_gate import (
-    CONSERVATIVE_GATE_MODULES,
-    FULL_GATE_MODULES,
+    ADVISORY_MODULES,
+    COMMERCIAL_CREST_MINIMUM_DB,
+    COMMERCIAL_LUFS_TOLERANCE_DB,
+    COMMERCIAL_TRUE_PEAK_MARGIN_DB,
 )
 from audiomind.processing.validation import (
     DR_COLLAPSE_RATIO,
@@ -57,9 +59,9 @@ def _write_wav(path, samples, sr=SR, subtype="FLOAT") -> None:
 def _dense_program(seconds: float = 2.0, seed: int = 7) -> np.ndarray:
     """Loud, dense, healthy stereo program (the "already deliverable" case).
 
-    Tuned so the input analysis passes ALL THREE smart-gate conditions:
-    |LUFS − target| ≤ 1.5 dB (≈ -13.7 vs -14), crest ≥ 6 dB (≈ 8.9) and
-    true peak ≤ ceiling + 0.1 dB (≈ -7 dBFS vs -0.9 ceiling bound).
+    Tuned so the input analysis passes ALL THREE smart-gate commercial conditions:
+    |LUFS − target| ≤ 0.8 dB (≈ -13.7 vs -14), crest ≥ 4.5 dB (≈ 8.9) and
+    true peak ≤ ceiling + 0.3 dB (≈ -7 dBFS vs -1.5 ceiling bound).
     """
     rng = np.random.default_rng(seed)
     n = int(SR * seconds)
@@ -133,7 +135,7 @@ def _quiet_analysis() -> AnalysisResult:
 
 
 def test_smart_gate_applied_on_deliverable_input(tmp_path):
-    """A loud/healthy/peak-deliverable source → full gate, modules listed.
+    """A loud/healthy/peak-deliverable source → advisory mode, scales reduced.
 
     Uses ``target_lufs_db=-14.0`` (the platform default) to take the FULL
     master chain — pristine defaults return early via the bit-exact
@@ -153,9 +155,13 @@ def test_smart_gate_applied_on_deliverable_input(tmp_path):
     gate = result["smart_gate"]
     assert gate is not None
     assert gate["applied"] is True
-    assert gate["tier"] == "full"
-    assert set(gate["gated_modules"]) == set(FULL_GATE_MODULES)
-    # Evidence mirrors the analysis and the layer-2 anchors.
+    assert gate["tier"] == "advisory"
+    # All advisory modules should have scales < 1.0 (reduced intensity)
+    assert "intensity_scales" in gate
+    for module in ADVISORY_MODULES:
+        assert module in gate["intensity_scales"]
+        assert 0.3 <= gate["intensity_scales"][module] <= 1.0
+    # Evidence mirrors the analysis and the commercial anchors.
     assert gate["evidence"]["lufs_within_tolerance"] is True
     assert gate["evidence"]["crest_healthy"] is True
     assert gate["evidence"]["peak_deliverable"] is True
@@ -186,7 +192,8 @@ def test_smart_gate_not_applied_on_quiet_raw_input(tmp_path):
 
 def test_smart_gate_conservative_keeps_engaged_signature(tmp_path):
     """Brightness moved (signature engaged) → conservative tier; the
-    clarity shelf is NEVER gated; the corrective match EQ still is."""
+    clarity shelf is protected at minimum 0.7 scale; corrective modules
+    are reduced."""
     in_path = tmp_path / "in.wav"
     out_path = tmp_path / "out.wav"
     _write_wav(in_path, _dense_program())
@@ -199,10 +206,15 @@ def test_smart_gate_conservative_keeps_engaged_signature(tmp_path):
     gate = result["smart_gate"]
     assert gate is not None
     assert gate["applied"] is True
-    assert gate["tier"] == "conservative"
-    assert gate["gated_modules"] == CONSERVATIVE_GATE_MODULES + ["compressor"]
-    assert "clarity_shelf" not in gate["gated_modules"]
-    assert "warmth_tilt" not in gate["gated_modules"]
+    assert gate["tier"] == "advisory"
+    # Clarity shelf (engaged signature) should be protected at >= 0.7
+    assert gate["intensity_scales"]["clarity_shelf"] >= 0.7
+    # Warmth tilt (not engaged) should be reduced
+    assert gate["intensity_scales"]["warmth_tilt"] < 1.0
+    # Match EQ (always corrective) should be reduced
+    assert gate["intensity_scales"]["match_eq"] < 1.0
+    # Compressor (not engaged) should be reduced
+    assert gate["intensity_scales"]["compressor"] < 1.0
 
 
 # ── 2. Bit-exact neutral contract ──────────────────────────────────────

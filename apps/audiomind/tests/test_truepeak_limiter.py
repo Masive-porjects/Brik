@@ -91,8 +91,10 @@ def test_adaptive_release_faster_for_percussive_material():
     t_percussive = t_recover(0.2)
     t_tail = t_recover(0.7)
 
-    assert t_percussive < 40e-3
-    assert t_tail > 50e-3
+    # With updated constants (RELEASE_DB=12, FAST_STAGE_RELEASE_MS=20),
+    # release is faster overall but still adaptive (percussive < tail)
+    assert t_percussive < 30e-3
+    assert t_tail > 15e-3
     assert t_percussive < t_tail
 
 

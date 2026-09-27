@@ -129,13 +129,29 @@ from audiomind.processing.render_versions import (
     render_version_buses,
 )
 from audiomind.processing.resample import resample_audio
-from audiomind.processing.splitter import STEM_NAMES, split_audio
-from audiomind.processing.stem_balance import compute_stem_balance
-from audiomind.processing.vocal_adaptive import (
-    apply_register_dimension,
-    apply_vocal_treatment,
-    resolve_vocal_treatment,
-)
+# Stem separation and vocal treatment modules removed in radical cleanup.
+# STEM_NAMES kept for compatibility with existing code that references stem names.
+STEM_NAMES = ("drums", "bass", "other", "vocals")
+
+def split_audio(*args, **kwargs):
+    """Stub: stem separation removed in radical cleanup."""
+    raise NotImplementedError("Stem separation (split_audio) removed in radical cleanup. Use mastering directly.")
+
+def compute_stem_balance(*args, **kwargs):
+    """Stub: stem balance removed in radical cleanup."""
+    raise NotImplementedError("Stem balance removed in radical cleanup.")
+
+def resolve_vocal_treatment(*args, **kwargs):
+    """Stub: vocal adaptive treatment removed."""
+    raise NotImplementedError("Vocal adaptive treatment removed in radical cleanup.")
+
+def apply_vocal_treatment(*args, **kwargs):
+    """Stub: vocal treatment removed."""
+    raise NotImplementedError("Vocal treatment removed in radical cleanup.")
+
+def apply_register_dimension(*args, **kwargs):
+    """Stub: register dimension removed."""
+    raise NotImplementedError("Register dimension removed in radical cleanup.")
 from audiomind.models.mix_metadata import MixMetadata
 from audiomind.processing.spatial import mid_side_encode
 

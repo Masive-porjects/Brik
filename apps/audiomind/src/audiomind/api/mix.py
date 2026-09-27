@@ -26,7 +26,7 @@ from audiomind.api.license import require_license
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.mix_engine import build_mix
-from audiomind.processing.splitter import STEM_NAMES
+from audiomind.processing.render_versions import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
 from audiomind.services import demo_guard
 from audiomind.session_store import save_sessions

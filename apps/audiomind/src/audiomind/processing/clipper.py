@@ -66,12 +66,14 @@ def _antialiasing_fir(factor: int) -> np.ndarray:
 _FIR = _antialiasing_fir(OVERSAMPLE)
 
 
-def _erf_knee(up: np.ndarray, thr: float) -> np.ndarray:
+def _erf_knee(up: np.ndarray, thr: float, drive_factor: float = 1.0) -> np.ndarray:
     """Apply the piecewise erf knee in the oversampled domain.
 
     Below ``thr`` the output is exactly the input; above it the C-infinity
     erf blend rises toward the 0 dBFS ceiling. The knee slope at ``thr``
-    equals 1 (continuous with the linear zone).
+    equals 1 * drive_factor (continuous with the linear zone scaled by
+    drive_factor). drive_factor > 1.0 makes the knee more aggressive,
+    drive_factor < 1.0 makes it gentler.
     """
     s = np.sign(up)
     m = np.abs(up)
@@ -79,7 +81,7 @@ def _erf_knee(up: np.ndarray, thr: float) -> np.ndarray:
     mask = m > thr
     if not np.any(mask):
         return up
-    a = np.sqrt(np.pi) / 2.0
+    a = np.sqrt(np.pi) / 2.0 * drive_factor
     u = a * (m[mask] - thr) / (1.0 - thr)
     out[mask] = s[mask] * (thr + (1.0 - thr) * erf(u))
     return out
@@ -90,6 +92,7 @@ def soft_clip(
     sr: int,
     threshold_db: float = DEFAULT_THRESHOLD_DB,
     oversample: int = OVERSAMPLE,
+    drive_factor: float = 1.0,
 ) -> np.ndarray:
     """Apply the oversampled soft-clipper.
 
@@ -106,6 +109,8 @@ def soft_clip(
             asymptotes to 0 dBFS). Below this level the curve is exactly
             ``y = x``; above it the erf knee engages.
         oversample: Oversampling factor (default 16x).
+        drive_factor: Knee slope multiplier. 1.0 = standard slope, >1.0 =
+            more aggressive transient clipping, <1.0 = gentler knee.
 
     Returns:
         Clipped audio, same shape and dtype as the input.
@@ -115,6 +120,8 @@ def soft_clip(
             f"threshold_db must be < 0 dBFS (the shaper asymptotes to 0 dBFS), "
             f"got {threshold_db}"
         )
+    if not (0.5 <= drive_factor <= 2.0):
+        raise ValueError(f"drive_factor must be in [0.5, 2.0], got {drive_factor}")
     x = np.asarray(audio)
     if x.ndim == 1:
         x2 = x[np.newaxis, :]
@@ -136,7 +143,7 @@ def soft_clip(
 
     fir = _antialiasing_fir(oversample) if oversample != OVERSAMPLE else _FIR
     x_up = oversample_up(work, oversample, window=fir)
-    y_up = _erf_knee(x_up, thr)
+    y_up = _erf_knee(x_up, thr, drive_factor)
     y = oversample_down(y_up, oversample, n, window=fir)
 
     out = y.astype(orig_dtype)

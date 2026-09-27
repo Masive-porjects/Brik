@@ -23,8 +23,8 @@ from audiomind.processing.render_versions import (
     VERSION_TRIMS_DB,
     render_version_buses,
     version_trim_gain,
+    STEM_NAMES,
 )
-from audiomind.processing.splitter import STEM_NAMES
 
 _SR = 44100
 
