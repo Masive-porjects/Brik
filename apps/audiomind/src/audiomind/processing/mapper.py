@@ -152,10 +152,6 @@ def map_intent_to_mastering(intent: IntentProfile) -> MasteringParameters:
         )
         # multiband_low_ratio: 1.0 @ 0.5 (default), 2.5 @ 1.0.
         params.multiband_low_ratio = _lerp(intent.bass_weight, [(0.5, 1.0), (1.0, 2.5)])
-        # stereo_imaging_mono_below_hz: 0 @ 0.5 (default), 150 Hz @ 1.0.
-        params.stereo_imaging_mono_below_hz = _lerp(
-            intent.bass_weight, [(0.5, 0.0), (1.0, 150.0)]
-        )
 
     # ── vocal_focus / clarity → dynamic EQ ──────────────────────────
     params.dyn_eq_enabled = (

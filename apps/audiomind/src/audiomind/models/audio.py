@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -123,32 +122,6 @@ class MasteringParameters(BaseModel):
     haas_delay_ms: float = Field(
         0.0, ge=0, le=40.0,
         description="Haas (precedence) effect delay on Side signal in ms. 0 = off.",
-    )
-
-    # ── Stereo Imaging per-band (Sprint 9) ────────────────────────────
-    # Replaces the broadband M/S width (linear mid cut, correlation-risky)
-    # with an LR4 3-band constant-power width + lows-mono + correlation
-    # safety. Disabled by default (all widths 1.0 = bit-exact bypass), so
-    # existing masters are unchanged unless explicitly engaged.
-    stereo_imaging_enabled: bool = Field(
-        False,
-        description="Enable the per-band stereo imaging stage. False = bit-exact bypass.",
-    )
-    stereo_imaging_low_width: float = Field(
-        1.0, ge=0.0, le=2.0,
-        description="Low-band (below crossover_low) stereo width multiplier.",
-    )
-    stereo_imaging_mid_width: float = Field(
-        1.0, ge=0.0, le=2.0,
-        description="Mid-band stereo width multiplier.",
-    )
-    stereo_imaging_high_width: float = Field(
-        1.0, ge=0.0, le=2.0,
-        description="High-band (above crossover_high) stereo width multiplier.",
-    )
-    stereo_imaging_mono_below_hz: float = Field(
-        0.0, ge=0.0, le=400.0,
-        description="Force low frequencies below this to mono center. 0 = off.",
     )
 
     # ── Side-channel HPF (Phase B — B1) — M/S low-end clean ────────────
@@ -582,8 +555,8 @@ class MasteringParameters(BaseModel):
 
     # ── Stereo Shuffler 3-Band (Mix→Master Handshake) ───────────────────────────
     # Opt-in frequency-dependent width via LR4 crossover (phase-zero, float64).
-    # Mutually exclusive with legacy broadband width and stereo_imaging: when
-    # enabled, the legacy broadband width stage is skipped in the master chain.
+    # Mutually exclusive with the legacy broadband width: when enabled, the
+    # legacy broadband width stage is skipped in the master chain.
     # Defaults are neutral (disabled + neutral widths) for backward compatibility.
     stereo_shuffler_enabled: bool = Field(
         default=False,
@@ -844,25 +817,6 @@ class SessionData(BaseModel):
     # as "the master"). Same pattern as ``mix_path``: an additive optional
     # pointer, so sessions persisted before the field existed load unchanged.
     vocal_path: str | None = None
-
-
-class BeatData(BaseModel):
-    """Represents a generated beat / songstarter project.
-
-    Stores full generation parameters and output paths for each stem
-    plus the mixed WAV.
-    """
-
-    beat_id: str
-    bpm: float
-    scale: str
-    root_note: str
-    swing_amount: float = 0.3
-    duration: float = 0.0
-    output_path: str = ""
-    stems: dict[str, str] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 # ── Album / EP batch mastering (Phase D, P1-2) ───────────────────────────

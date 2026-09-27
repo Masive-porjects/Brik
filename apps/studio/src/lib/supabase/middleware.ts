@@ -37,17 +37,14 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  // Public routes: auth routes, APIs, voice stream
+  // Public routes: auth routes and APIs
   const pathname = request.nextUrl.pathname;
   const isAuthRoute =
     pathname.startsWith("/login") ||
     pathname.startsWith("/register") ||
     pathname.startsWith("/auth/callback");
 
-  const isPublicRoute =
-    isAuthRoute ||
-    pathname.startsWith("/api") ||
-    pathname.startsWith("/voz");
+  const isPublicRoute = isAuthRoute || pathname.startsWith("/api");
 
   // 1. If user is logged in and visits login or register -> redirect to studio ("/")
   if (user && (pathname === "/login" || pathname === "/register")) {

@@ -1,15 +1,9 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Loader2, Send, Volume2 } from "lucide-react";
+import { Loader2, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { speak, stopSpeaking } from "@/lib/voice/speak";
-import { useVoiceInput } from "@/lib/voice/useVoiceInput";
-import { BASE_PATH } from "@/lib/basePath";
-import { decodeAgentText } from "@/lib/voice/decodeAgentText";
-
-import MicButton from "./MicButton";
 import PresetCards, { type Recommendation } from "./PresetCards";
 import TrackBadge from "./TrackBadge";
 
@@ -64,6 +58,15 @@ const SUGERENCIAS = [
   "Que pegue en el club",
 ];
 
+/**
+ * The `/voz/*` routes (agent chat, voice input, speech) were removed in the
+ * radical cleanup and no replacement backend was commissioned, so the agent
+ * has nothing to talk to. `send` reports that instead of firing a request
+ * that is guaranteed to 404.
+ */
+const AGENT_UNAVAILABLE =
+  "El asistente no está disponible: el servicio de conversación fue retirado.";
+
 /** Subconjunto del analisis de AudioMind que le sirve al agente. */
 export interface TrackAnalysis {
   integrated_lufs?: number;
@@ -94,23 +97,20 @@ export interface ChatPanelProps {
 }
 
 export default function ChatPanel({
-  profile: controlledProfile,
-  onProfileChange,
   onPresetSelect,
   analysis,
-  voiceOutput = true,
   welcome,
 }: ChatPanelProps) {
-  const [internalProfile, setInternalProfile] = useState<Profile>(NEUTRAL_PROFILE);
-  const profile = controlledProfile ?? internalProfile;
-
-  const [turns, setTurns] = useState<Turn[]>([]);
+  // `turns` / `recommendations` / `trackType` are read by the markup below but
+  // can no longer be written: the agent endpoint that populated them is gone.
+  // They stay declared so the panel keeps its shape for whoever wires a
+  // replacement backend.
+  const [turns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [speaking, setSpeaking] = useState(false);
-  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
-  const [trackType, setTrackType] = useState<string>("unknown");
+  const [recommendations] = useState<Recommendation[]>([]);
+  const [trackType] = useState<string>("unknown");
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -120,74 +120,16 @@ export default function ChatPanel({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [turns, busy]);
 
-  // La bienvenida se dice en voz alta una sola vez. El guard es necesario
-  // porque el texto cambia cuando llega el analisis con el genero, y sin el
-  // se repetiria el saludo.
-  const welcomeSpokenRef = useRef(false);
-  useEffect(() => {
-    if (!voiceOutput || !welcome || welcomeSpokenRef.current) return;
-    welcomeSpokenRef.current = true;
-    setSpeaking(true);
-    void speak(welcome).finally(() => setSpeaking(false));
-  }, [welcome, voiceOutput]);
-
   const send = useCallback(
-    async (text: string) => {
+    (text: string) => {
       const clean = text.trim();
       if (!clean || busy) return;
 
-      setBusy(true);
-      setError(null);
       setDraft("");
-
-      const history: Turn[] = [...turns, { role: "user", content: clean }];
-      setTurns(history);
-
-      try {
-        const res = await fetch(`${BASE_PATH}/voz/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            messages: history.map(({ role, content }) => ({ role, content })),
-            profile,
-            analysis,
-            voiceMode: voiceOutput,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-
-        const changed: string[] = (data.changes ?? []).map((c: { axis: string }) => c.axis);
-        const reply = decodeAgentText(data.reply);
-        const decodedRecommendations = (data.recommendations ?? []).map(
-          (recommendation: Recommendation) => ({
-            ...recommendation,
-            does: decodeAgentText(recommendation.does),
-            gets: decodeAgentText(recommendation.gets),
-          }),
-        );
-        setTurns([...history, { role: "assistant", content: reply, changed }]);
-        setRecommendations(decodedRecommendations);
-        setTrackType(data.trackType ?? "unknown");
-
-        if (controlledProfile === undefined) setInternalProfile(data.profile);
-        onProfileChange?.(data.profile);
-
-        if (voiceOutput) {
-          setSpeaking(true);
-          await speak(reply);
-          setSpeaking(false);
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
+      setError(AGENT_UNAVAILABLE);
     },
-    [busy, turns, profile, analysis, voiceOutput, controlledProfile, onProfileChange],
+    [busy],
   );
-
-  const mic = useVoiceInput({ onFinal: send });
 
   return (
     <section
@@ -215,17 +157,6 @@ export default function ChatPanel({
           tempoBpm={analysis?.tempo_bpm}
           durationSeconds={analysis?.duration_seconds}
         />
-        {speaking && (
-          <motion.span
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="flex items-center gap-1.5 text-xs"
-            style={{ color: "var(--accent-secondary)" }}
-          >
-            <Volume2 size={14} strokeWidth={1.75} />
-            hablando
-          </motion.span>
-        )}
       </header>
 
       <div ref={scrollRef} className="relative flex-1 overflow-y-auto px-6">
@@ -341,37 +272,10 @@ export default function ChatPanel({
         </div>
       </div>
 
-      {mic.error && (
-        <p
-          className="relative mx-6 mb-2 rounded-lg px-3 py-2 text-xs leading-relaxed"
-          style={{ background: "var(--surface-hover)", color: "var(--accent-warning)" }}
-          role="status"
-        >
-          {mic.error}
-        </p>
-      )}
-
       <div className="relative border-t px-6 py-4" style={{ borderColor: "var(--border-subtle)" }}>
 
-        <MicButton
-          supported={mic.supported}
-          listening={mic.listening}
-          transcribing={mic.transcribing}
-          disabled={busy}
-          onToggle={() => {
-            // El agente deja de hablar al abrir el microfono: si no, se graba
-            // a si mismo y transcribe su propia respuesta.
-            if (!mic.listening) {
-              stopSpeaking();
-              setSpeaking(false);
-            }
-            mic.toggle();
-          }}
-          onCancel={mic.cancel}
-        />
-
         <form
-          className="mt-2.5 flex gap-2"
+          className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             send(draft);

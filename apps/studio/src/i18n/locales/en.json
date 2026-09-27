@@ -42,11 +42,6 @@
     "aiDesc": "Recommendations",
     "mezcla": "Audio Mix",
     "modules": "Master Audio",
-    "splitter": "Stem Splitter",
-    "vocal": "Vocal Chain",
-    "songstarter": "Beats",
-    "genres": "Genre Guide",
-    "pipeline": "Mastering Chain",
     "analysis": "Analysis",
     "stereo": "Stereo Field",
     "live": "Live Engine",
@@ -392,26 +387,7 @@
     "or": "or"
   },
 
-  "splitter": {
-    "title": "Stem",
-    "titleAccent": "Splitter",
-    "subtitle": "Split your mix into 4 independent stems",
-    "splitButton": "Split Stems",
-    "splitting": "Splitting...",
-    "splittingTracks": "Splitting tracks...",
-    "splitDone": "Split complete",
-    "splitDoneCount": "Separation complete — 4 stems generated",
-    "firstTimeNotice": "Press \"Split Stems\" to start. First run downloads the AI model (~1.9 GB) and may take about a minute.",
-    "guideNotice": "Use Play buttons to preview each stem, faders to adjust level, Mute/Solo to isolate, and Download to save.",
-    "loadAudioPrompt": "Upload an audio file to use the Stem Splitter.",
-    "vocals": "Vocals",
-    "drums": "Drums",
-    "bass": "Bass",
-    "other": "Melodies",
-    "downloadWav": "Download WAV",
-    "mute": "Mute",
-    "solo": "Solo"
-  },
+
   "delivery": {
     "processingMode": "Processing Mode",
     "creative": "Creative",
@@ -468,42 +444,7 @@
     "adjustPrompt": "Adjust the 3 controls and press \"Process Voice\" to apply the vocal chain.",
     "applyingChain": "Applying vocal chain..."
   },
-  "songstarter": {
-    "title": "Beats",
-    "subtitle": "AI-powered musical idea generator",
-    "grooveTitle": "Try the groove",
-    "grooveSubtitle": "Choose a genre and edit steps while it plays",
-    "play": "Play",
-    "stop": "Stop",
-    "ready": "Ready",
-    "playing": "Playing",
-    "savedBeats": "Saved Beats",
-    "noSavedBeats": "No saved beats yet. Generate and save one above.",
-    "generateBeat": "Generate Beat",
-    "regenerate": "Regenerate Beat",
-    "generating": "Generating...",
-    "saveBeat": "Save Beat",
-    "saved": "Saved",
-    "listenAll": "Listen All",
-    "paramsTitle": "Beat Parameters",
-    "stemsTitle": "Separated Stems",
-    "bpm": "BPM",
-    "scale": "Scale",
-    "rootNote": "Root Note",
-    "swing": "Swing",
-    "tracks": {
-      "kick": "Kick",
-      "snare": "Snare",
-      "hihat": "Hi-Hat",
-      "bass": "Bass",
-      "chords": "Chords",
-      "clap": "Clap",
-      "mix": "Mix"
-    },
-    "load": "Load",
-    "generatingBeat": "Generating beat...",
-    "startPrompt": "Adjust the parameters and press \"Generate Beat\" to get started."
-  },
+
   "genreGuide": {
     "title": "Musical",
     "titleAccent": "Genres",

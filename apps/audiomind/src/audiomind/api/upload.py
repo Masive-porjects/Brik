@@ -126,7 +126,7 @@ async def upload_audio(file: UploadFile = File(...)) -> SessionData:
 
 @router.post("/session/new")
 async def create_session(data: dict[str, Any] | None = None) -> dict[str, str]:
-    """Create a new processing session (used by SongStarter tests)."""
+    """Create a new processing session."""
     session_id = str(uuid.uuid4())
     sessions[session_id] = SessionData(
         session_id=session_id,

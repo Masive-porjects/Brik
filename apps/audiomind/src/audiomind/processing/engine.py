@@ -1071,7 +1071,7 @@ def process_audio(
     )
 
     if (params.clarity_wet > 0
-            or (params.stereo_width != 1.0 and not params.stereo_imaging_enabled)
+            or params.stereo_width != 1.0
             or params.haas_delay_ms > 0
             or params.side_hpf_enabled):
         mid, side = mid_side_encode(effected)
@@ -1140,8 +1140,6 @@ def process_audio(
             crossover_low=params.stereo_shuffler_crossover_low,
             crossover_high=params.stereo_shuffler_crossover_high,
         )
-
-    stereo_imaging_mono_applied = False
 
     # 7f. Time-based effects (Sprint 10) — delay, echo and reverb as opt-in
     #     insert stages between the dynamics/spatial chain and the final

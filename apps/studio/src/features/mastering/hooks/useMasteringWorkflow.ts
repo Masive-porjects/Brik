@@ -6,18 +6,14 @@ import {
   type MasteringParameters,
   type MixStatus,
   DEFAULT_PARAMS,
-  type VocalChainParams,
   uploadAudio,
   processAudio,
   downloadMastered,
-  splitStems,
-  processVocalChain,
   resetSession,
   getSession,
   ApiError,
 } from "@/lib/api";
 import { PLATFORM_DEFAULTS } from "@/components/DeliveryPanel";
-import { type StemSplitterState, createDefaultStemState } from "@/components/StemSplitter";
 import { genreToParams, getMixGate, hasCompletedMix } from "@/lib/audioUtils";
 import { useProcessingProgress } from "./useProcessingProgress";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -103,14 +99,6 @@ export function useMasteringWorkflow(
     activePresetId,
     enabled: !!user && !!currentTrack,
   });
-
-  // Stem splitter state
-
-  const [stemState, setStemState] = useState<StemSplitterState>(createDefaultStemState());
-
-  // Vocal chain state
-  const [vocalProcessing, setVocalProcessing] = useState(false);
-  const [vocalProcessed, setVocalProcessed] = useState(false);
 
   // Abort controller for in-flight processing requests
   const abortRef = useRef<AbortController | null>(null);
@@ -607,35 +595,9 @@ export function useMasteringWorkflow(
     setError(null);
     setOverMasterWarning(null);
     setParams(DEFAULT_PARAMS);
-    setStemState(createDefaultStemState());
     presetCacheRef.current.clear();
   }, []);
 
-
-  /* ── Stem split ────────────────────────────────────── */
-  const handleStemSplit = useCallback(async () => {
-    if (!session) throw new Error("No session");
-    return await splitStems(session.session_id);
-  }, [session]);
-
-  /* ── Vocal process ──────────────────────────────────── */
-  const handleVocalProcess = useCallback(
-    async (vocalParams: VocalChainParams) => {
-      if (!session) return;
-      setVocalProcessing(true);
-      setError(null);
-      try {
-        await processVocalChain(session.session_id, vocalParams);
-        setVocalProcessed(true);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Vocal processing failed";
-        setError(msg);
-      } finally {
-        setVocalProcessing(false);
-      }
-    },
-    [session],
-  );
 
   /* ── Download ──────────────────────────────────────── */
   const handleDownload = useCallback(
@@ -1007,10 +969,6 @@ export function useMasteringWorkflow(
     setActivePresetId,
     autosaveStatus,
     forceSave,
-    stemState,
-    setStemState,
-    vocalProcessing,
-    vocalProcessed,
     isConsolidating,
     isLoadingTrackProject,
     handleFileSelected,
@@ -1018,8 +976,6 @@ export function useMasteringWorkflow(
     handlePresetSelect,
     handleReset,
     handleBackToUpload,
-    handleStemSplit,
-    handleVocalProcess,
     handleDownload,
     handleConsolidateMaster,
     handleLoadTrackProject,

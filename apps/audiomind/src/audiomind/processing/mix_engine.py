@@ -129,29 +129,8 @@ from audiomind.processing.render_versions import (
     render_version_buses,
 )
 from audiomind.processing.resample import resample_audio
-# Stem separation and vocal treatment modules removed in radical cleanup.
-# STEM_NAMES kept for compatibility with existing code that references stem names.
-STEM_NAMES = ("drums", "bass", "other", "vocals")
-
-def split_audio(*args, **kwargs):
-    """Stub: stem separation removed in radical cleanup."""
-    raise NotImplementedError("Stem separation (split_audio) removed in radical cleanup. Use mastering directly.")
-
-def compute_stem_balance(*args, **kwargs):
-    """Stub: stem balance removed in radical cleanup."""
-    raise NotImplementedError("Stem balance removed in radical cleanup.")
-
-def resolve_vocal_treatment(*args, **kwargs):
-    """Stub: vocal adaptive treatment removed."""
-    raise NotImplementedError("Vocal adaptive treatment removed in radical cleanup.")
-
-def apply_vocal_treatment(*args, **kwargs):
-    """Stub: vocal treatment removed."""
-    raise NotImplementedError("Vocal treatment removed in radical cleanup.")
-
-def apply_register_dimension(*args, **kwargs):
-    """Stub: register dimension removed."""
-    raise NotImplementedError("Register dimension removed in radical cleanup.")
+from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.processing.stem_balance import compute_stem_balance
 from audiomind.models.mix_metadata import MixMetadata
 from audiomind.processing.spatial import mid_side_encode
 
@@ -452,7 +431,6 @@ def _compute_mix_metadata(
     dimension_report: dict | None,
     emphasis_report: dict | None,
     stereo_width_param: float,
-    stereo_imaging_enabled: bool,
     limiter_ceiling_db: float,
 ) -> MixMetadata:
     """Compute MixMetadata from the final mix bus and processing reports."""
@@ -481,9 +459,6 @@ def _compute_mix_metadata(
 
     if stereo_width_param != 1.0:
         width += abs(stereo_width_param - 1.0) * 0.5  # legacy width broadband
-
-    if stereo_imaging_enabled:
-        width += 0.2  # Sprint 9 añade ancho per-band
 
     applied_spatial_width = float(np.clip(width, 1.0, 2.5))
 
@@ -523,7 +498,6 @@ def build_mix(
     creativity: float = 0.0,
     creative_variants: int = 0,
     creative_manual: bool = False,
-    vocal_treatment: bool = False,
     auto_balance: bool = False,
     stem_trims: dict[str, float] | None = None,
 ) -> dict[str, Any]:
@@ -620,18 +594,6 @@ def build_mix(
             positional/QC check and are MARKED ``non_standard`` in the
             report — never blocked ("salida no-estándar se marca, no se
             bloquea").
-        vocal_treatment: Opt-in ADAPTIVE vocal treatment by measured
-            register (Eje A, ``vocal_adaptive`` — feature
-            ``odd/tasks/voz-tratamiento-adaptativo.md``). Default
-            ``False``: the exact previous routing, no vocal analysis, no
-            ``vocal_treatment_report`` key (master-safe neutral). When
-            ``True`` the register/f0 measured on the VOCAL STEM (Eje B,
-            ``analyze_audio``) drives a per-register EQ (+ ``agudo`` LP)
-            applied at the end of the vocal chain and an OPTIONAL
-            refinement of the vocal reverb knobs AFTER the genre scaling
-            (propuesta §2.3 — genre owns the direction, register fine-
-            tunes only the vocal space); no credible voice → neutral
-            ``no_voice`` plan reported, never an invented register.
         auto_balance: Opt-in stem auto-balance (T3, ``stem_balance`` —
             feature ``odd/tasks/mix-stem-balance.md``). Default ``False``:
             the exact previous routing (bit-identical neutral, no
@@ -678,7 +640,6 @@ def build_mix(
             "emphasis_report": {...}   # Paso 06, absent when emphasis disabled
             "qc_report": {...},        # Paso 07, always present (informational)
             "versions": {...},         # Paso 07, absent when with_versions=False
-            "vocal_treatment_report": {...}  # Eje A, absent unless vocal_treatment=True
             "balance_report": {...}    # T4, absent unless auto_balance=True
             "trim_report": {...}       # T5, absent unless a manual trim ≠ 0 is set
         }``
@@ -847,28 +808,6 @@ def build_mix(
             resampled_stems, pan_profiles
         )
 
-    # Eje A (entregable 2): opt-in adaptive vocal treatment. The register
-    # / median f0 measured on the VOCAL STEM (Eje B, analyzer + pyin)
-    # resolves the per-register plan ONCE, before any routing decision
-    # that consumes it. Default off skips the measurement entirely —
-    # exact previous routing (master-safe neutral). A failed analysis
-    # degrades to the neutral ``no_voice`` plan, never a crash (Alex
-    # guard): the backend never invents a register.
-    vocal_plan: dict[str, Any] | None = None
-    vocal_dimension_adjusted = False
-    vocal_stage_report: dict[str, Any] | None = None
-    if vocal_treatment:
-        from audiomind.analysis.analyzer import analyze_audio as _analyze_vocal
-
-        try:
-            vocal_result = _analyze_vocal(stems["vocals"])
-            vocal_plan = resolve_vocal_treatment(
-                vocal_result.vocal_register,
-                vocal_result.vocal_median_f0_hz,
-            )
-        except Exception:
-            vocal_plan = resolve_vocal_treatment(None, None)
-
     # Paso 06: the genre-scaled dimension profiles are computed ONCE per
     # stem (they are pure functions of the base profile + the weights)
     # and feed the PRINCIPAL routing below. Paso 08 creative variants
@@ -906,20 +845,6 @@ def build_mix(
                     emphasis_dim_scaling["vocals_reverb_size"] = round(
                         float(reverb_cfg.get("size", 0.5)), 2
                     )
-            # Eje A: the register refinement rides AFTER the genre scaling
-            # (the genre owns the direction — Paso 06; the register
-            # fine-tunes ONLY the vocal reverb knobs, propuesta §2.3) and
-            # stays inside the engine's validated ranges
-            # (``vocal_adaptive.apply_register_dimension``).
-            if (
-                vocal_plan is not None
-                and vocal_plan["status"] == "applied"
-                and name == "vocals"
-            ):
-                dim_profile = apply_register_dimension(
-                    dim_profile, vocal_plan["dimension_adjustment"]
-                )
-                vocal_dimension_adjusted = True
             effective_dimension_profiles[name] = dim_profile
 
     # Apply the stem EQ profile AFTER the pan, then the COMPRESSOR (Paso
@@ -964,15 +889,6 @@ def build_mix(
         if stem_report is not None and dim_profile is not None:
             dimension_stems_report[name] = _dimension_stem_entry(
                 stem_report, dim_profile
-            )
-        # Eje A: the adaptive treatment closes the vocal chain AFTER the
-        # dimension stage (register EQ + optional ``agudo`` LP). A
-        # ``no_voice`` plan returns the SAME array object (honest neutral
-        # bypass) and reports ``applied=False``; the creative variants
-        # (Paso 08) keep their own chain and do NOT inherit this stage.
-        if vocal_plan is not None and name == "vocals":
-            shaped, vocal_stage_report = apply_vocal_treatment(
-                shaped, target_sr, vocal_plan
             )
         bus_audio.append(shaped)
         processed_stems[name] = shaped
@@ -1282,31 +1198,6 @@ def build_mix(
     if trim_report is not None:
         build_result["trim_report"] = trim_report
 
-    # Eje A (entregable 2): transparency report — QUÉ se aplicó, con qué
-    # registro medido y POR QUÉ (Spanish-neutral ``why``, honest about the
-    # HIPÓTESIS values and about a dimension stage that could not run).
-    # Present ONLY when the opt-in asked for the treatment (default off
-    # keeps the exact previous payload — master-safe neutral).
-    if vocal_treatment and vocal_plan is not None and vocal_stage_report is not None:
-        why = str(vocal_plan["why"])
-        if vocal_plan["status"] == "applied" and not dimension_enabled:
-            why += (
-                " El reverb no se ajustó: la etapa de dimensión está "
-                "desactivada."
-            )
-        build_result["vocal_treatment_report"] = {
-            "status": vocal_plan["status"],
-            "register": vocal_plan["register"],
-            "median_f0_hz": vocal_plan["median_f0_hz"],
-            "applied": vocal_stage_report["applied"],
-            "eq_bands": vocal_plan["eq_bands"],
-            "lp_hz": vocal_plan["lp_hz"],
-            "dimension_adjusted": vocal_dimension_adjusted,
-            "dimension_adjustment": vocal_plan["dimension_adjustment"],
-            "hypothesis": vocal_plan["hypothesis"],
-            "why": why,
-        }
-    
     # Mix → Master handshake metadata (computed after all reports are built)
     build_result["mix_metadata"] = _compute_mix_metadata(
         final_bus=bus,
@@ -1315,7 +1206,6 @@ def build_mix(
         dimension_report=dimension_report,
         emphasis_report=build_result.get("emphasis_report"),
         stereo_width_param=1.0,
-        stereo_imaging_enabled=False,
         limiter_ceiling_db=-1.0,
     ).model_dump()
     

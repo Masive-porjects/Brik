@@ -26,7 +26,7 @@ from audiomind.api.license import require_license
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.mix_engine import build_mix
-from audiomind.processing.render_versions import STEM_NAMES
+from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
 from audiomind.services import demo_guard
 from audiomind.session_store import save_sessions
@@ -46,11 +46,11 @@ class MixRequest(BaseModel):
     behaviour. ``dimension_enabled=False`` routes the stems exactly like
     Paso 03 (no ``dimension_report`` in the payload).
 
-    ``vocal_treatment`` opts into the ADAPTIVE vocal treatment by
-    measured register (Eje A, ``vocal_adaptive``): default ``False``
-    keeps the exact previous routing (no ``vocal_treatment_report`` key);
-    ``True`` consumes the register/f0 measured on the vocal stem and
-    reports what ran in ``vocal_treatment_report``.
+    ``vocal_treatment`` is a DEPRECATED no-op: the ``vocal_adaptive`` module
+    was deleted, so the engine has no register-driven vocal stage left. The
+    field is still ACCEPTED and IGNORED (never a 422, never a 500) so old
+    clients keep working; the mix it produces is the master-safe neutral
+    routing and the payload never carries a ``vocal_treatment_report`` key.
 
     ``auto_balance`` opts into the STEM AUTO-BALANCE (feature
     ``odd/tasks/mix-stem-balance.md``, T3–T5): default ``False`` keeps
@@ -71,6 +71,9 @@ class MixRequest(BaseModel):
     """
 
     dimension_enabled: bool = True
+    #: Deprecated no-op: accepted for backward compatibility, never read
+    #: by the endpoint (the ``vocal_adaptive`` module is gone). Kept so an
+    #: old client sending ``{"vocal_treatment": true}`` still gets 200.
     vocal_treatment: bool = False
     auto_balance: bool = False
     stem_trims: dict[str, float] | None = None
@@ -116,8 +119,9 @@ async def mix_session(
     stage: ``{"dimension_enabled": false}`` disables delay+reverb (Paso 03
     routing); no body or ``true`` keeps the default (dimension ON). The
     same body opts into the adaptive vocal treatment:
-    ``{"vocal_treatment": true}`` adds ``vocal_treatment_report`` to the
-    payload (default off keeps the previous payload).
+    ``{"vocal_treatment": true}`` is a DEPRECATED no-op — the field is
+    accepted and IGNORED (the ``vocal_adaptive`` module was deleted), so
+    old clients get a normal 200 with the neutral mix instead of a 500.
 
     The same body opts into the stem auto-balance:
     ``{"auto_balance": true}`` measures the stems and corrects ONLY the
@@ -173,9 +177,6 @@ async def mix_session(
                 session_id,
                 str(session.original_path),
                 dimension_profiles=dimension_profiles,
-                vocal_treatment=bool(
-                    request is not None and request.vocal_treatment
-                ),
                 auto_balance=bool(
                     request is not None and request.auto_balance
                 ),

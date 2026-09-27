@@ -377,39 +377,11 @@ export async function activateLicense(
   return res.json();
 }
 
-/* ── Stem Splitter ───────────────────────────────────── */
-
-export interface StemSplitResult {
-  session_id: string;
-  status: string;
-  stems: Record<string, string>;
-  sample_rate: number;
-  duration_seconds: number;
-}
-
-export async function splitStems(
-  sessionId: string,
-  model: string = "htdemucs",
-): Promise<StemSplitResult> {
-  const res = await fetch(
-    `${API_BASE}/session/${sessionId}/split?model=${model}`,
-    {
-      method: "POST",
-      headers: { ...licenseHeaders() },
-    },
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Stem split failed" }));
-    throw new Error(err.detail || "Stem split failed");
-  }
-  return res.json();
-}
-
-export async function listStems(sessionId: string): Promise<StemSplitResult> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/stems`);
-  if (!res.ok) throw new Error("Failed to list stems");
-  return res.json();
-}
+/* Stem splitting has no standalone HTTP surface: the
+   `/session/{id}/split` endpoint was removed, so the Studio client no longer
+   exposes a split call. Separation still runs inside POST `/session/{id}/mix`
+   (backend `processing/splitter.py`, Demucs ONNX) — it is just not a
+   standalone request the client can make. */
 
 export function getStemUrl(sessionId: string, stemName: string): string {
   return `${API_BASE}/session/${sessionId}/stem/${stemName}`;
@@ -425,37 +397,6 @@ export async function downloadStem(
   );
   if (!res.ok) throw new Error("Failed to download stem");
   return res.blob();
-}
-
-/* ── Vocal Chain ─────────────────────────────────────── */
-
-export interface VocalChainParams {
-  deesser_amount: number;
-  pitch_shift_semitones: number;
-  cohesion_amount: number;
-}
-
-export interface VocalChainResult {
-  session_id: string;
-  status: string;
-  gain_reduction_db: number;
-  output_path: string;
-}
-
-export async function processVocalChain(
-  sessionId: string,
-  params: VocalChainParams,
-): Promise<VocalChainResult> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/vocal`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
-    body: JSON.stringify(params),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Vocal processing failed" }));
-    throw new Error(err.detail || "Vocal processing failed");
-  }
-  return res.json();
 }
 
 /* ── Mix Engine ─────────────────────────────────────── */
@@ -556,112 +497,6 @@ export async function mixTracks(
 /** Stable URL of the persisted mix WAV (survives session reload). */
 export function getMixAudioUrl(sessionId: string): string {
   return `${API_BASE}/session/${sessionId}/audio/mix`;
-}
-
-/* ── SongStarter ──────────────────────────────────── */
-
-export interface BeatParams {
-  bpm: number;
-  scale: string;
-  root_note: string;
-  swing_amount?: number;
-}
-
-export interface BeatResponse {
-  beat_id: string;
-  bpm: number;
-  scale: string;
-  root_note: string;
-  swing_amount: number;
-  duration: number;
-  output_path: string;
-  stems: Record<string, string>;
-}
-
-export interface SavedBeat {
-  id: string;
-  name?: string;
-  bpm: number;
-  scale: string;
-  root_note: string;
-  swing_amount: number;
-  duration: number;
-  created_at: string;
-}
-
-export async function generateBeat(
-  sessionId: string,
-  params: BeatParams,
-): Promise<BeatResponse> {
-  const res = await fetch(
-    `${API_BASE}/session/${sessionId}/beat/generate`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
-    },
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Beat generation failed" }));
-    throw new Error(err.detail || "Beat generation failed");
-  }
-  return res.json();
-}
-
-export async function saveBeat(
-  sessionId: string,
-  beatId: string,
-  name?: string,
-  params?: BeatParams,
-): Promise<{ message: string; beat_id: string }> {
-  const body: Record<string, unknown> = { session_id: sessionId, beat_id: beatId };
-  if (name) body.name = name;
-  if (params) {
-    body.bpm = params.bpm;
-    body.scale = params.scale;
-    body.root_note = params.root_note;
-    body.swing_amount = params.swing_amount ?? 0.3;
-  }
-  const res = await fetch(`${API_BASE}/beat/save`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Save failed" }));
-    throw new Error(err.detail || "Save failed");
-  }
-  return res.json();
-}
-
-export async function listBeats(): Promise<SavedBeat[]> {
-  const res = await fetch(`${API_BASE}/beats`);
-  if (!res.ok) throw new Error("Failed to list beats");
-  return res.json();
-}
-
-export async function getBeat(beatId: string): Promise<SavedBeat> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`);
-  if (!res.ok) throw new Error("Beat not found");
-  return res.json();
-}
-
-export async function deleteBeat(beatId: string): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`, { method: "DELETE" });
-  if (!res.ok) throw new Error("Failed to delete beat");
-  return res.json();
-}
-
-export function getBeatAudioUrl(sessionId: string, beatId: string, stem?: string): string {
-  let url = `${API_BASE}/session/${sessionId}/beat/${beatId}/audio`;
-  if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  return url;
-}
-
-export function getSavedBeatAudioUrl(beatId: string, stem?: string): string {
-  let url = `${API_BASE}/beat/${beatId}/audio`;
-  if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  return url;
 }
 
 export async function downloadMastered(

@@ -591,7 +591,18 @@ class TestDimensionOptional:
 
         resp = client.post(f"/api/session/{session_id}/mix")
 
-        class TestCreativeModeEndpoint:
+        assert resp.status_code == 200, resp.text
+        payload = json.loads(resp.headers["x-mix-result"])
+        assert "dimension_report" in payload
+
+
+class TestStemAutoBalanceNeutralStatus:
+    """T4: ``balance_report`` honest reporting under a neutral genre."""
+
+    def test_balance_report_neutral_status(self, tmp_path, monkeypatch):
+        """Unknown genre → neutral fallback (d=0.0, target = groove). The
+        report is honest about what actually happened: with the voice 14 dB
+        under the groove the correction IS applied (raises vocals toward
         groove), so applied=True + vocals_db>0; the exact no-op case is
         covered by the pure-module tests."""
         monkeypatch.setattr(mix_engine, "split_audio", _fake_split_low_vocals)

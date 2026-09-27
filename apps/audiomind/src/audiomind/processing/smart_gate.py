@@ -105,7 +105,6 @@ def _signature_engaged(params: MasteringParameters) -> list[str]:
         params.clarity_wet != _CLARITY_WET_DEFAULT
         or params.stereo_width != 1.0
         or params.haas_delay_ms != 0.0
-        or params.stereo_imaging_enabled
     ):
         engaged.append("spatial")
     if (
