@@ -98,6 +98,10 @@ try:
     from audiomind.services import supabase_client as _supabase_client
 
     settings.session_store_backend = "file"
+    # The suite has no Supabase backend (it is sealed below), so it explicitly
+    # opts into the dev identity. Production must never set this flag; the
+    # security tests turn it off to prove auth fails closed there.
+    settings.allow_dev_auth = True
     _session_backend.reset_session_backend()
     _session_backend._backend = _session_backend.FileSessionBackend(  # noqa: SLF001
         _HARNESS_SESSIONS_DIR / "sessions.json"

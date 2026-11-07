@@ -1,10 +1,11 @@
 import asyncio
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
+from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.config import settings
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import demo_guard
@@ -21,8 +22,16 @@ _background_tasks: set[asyncio.Future[Any]] = set()
 
 
 @router.post("/upload", response_model=SessionData)
-async def upload_audio(file: UploadFile = File(...)) -> SessionData:
-    """Upload an audio file for mastering analysis."""
+async def upload_audio(
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+    file: UploadFile = File(...),
+) -> SessionData:
+    """Upload an audio file for mastering analysis.
+
+    Auth is optional so the public demo keeps working anonymously. When the
+    caller is signed in, the session records their id as ``owner_id``; private
+    endpoints (SongStarter) use it to deny cross-user access.
+    """
     # Validate file type
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -57,6 +66,7 @@ async def upload_audio(file: UploadFile = File(...)) -> SessionData:
     # Create session data
     session = SessionData(
         session_id=session_id,
+        owner_id=ctx.user_id if ctx else None,
         status=ProcessingStatus.UPLOADED,
         original_path=str(file_path),
         original_filename=file.filename,
@@ -125,11 +135,20 @@ async def upload_audio(file: UploadFile = File(...)) -> SessionData:
 
 
 @router.post("/session/new")
-async def create_session(data: dict[str, Any] | None = None) -> dict[str, str]:
-    """Create a new processing session (used by SongStarter tests)."""
+async def create_session(
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+    data: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Create a new processing session (used by SongStarter tests).
+
+    Auth is optional to keep the legacy anonymous path working, but a signed-in
+    caller owns the new session. SongStarter creates its working session here
+    so the backend can verify ownership before generating or serving audio.
+    """
     session_id = str(uuid.uuid4())
     sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=ctx.user_id if ctx else None,
         status=ProcessingStatus.UPLOADED,
     )
     save_sessions(sessions)

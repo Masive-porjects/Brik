@@ -11,6 +11,14 @@ import {
   getAudioUrl,
   getDownloadUrl,
   getMixAudioUrl,
+  createSession,
+  generateBeat,
+  saveBeat,
+  listBeats,
+  getBeat,
+  deleteBeat,
+  fetchBeatAudioBlob,
+  fetchSavedBeatAudioBlob,
   mixTracks,
   processAudio,
   submitMixJob,
@@ -1286,5 +1294,179 @@ describe('handleUnauthorized — refresh primero, luego signOut + redirect', () 
 
     expect(mockSignOut).toHaveBeenCalledTimes(1);
     expect(mockHref.href).toBe('/login');
+  });
+});
+
+/* ── SongStarter: auth headers en las llamadas de beat ──────────────────── */
+
+describe('SongStarter auth headers', () => {
+  const API = 'http://localhost:8000/api';
+  const SID = 'session-123';
+  const BEAT_ID = 'abc123def456';
+
+  beforeEach(() => {
+    // Sesión autenticada: authHeaders() adjunta Authorization.
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-test' } },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    mockGetSession.mockReset();
+  });
+
+  const stubFetch = (response: Response) => {
+    const fetchMock = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('createSession envía Authorization y POSTea /session/new', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ session_id: SID }), { status: 200 }),
+    );
+    await createSession();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/new`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+        body: JSON.stringify({}),
+      }),
+    );
+  });
+
+  it('generateBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(
+        JSON.stringify({
+          beat_id: BEAT_ID,
+          bpm: 120,
+          scale: 'major',
+          root_note: 'C',
+          swing_amount: 0.3,
+          duration: 8,
+          output_path: '/tmp/mix.wav',
+          stems: { kick: '/tmp/kick.wav' },
+        }),
+        { status: 200 },
+      ),
+    );
+    await generateBeat(SID, { bpm: 120, scale: 'major', root_note: 'C' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/generate`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+      }),
+    );
+  });
+
+  it('saveBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ message: 'ok', beat_id: BEAT_ID }), {
+        status: 200,
+      }),
+    );
+    await saveBeat(SID, BEAT_ID, 'mi beat');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/save`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+      }),
+    );
+  });
+
+  it('listBeats envía Authorization', async () => {
+    const fetchMock = stubFetch(new Response(JSON.stringify([]), { status: 200 }));
+    await listBeats();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beats`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('getBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ id: BEAT_ID }), { status: 200 }),
+    );
+    await getBeat(BEAT_ID);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('deleteBeat envía Authorization y método DELETE', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ message: 'deleted' }), { status: 200 }),
+    );
+    await deleteBeat(BEAT_ID);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}`,
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+        status: 200,
+      }),
+    );
+    const blob = await fetchBeatAudioBlob(SID, BEAT_ID);
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/${BEAT_ID}/audio`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchSavedBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+        status: 200,
+      }),
+    );
+    const blob = await fetchSavedBeatAudioBlob(BEAT_ID);
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}/audio`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchBeatAudioBlob con stem appendea ?stem=', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['x'], { type: 'audio/wav' }), { status: 200 }),
+    );
+    await fetchBeatAudioBlob(SID, BEAT_ID, 'kick');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/${BEAT_ID}/audio?stem=kick`,
+      expect.anything(),
+    );
   });
 });

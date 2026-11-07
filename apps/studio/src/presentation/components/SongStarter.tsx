@@ -6,15 +6,18 @@ import {
   Trash2, Download, Volume2, VolumeX,
 } from "lucide-react";
 import {
-  generateBeat,
-  saveBeat,
-  listBeats,
+  createSession,
   deleteBeat,
-  getBeatAudioUrl,
+  fetchBeatAudioBlob,
+  fetchSavedBeatAudioBlob,
+  generateBeat,
+  listBeats,
+  saveBeat,
   type BeatParams,
   type BeatResponse,
   type SavedBeat,
 } from "@/lib/api";
+import { createBlobUrlCache } from "@/adapters/api/blobCache";
 import GrooveSequencer from "@/components/audio/GrooveSequencer";
 import { useTranslation } from "@/i18n";
 
@@ -172,7 +175,7 @@ interface SongStarterProps {
   disabled?: boolean;
 }
 
-export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
+export default function SongStarter({ sessionId: sessionIdProp, disabled }: SongStarterProps) {
   const { t } = useTranslation();
   const [params, setParams] = useState<BeatParams>(DEFAULT_BEAT_PARAMS);
   const [generating, setGenerating] = useState(false);
@@ -182,15 +185,35 @@ export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
   const [savedBeats, setSavedBeats] = useState<SavedBeat[]>([]);
   const [loadingBeats, setLoadingBeats] = useState(false);
 
-  // Generate a stable session ID for the SongStarter (fallback if no session)
-  const [stableSessionId] = useState<string>(() => {
-    if (typeof crypto !== "undefined" && crypto.randomUUID) {
-      return crypto.randomUUID();
-    }
-    return `ss-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  });
+  // Sesión real registrada en el backend. Cuando el padre no provee una
+  // (sesión nula), SongStarter la crea vía /api/session/new en lugar de
+  // inventar un id local que el backend nunca vio.
+  const [sessionId, setSessionId] = useState<string | null>(sessionIdProp ?? null);
 
-  const effectiveSessionId = sessionId ?? stableSessionId;
+  // Origen del audio del beat actual: "outputs" para beats recién generados,
+  // "projects" para beats cargados de la librería guardada. Cada origen usa un
+  // endpoint distinto, y ambos exigen autenticación (no se puede poner
+  // Authorization en <audio src>, de ahí el fetch + blob URL).
+  const [audioMode, setAudioMode] = useState<"outputs" | "projects">("outputs");
+
+  // Caché de URLs de objeto (blob:...) para el audio. Cada entrada es un blob
+  // obtenido con fetch autenticado; al cambiar de beat se invalida todo para
+  // que ningún <audio> siga referenciando un blob ajeno o del beat previo.
+  const cacheRef = useRef(createBlobUrlCache());
+  const [blobUrls, setBlobUrls] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (sessionId) return;
+    (async () => {
+      try {
+        const { session_id } = await createSession();
+        setSessionId(session_id);
+      } catch {
+        // No hay sesión: el transporte de audio quedará sin sesionar.
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ── Shared audio transport ─────────────────────────
      One Audio element per stem (plus one for the mix),
@@ -201,17 +224,55 @@ export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
   const [activeStems, setActiveStems] = useState<Set<string>>(new Set());
   const [mixPlaying, setMixPlaying] = useState(false);
 
-  // Map each stem/mix to its audio URL for the current beat
-  const beatUrls = useMemo<Record<string, string>>(() => {
-    if (!beat) return {};
-    const urls: Record<string, string> = {
-      mix: getBeatAudioUrl(effectiveSessionId, beat.beat_id),
+  // URL de objeto (blob:...) por stem/mix del beat actual.
+  const beatUrls = blobUrls;
+
+  // Cuando aparece un beat nuevo: se limpian los src de los <audio>, se
+  // revocan las URLs de objeto del beat anterior (bump de generación) y se
+  // obtienen nuevas URLs autenticadas para el mix y cada stem.
+  useEffect(() => {
+    if (!sessionId || !beat) {
+      if (!beat) {
+        cacheRef.current.revokeAll();
+      }
+      return;
+    }
+
+    // 1. Revocar todas las URLs de objeto del beat anterior. Los <audio> ya
+    //    tendrán su src sobrescrito por ensureAudio cuando se reanude la
+    //    reproducción; revocar antes es seguro porque el blob ya se cargó.
+    cacheRef.current.bumpGeneration();
+
+    // 2. Obtener (fetch autenticado + blob URL) para mix y cada stem.
+
+    // 3. Obtener (fetch autenticado + blob URL) para mix y cada stem.
+    const fetchOne = async (key: string) => {
+      const blob =
+        key === "mix"
+          ? audioMode === "projects"
+            ? await fetchSavedBeatAudioBlob(beat.beat_id)
+            : await fetchBeatAudioBlob(sessionId, beat.beat_id)
+          : audioMode === "projects"
+            ? await fetchSavedBeatAudioBlob(beat.beat_id, key)
+            : await fetchBeatAudioBlob(sessionId, beat.beat_id, key);
+      const url = await cacheRef.current.get(key, () => Promise.resolve(blob));
+      return { key, url };
     };
-    Object.keys(beat.stems).forEach((name) => {
-      urls[name] = getBeatAudioUrl(effectiveSessionId, beat.beat_id, name);
+    Promise.all(
+      ["mix", ...Object.keys(beat.stems)].map(fetchOne),
+    ).then((results) => {
+      const next: Record<string, string> = {};
+      results.forEach(({ key, url }) => {
+        next[key] = url;
+      });
+      setBlobUrls(next);
     });
-    return urls;
-  }, [beat, effectiveSessionId]);
+
+    return () => {
+      // Cleanup si el componente se desmonta antes de terminar: revocar todo.
+      cacheRef.current.revokeAll();
+    };
+  }, [sessionId, beat, audioMode]);
 
   const handleAudioEnded = useCallback((key: string) => {
     if (key === "mix") {
@@ -384,25 +445,26 @@ export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
 
   // Generate a beat
   const handleGenerate = useCallback(async () => {
-    if (disabled) return;
+    if (disabled || !sessionId) return;
     setGenerating(true);
     setSaved(false);
     try {
-      const result = await generateBeat(effectiveSessionId, params);
+      const result = await generateBeat(sessionId, params);
+      setAudioMode("outputs");
       setBeat(result);
     } catch {
       setBeat(null);
     } finally {
       setGenerating(false);
     }
-  }, [effectiveSessionId, params, disabled]);
+  }, [sessionId, params, disabled]);
 
   // Save the current beat
   const handleSave = useCallback(async () => {
     if (!beat || saving) return;
     setSaving(true);
     try {
-      await saveBeat(effectiveSessionId, beat.beat_id, undefined, {
+      await saveBeat(sessionId!, beat.beat_id, undefined, {
         bpm: beat.bpm,
         scale: beat.scale,
         root_note: beat.root_note,
@@ -415,7 +477,7 @@ export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
     } finally {
       setSaving(false);
     }
-  }, [beat, saving, effectiveSessionId, refreshBeats]);
+  }, [beat, saving, sessionId, refreshBeats]);
 
   // Load a saved beat
   const handleLoadBeat = useCallback((saved: SavedBeat) => {
@@ -425,6 +487,7 @@ export default function SongStarter({ sessionId, disabled }: SongStarterProps) {
       root_note: saved.root_note,
       swing_amount: saved.swing_amount,
     });
+    setAudioMode("projects");
     // Construct a beat from the saved data for playback
     setBeat({
       beat_id: saved.id,

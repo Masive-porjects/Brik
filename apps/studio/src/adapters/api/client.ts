@@ -1447,6 +1447,19 @@ export interface SavedBeat {
   created_at: string;
 }
 
+export async function createSession(): Promise<{ session_id: string }> {
+  const res = await fetch(`${API_BASE}/session/new`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to create session" }));
+    throw new Error(err.detail || "Failed to create session");
+  }
+  return res.json();
+}
+
 export async function generateBeat(
   sessionId: string,
   params: BeatParams,
@@ -1455,7 +1468,7 @@ export async function generateBeat(
     `${API_BASE}/session/${sessionId}/beat/generate`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
       body: JSON.stringify(params),
     },
   );
@@ -1482,7 +1495,7 @@ export async function saveBeat(
   }
   const res = await fetch(`${API_BASE}/beat/save`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -1493,33 +1506,64 @@ export async function saveBeat(
 }
 
 export async function listBeats(): Promise<SavedBeat[]> {
-  const res = await fetch(`${API_BASE}/beats`);
+  const res = await fetch(`${API_BASE}/beats`, {
+    headers: { ...(await authHeaders()) },
+  });
   if (!res.ok) throw new Error("Failed to list beats");
   return res.json();
 }
 
 export async function getBeat(beatId: string): Promise<SavedBeat> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`);
+  const res = await fetch(`${API_BASE}/beat/${beatId}`, {
+    headers: { ...(await authHeaders()) },
+  });
   if (!res.ok) throw new Error("Beat not found");
   return res.json();
 }
 
 export async function deleteBeat(beatId: string): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`, { method: "DELETE" });
+  const res = await fetch(`${API_BASE}/beat/${beatId}`, {
+    method: "DELETE",
+    headers: { ...(await authHeaders()) },
+  });
   if (!res.ok) throw new Error("Failed to delete beat");
   return res.json();
 }
 
-export function getBeatAudioUrl(sessionId: string, beatId: string, stem?: string): string {
+/**
+ * Obtiene el audio de un beat generado (outputs) como un Blob, autenticado.
+ * Los elementos <audio> no pueden enviar Authorization, así que el caller
+ * debería envolver el resultado en `URL.createObjectURL` (o usar la caché de
+ * blobs de `blobCache`) y revocar la URL cuando ya no se necesite.
+ */
+export async function fetchBeatAudioBlob(
+  sessionId: string,
+  beatId: string,
+  stem?: string,
+): Promise<Blob> {
   let url = `${API_BASE}/session/${sessionId}/beat/${beatId}/audio`;
   if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  return url;
+  const res = await fetch(url, {
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to fetch beat audio");
+  return res.blob();
 }
 
-export function getSavedBeatAudioUrl(beatId: string, stem?: string): string {
+/**
+ * Obtiene el audio de un beat guardado (projects) como un Blob, autenticado.
+ */
+export async function fetchSavedBeatAudioBlob(
+  beatId: string,
+  stem?: string,
+): Promise<Blob> {
   let url = `${API_BASE}/beat/${beatId}/audio`;
   if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  return url;
+  const res = await fetch(url, {
+    headers: { ...(await authHeaders()) },
+  });
+  if (!res.ok) throw new Error("Failed to fetch saved beat audio");
+  return res.blob();
 }
 
 export async function downloadMastered(
