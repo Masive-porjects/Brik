@@ -5,6 +5,7 @@ GET  /api/session/{id}/stems  — list stem metadata
 GET  /api/session/{id}/stem/{stem} — serve individual stem WAV
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from audiomind.api.license import require_license
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.services import demo_guard
 
 router = APIRouter()
 
@@ -44,10 +46,18 @@ async def split_session(
         )
 
     try:
-        result = split_audio(
-            input_path=session.original_path,
-            output_dir=settings.output_dir / session_id / "stems",
-            model=model,
+        # split_audio ejecuta Demucs (proceso hijo aislado por defecto) y
+        # bloquea el thread caller. Se delega al pool de DSP para no
+        # bloquear el event loop de FastAPI, igual que ya hacen /mix y
+        # /process. demo_guard.DSP_THREAD_POOL es el mismo pool que usan
+        # esas rutas, sin duplicar infraestructura.
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            demo_guard.DSP_THREAD_POOL,
+            split_audio,
+            session.original_path,
+            settings.output_dir / session_id / "stems",
+            model,
         )
         return {
             "session_id": session_id,

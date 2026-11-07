@@ -202,23 +202,32 @@ def _split_audio_isolated(
             settings.demucs_timeout_seconds,
             target,
         )
+        # Popen (no run) para exponer el proceso hijo y poder hacer kill()
+        # explícito en caso de timeout o cancelación. communicate(timeout=)
+        # espera la finalización; al expirar, se mata el proceso raíz y se
+        # vacían los buffers para evitar deadlocks por pipes llenos.
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         try:
-            completed = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=settings.demucs_timeout_seconds,
+            stdout, stderr = proc.communicate(
+                timeout=settings.demucs_timeout_seconds
             )
-        except subprocess.TimeoutExpired as err:
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()  # vaciar buffers tras kill para evitar deadlock
             raise TimeoutError(
                 f"Demucs isolation timed out after {settings.demucs_timeout_seconds}s"
-            ) from err
+            ) from None
 
-        if completed.returncode != 0:
-            tail = (completed.stderr or "").strip().splitlines()[-8:]
+        if proc.returncode != 0:
+            tail = (stderr or "").strip().splitlines()[-8:]
             raise RuntimeError(
                 "Demucs isolation failed "
-                f"(exit {completed.returncode}):\n" + "\n".join(tail)
+                f"(exit {proc.returncode}):\n" + "\n".join(tail)
             )
 
         if not result_json.exists():

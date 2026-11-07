@@ -39,24 +39,46 @@ def _fake_stems(target: Path) -> dict[str, str]:
     return out
 
 
-def _patch_subprocess(monkeypatch, *, returncode=0, payload=None, stderr=""):
-    """Replace subprocess.run and capture the argv the parent built."""
+def _patch_subprocess(monkeypatch, *, returncode=0, payload=None, stderr="", timeout_on_communicate=False):
+    """Replace subprocess.Popen and capture the argv the parent built.
+
+    Popen no recibe timeout; el timeout se pasa a communicate(timeout=), por
+    lo que se captura ahí.
+    """
     captured: dict = {}
 
-    def fake_run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        captured["timeout"] = kwargs.get("timeout")
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["timeout"] = None
+            self.cmd = cmd
+            self.returncode = returncode
+            self._stderr = stderr
+            self._communicate_calls = 0
 
-        # argv is INPUT OUTPUT_DIR MODEL PRECISION RESULT_JSON THREADS; the
-        # result file is positional (-2), not the last argument.
-        result_file = Path(cmd[-2])
-        if returncode == 0 and payload is not None:
-            result_file.write_text(json.dumps(payload), encoding="utf-8")
-        return subprocess.CompletedProcess(
-            args=cmd, returncode=returncode, stdout="", stderr=stderr
-        )
+        def communicate(self, timeout=None):
+            self._communicate_calls += 1
+            captured["timeout"] = timeout
+            if timeout_on_communicate and self._communicate_calls == 1:
+                # Primera llamada (con timeout): simula expiración.
+                t = timeout if timeout is not None else 5
+                raise subprocess.TimeoutExpired(cmd="x", timeout=t)
+            # Segunda llamada (tras kill, sin timeout): vacía buffers.
+            if returncode == 0 and payload is not None:
+                result_file = Path(self.cmd[-2])
+                result_file.write_text(json.dumps(payload), encoding="utf-8")
+            return ("", self._stderr)
 
-    monkeypatch.setattr(splitter.subprocess, "run", fake_run)
+        def kill(self):
+            pass
+
+        def poll(self):
+            return self.returncode
+
+    def fake_popen(cmd, **kwargs):
+        return FakeProc(cmd, **kwargs)
+
+    monkeypatch.setattr(splitter.subprocess, "Popen", fake_popen)
     return captured
 
 
@@ -191,10 +213,8 @@ class TestIsolatedFailureModes:
         source = tmp_path / "in.wav"
         source.write_bytes(b"RIFF")
 
-        def boom(cmd, **kwargs):
-            raise subprocess.TimeoutExpired(cmd, 5)
-
-        monkeypatch.setattr(splitter.subprocess, "run", boom)
+        # communicate lanza TimeoutExpired tras el timeout configurado.
+        _patch_subprocess(monkeypatch, returncode=0, timeout_on_communicate=True)
 
         with pytest.raises(TimeoutError, match="timed out after 5s"):
             splitter.split_audio(source, tmp_path / "stems")
