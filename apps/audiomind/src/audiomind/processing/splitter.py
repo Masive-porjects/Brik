@@ -22,6 +22,7 @@ import logging
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,67 @@ from audiomind.config import settings
 logger = logging.getLogger(__name__)
 
 STEM_NAMES = ("drums", "bass", "other", "vocals")
+
+
+class _DemucsProcessEntry:
+    """Entrada del registro de procesos Demucs activos.
+
+    Reglas de propiedad:
+    - Único propietario de proc.communicate() es el hilo que ejecuta
+      _split_audio_isolated (el hilo del DSP_THREAD_POOL).
+    - La cancelación externa (cancel_demucs_process) solo marca el estado
+      y, opcionalmente, llama proc.kill(). NUNCA llama a communicate().
+    - El hilo propietario es responsable de recoger stdout/stderr y
+      confirmar la finalización.
+    """
+
+    def __init__(self) -> None:
+        self.proc: subprocess.Popen | None = None
+        self.cancel_requested = threading.Event()
+        self.owner_thread: threading.Thread | None = None
+        self.finished = threading.Event()
+        self._killed = False  # Evita doble kill() bajo cancelaciones concurrentes
+
+
+# Registro de operaciones Demucs activas para permitir cancelación externa
+# (por ejemplo, cancelación de petición HTTP). La clave es el directorio de
+# salida, que es único por sesión.
+#
+# La entrada se registra ANTES de crear el proceso, para evitar procesos
+# huérfanos si la cancelación llega entre la creación y el registro.
+_ACTIVE_DEMUCS_PROCESSES: dict[str, _DemucsProcessEntry] = {}
+_ACTIVE_PROCESSES_LOCK = threading.Lock()
+
+
+def cancel_demucs_process(output_dir: str | Path) -> bool:
+    """Solicita la cancelación del proceso Demucs asociado a ``output_dir``.
+
+    Marca la operación como cancelada y, si el proceso ya existe, llama a
+    proc.kill(). NUNCA llama a proc.communicate() — ese es responsabilidad
+    exclusiva del hilo propietario (_split_audio_isolated).
+
+    Devuelve ``True`` si se encontró la operación, ``False`` si no existe
+    (por ejemplo, ya terminó o nunca se registró).
+    """
+    key = str(output_dir)
+    with _ACTIVE_PROCESSES_LOCK:
+        entry = _ACTIVE_DEMUCS_PROCESSES.get(key)
+        if entry is None:
+            return False
+        entry.cancel_requested.set()
+        proc_to_kill = None
+        if entry.proc is not None and not entry._killed:
+            entry._killed = True
+            proc_to_kill = entry.proc
+
+    if proc_to_kill is not None:
+        try:
+            proc_to_kill.kill()
+        except Exception:
+            # El proceso puede ya haber terminado.
+            pass
+    return True
+
 
 #: Stems cache. Separation costs ~28 s per 10 s of audio (measured), and
 #: ``build_mix`` calls ``split_audio`` on EVERY render — without this, each
@@ -179,6 +241,16 @@ def _split_audio_isolated(
     The parent waits for the child and then reads a small JSON result file. All
     audio leaves the process through the filesystem, so nothing large has to
     cross a pipe.
+
+    Lifecycle of cancellation safety:
+    1. Register operation BEFORE creating the process (avoid orphans).
+    2. Create the process.
+    3. Associate the process with the operation entry.
+    4. communicate() is called exclusively from this thread (the pool worker).
+    5. External cancellation (cancel_demucs_process) marks the entry and may
+       call proc.kill(), but never communicate().
+    6. On termination (success, error, timeout, or external cancellation), the
+       owner thread cleans the registry in a finally block, verifying identity.
     """
     source = Path(input_path).resolve()
     target = _resolve_output_dir(input_path, output_dir)
@@ -203,16 +275,59 @@ def _split_audio_isolated(
             target,
         )
         # Popen (no run) para exponer el proceso hijo y poder hacer kill()
-        # explícito en caso de timeout o cancelación. communicate(timeout=)
+        # explícito en caso de cancelación o timeout. communicate(timeout=)
         # espera la finalización; al expirar, se mata el proceso raíz y se
         # vacían los buffers para evitar deadlocks por pipes llenos.
+
+        # 1. Register operation BEFORE creating the process (avoid orphans).
+        # Si ya existe una entrada para esta clave (por ejemplo, porque
+        # cancel_demucs_process fue llamada antes), reusarla en lugar de
+        # crear una nueva, para no perder el estado de cancel_requested.
+        with _ACTIVE_PROCESSES_LOCK:
+            entry = _ACTIVE_DEMUCS_PROCESSES.get(str(target))
+            if entry is None:
+                entry = _DemucsProcessEntry()
+                _ACTIVE_DEMUCS_PROCESSES[str(target)] = entry
+
+        # 2. Cancel before start: if cancellation was requested before we
+        #    created the process, do not start it at all.
+        if entry.cancel_requested.is_set():
+            with _ACTIVE_PROCESSES_LOCK:
+                existing = _ACTIVE_DEMUCS_PROCESSES.get(str(target))
+                if existing is entry:
+                    _ACTIVE_DEMUCS_PROCESSES.pop(str(target), None)
+            raise RuntimeError("Demucs separation cancelled before start")
+
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
+        # 3. Associate the process with the operation entry.
+        entry.proc = proc
+        entry.owner_thread = threading.current_thread()
+
+        # 4. Cancel during startup: if cancellation arrived while we were
+        #    creating the process, detect it and terminate before continuing.
+        if entry.cancel_requested.is_set():
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.communicate()  # owner thread collects streams
+            except Exception:
+                pass
+            with _ACTIVE_PROCESSES_LOCK:
+                existing = _ACTIVE_DEMUCS_PROCESSES.get(str(target))
+                if existing is entry:
+                    _ACTIVE_DEMUCS_PROCESSES.pop(str(target), None)
+            raise RuntimeError("Demucs separation cancelled during startup")
+
+        stdout = stderr = ""
         try:
+            # 4'. communicate() is called exclusively from this thread.
             stdout, stderr = proc.communicate(
                 timeout=settings.demucs_timeout_seconds
             )
@@ -222,6 +337,14 @@ def _split_audio_isolated(
             raise TimeoutError(
                 f"Demucs isolation timed out after {settings.demucs_timeout_seconds}s"
             ) from None
+        finally:
+            # 8. Clean the registry, verifying identity to avoid premature
+            #    removal of another operation's entry.
+            entry.finished.set()
+            with _ACTIVE_PROCESSES_LOCK:
+                existing = _ACTIVE_DEMUCS_PROCESSES.get(str(target))
+                if existing is entry:
+                    _ACTIVE_DEMUCS_PROCESSES.pop(str(target), None)
 
         if proc.returncode != 0:
             tail = (stderr or "").strip().splitlines()[-8:]

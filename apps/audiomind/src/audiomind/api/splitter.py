@@ -9,13 +9,17 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from audiomind.api.license import require_license
 from audiomind.api.upload import sessions
 from audiomind.config import settings
-from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.processing.splitter import (
+    STEM_NAMES,
+    cancel_demucs_process,
+    split_audio,
+)
 from audiomind.services import demo_guard
 
 router = APIRouter()
@@ -66,9 +70,26 @@ async def split_session(
             "sample_rate": result["sample_rate"],
             "duration_seconds": result["duration_seconds"],
         }
+    except asyncio.CancelledError:
+        # El cliente canceló la petición HTTP. Terminar el proceso Demucs si
+        # sigue ejecutándose para no dejar procesos huérfanos consumiendo
+        # CPU y memoria. Re-lanzar CancelledError para mantener la semántica
+        # de cancelación de FastAPI.
+        cancel_demucs_process(settings.output_dir / session_id / "stems")
+        raise
+    except TimeoutError as e:
+        # Timeout del proceso Demucs: el proceso ya fue muerto por
+        # _split_audio_isolated. Reportar 504 (Gateway Timeout) en lugar de
+        # 500, pues es un timeout de operación pesada, no un error de
+        # procesamiento.
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"Stem separation timed out: {e}",
+        ) from e
     except Exception as e:
         raise HTTPException(
-            status_code=500, detail=f"Stem separation failed: {str(e)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Stem separation failed: {str(e)}"
         ) from e
 
 
