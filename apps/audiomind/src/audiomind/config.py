@@ -234,6 +234,21 @@ class Settings(BaseSettings):
     # libraries decide.
     demucs_threads: int = 4
 
+    # ── Readiness probes (P0-2 Entrega 2) ────────────────────────────────
+    # /api/health/ready es 100% informativo: jamás gatea operaciones de
+    # negocio. Los probes corren en un executor PROPIO con tope de 5 workers
+    # (ver api/health_ready.py), nunca en demo_guard.DSP_THREAD_POOL.
+    #
+    # Deadline total (wall-clock) de una petición de readiness: al vencer,
+    # los probes sin terminar se reportan "unknown" y la respuesta vuelve.
+    ready_deadline_seconds: float = 5.0
+    # Capacidad del pool de probes. El executor techoa este valor en 5:
+    # cinco es el máximo de workers, no un default ampliable.
+    ready_max_concurrent_probes: int = 5
+    # Timeout REAL de la operación de red del probe de Supabase (httpx) y
+    # base del watchdog de slots atascados (3× este valor).
+    ready_probe_hard_timeout_seconds: float = 4.0
+
     # ── Transporte del LLM del bucle agéntico ────────────────────────────
     # CON CUIDADO: `extra="forbid"` está activo (default de BaseSettings). Una
     # clave escrita en el `.env` que ningún campo declare NO se ignora — revienta

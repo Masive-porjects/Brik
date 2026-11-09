@@ -10,6 +10,7 @@ from starlette.requests import Request
 
 from audiomind.api.agent import router as agent_router
 from audiomind.api.batch import router as batch_router
+from audiomind.api.health_ready import router as health_ready_router
 from audiomind.api.jobs import router as jobs_router
 from audiomind.api.license import router as license_router
 from audiomind.api.mastering import router as mastering_router
@@ -84,6 +85,7 @@ app.include_router(batch_router, prefix="/api")
 app.include_router(jobs_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
+app.include_router(health_ready_router, prefix="/api")
 
 
 @app.get("/health")
