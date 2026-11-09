@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.config import settings
+from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import demo_guard
 from audiomind.session_store import load_sessions, save_sessions
@@ -43,25 +44,19 @@ async def upload_audio(
             detail=f"Unsupported format '{suffix}'. Only WAV and MP3 are supported.",
         )
 
-    # Validate file size
-    content = await file.read()
-    size_mb = len(content) / (1024 * 1024)
-    if size_mb > settings.max_file_size_mb:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large ({size_mb:.1f}MB). Maximum is {settings.max_file_size_mb}MB.",
-        )
-
-    # Create session
+    # Create session id and destination before streaming so a failed upload
+    # can always clean up its own partial file.
     session_id = str(uuid.uuid4())
     filename = f"{session_id}{suffix}"
-    file_path = settings.upload_dir / filename
+    file_path = (settings.upload_dir / filename).resolve()
 
-    # Ensure absolute path
-    file_path = file_path.resolve()
-    
-    # Save file
-    file_path.write_bytes(content)
+    # Stream to disk in bounded chunks: the file is never fully buffered in
+    # memory and the exact file limit is enforced as the bytes arrive. The
+    # helper removes the partial file on any failure (including cancellation).
+    try:
+        await stream_upload_to(file, file_path)
+    finally:
+        await file.close()
 
     # Create session data
     session = SessionData(
