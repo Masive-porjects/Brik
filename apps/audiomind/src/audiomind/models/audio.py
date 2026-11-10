@@ -78,6 +78,80 @@ class AnalysisResult(BaseModel):
     loudness_standard: str = LOUDNESS_STANDARD
 
 
+# ── Music information (MIR) ────────────────────────────────────────────────
+# Enriquecimiento opt-in: tonalidad, acordes y secciones. Deliberadamente
+# separado de ``AnalysisResult`` porque ``analyze_audio`` corre en cada subida,
+# en cada job de mastering y una vez por stem en el mix engine. Ningún campo de
+# aquí se calcula por defecto.
+class MusicKey(BaseModel):
+    """Tonalidad global estimada de una pista (una sola, sin modulaciones)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key_name: str = Field(
+        ...,
+        description='Nombre legible de la tonalidad, p. ej. "C major", "A minor" o "unknown".',
+    )
+    tonic_pc: int | None = Field(
+        None,
+        ge=0,
+        le=11,
+        description="Pitch class de la tónica (0 = C). None cuando no hay tonalidad detectable.",
+    )
+    mode: Literal["major", "minor"] | None = Field(
+        None, description="Modo detectado, o None cuando no hay tonalidad detectable."
+    )
+    confidence: float = Field(
+        0.0,
+        ge=0.0,
+        le=1.0,
+        description="Confianza basada en el margen entre la mejor tonalidad y la segunda.",
+    )
+
+
+class ChordSegment(BaseModel):
+    """Un tramo continuo con un acorde estimado."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_s: float = Field(..., ge=0.0, description="Inicio del tramo en segundos.")
+    end_s: float = Field(..., ge=0.0, description="Fin del tramo en segundos.")
+    label: str = Field(..., description='Acorde, p. ej. "C", "Am", o "N" (sin acorde).')
+    confidence: float = Field(
+        0.0, ge=0.0, le=1.0, description="Similitud coseno media del tramo contra la plantilla."
+    )
+
+
+class SongSection(BaseModel):
+    """Un tramo estructural con un rol heurístico."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_s: float = Field(..., ge=0.0, description="Inicio de la sección en segundos.")
+    end_s: float = Field(..., ge=0.0, description="Fin de la sección en segundos.")
+    label: str = Field(..., description='Etiqueta de similitud: "A", "B", "C"...')
+    role: Literal[
+        "intro", "verse", "chorus", "bridge", "outro", "section", "silence"
+    ] = Field(..., description="Rol heurístico derivado de la energía y la posición.")
+    energy_db: float = Field(..., description="RMS medio de la sección en dBFS.")
+
+
+class MusicInfo(BaseModel):
+    """Respuesta de MIR: tonalidad, acordes, secciones, tempo y duración."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: MusicKey
+    chords: list[ChordSegment] = Field(default_factory=list)
+    sections: list[SongSection] = Field(default_factory=list)
+    tempo_bpm: float = Field(0.0, description="Tempo estimado en BPM.")
+    duration_seconds: float = Field(..., description="Duración analizada en segundos.")
+    method: str = Field(
+        "krumhansl-schmuckler+triad-templates+foote-novelty",
+        description="Método usado, para trazabilidad.",
+    )
+
+
 class MasteringParameters(BaseModel):
     """Module-based mastering parameters — replaces fixed presets.
 
