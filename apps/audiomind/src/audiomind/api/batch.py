@@ -32,13 +32,18 @@ so FastAPI startup stays light (OOM mitigation).
 from __future__ import annotations
 
 import asyncio
+import io
+import json
 import logging
 import statistics
+import uuid
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse, Response
 
 from audiomind.analysis.verdict import build_verdict
 from audiomind.api.license import require_license
@@ -60,6 +65,7 @@ from audiomind.models.audio import (
     AudioVerdict,
     MasteringParameters,
     ProcessingStatus,
+    RouteId,
     SessionData,
 )
 from audiomind.processing.album import (
@@ -97,10 +103,47 @@ _load_audio = _lazy_dsp_call("librosa", "load")
 measure_lra: Callable[..., float] = _lazy_dsp_call(
     "audiomind.processing.loudness", "measure_lra"
 )
+# S4: mix-then-master route. Same lazy-wrapper contract as the master entry
+# point so the route tests can monkeypatch this module's attribute.
+build_mix: Callable[..., dict[str, Any]] = _lazy_dsp_call(
+    "audiomind.processing.mix_engine", "build_mix"
+)
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
+
+# ── Album registry (S5) ──────────────────────────────────────────────────
+# In-memory, like the session store: the album report + final WAV paths live
+# for the process lifetime. Bounded so a long-running box cannot grow without
+# limit; the oldest album is evicted first.
+_ALBUMS: dict[str, dict[str, Any]] = {}
+_ALBUM_REGISTRY_LIMIT = 32
+
+
+def _register_album(record: dict[str, Any]) -> None:
+    """Store one processed album, evicting the oldest beyond the cap."""
+    _ALBUMS[record["album_id"]] = record
+    while len(_ALBUMS) > _ALBUM_REGISTRY_LIMIT:
+        oldest = next(iter(_ALBUMS))
+        _ALBUMS.pop(oldest, None)
+
+
+def _album_report_payload(record: dict[str, Any]) -> dict[str, Any]:
+    """Public JSON report of one album (no internal file paths)."""
+    return {
+        "album_id": record["album_id"],
+        "target_base_lufs_db": record["target_base_lufs_db"],
+        "lra_median_lu": record["lra_median_lu"],
+        "tracks": record["tracks"],
+    }
+
+
+def _album_track_filename(index: int, track: dict[str, Any]) -> str:
+    """Stable, ordered filename for the album ZIP (``01_<stem>.wav``)."""
+    raw = track.get("original_filename") or track["session_id"]
+    stem = Path(str(raw)).stem or track["session_id"]
+    return f"{index:02d}_{stem}.wav"
 
 
 async def _persist_album_master_to_r2(
@@ -191,7 +234,11 @@ def _measure_input_lra(session: SessionData) -> float | None:
 
 
 async def _measure_and_negotiate(
-    session_ids: list[str], base_lufs_db: float | None
+    session_ids: list[str],
+    base_lufs_db: float | None,
+    *,
+    preserve_relative_dynamics: bool = True,
+    max_offset_db: float | None = None,
 ) -> tuple[
     list[tuple[str, SessionData]],
     list[float | None],
@@ -206,6 +253,10 @@ async def _measure_and_negotiate(
     failures never abort the album: an undecodable file contributes ``None``
     to ``lras``/``analyses`` (the negotiation then gives that track the album
     base unchanged and the verdict stays null).
+
+    ``preserve_relative_dynamics`` / ``max_offset_db`` shape the negotiation
+    exactly like ``negotiate_targets``; both endpoints pass them so the
+    preview the Studio shows is the target the process will actually apply.
     """
     resolved = _resolve_sessions(session_ids)
     loop = asyncio.get_running_loop()
@@ -241,7 +292,12 @@ async def _measure_and_negotiate(
         if base_lufs_db is not None
         else DEFAULT_ALBUM_TARGET_LUFS_DB
     )
-    targets = negotiate_targets(lras, base_lufs_db)
+    targets = negotiate_targets(
+        lras,
+        base_lufs_db,
+        preserve_relative_dynamics=preserve_relative_dynamics,
+        max_offset_db=max_offset_db,
+    )
     valid_lras = [lra for lra in lras if lra is not None]
     median = statistics.median(valid_lras) if valid_lras else None
     return resolved, lras, targets, base, median, analyses
@@ -294,7 +350,10 @@ async def negotiate_album_targets(
     negotiation never fails the whole album for one bad track.
     """
     resolved, lras, targets, base, median, analyses = await _measure_and_negotiate(
-        req.session_ids, req.target_lufs_db
+        req.session_ids,
+        req.target_lufs_db,
+        preserve_relative_dynamics=req.preserve_relative_dynamics,
+        max_offset_db=req.max_gain_adjustment_db,
     )
 
     tracks: list[AlbumNegotiationTrack] = []
@@ -337,17 +396,57 @@ async def negotiate_album_targets(
     )
 
 
+def _params_update(req: AlbumProcessRequest) -> dict[str, Any]:
+    """Flat delivery knobs of the request → ``MasteringParameters`` update.
+
+    Only fields the client actually sent are included, so an omitted knob
+    keeps the parameter object's pristine default (neutral = bypass).
+    """
+    update: dict[str, Any] = {}
+    if req.platform_target is not None:
+        update["platform_target"] = req.platform_target
+    if req.processing_mode is not None:
+        update["processing_mode"] = req.processing_mode
+    if req.output_sr is not None:
+        update["output_sr"] = req.output_sr
+    if req.output_bit_depth is not None:
+        update["output_bit_depth"] = req.output_bit_depth
+    if req.strict_mode is not None:
+        update["strict_mode"] = req.strict_mode
+    return update
+
+
+def _run_track_mix(session: SessionData) -> dict[str, Any]:
+    """Run the mix engine on one track's original (S4 mix-then-master route).
+
+    The derived id ``{sid}__album`` keeps the album mix from overwriting the
+    session's own ``outputs/{sid}_mix.wav``; versions and creative variants
+    are disabled because the album only needs the principal mix.
+    """
+    return build_mix(
+        f"{session.session_id}__album",
+        str(session.original_path),
+        with_versions=False,
+        creative_variants=0,
+    )
+
+
 def _run_track_processing(
-    session: SessionData, params: MasteringParameters, output_path: Path
+    session: SessionData,
+    params: MasteringParameters,
+    output_path: Path,
+    input_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run the existing single-track engine on the DSP executor.
 
-    Only ``target_lufs_db`` is overridden per track — the rest of the
-    request parameters pass through unchanged, so the neutral contract and
-    the DSP chain behave exactly as in ``POST /api/session/{id}/process``.
+    Only ``target_lufs_db`` (plus the flat delivery knobs the request asked
+    for) is overridden per track — the rest of the parameters pass through
+    unchanged, so the neutral contract and the DSP chain behave exactly as in
+    ``POST /api/session/{id}/process``. ``input_path`` defaults to the
+    session's original; the mix-then-master route passes the mixed WAV.
     """
     return process_audio(
-        input_path=session.original_path,
+        input_path=input_path or session.original_path,
         output_path=output_path,
         params=params,
         analysis_result=session.analysis,
@@ -361,33 +460,57 @@ async def process_album(
 ) -> AlbumProcessResult:
     """Master a batch of sessions toward negotiated relative targets.
 
-    Runs the EXISTING single-track pipeline once per session, IN ORDER,
-    with ``target_lufs_db`` set to the negotiated value. Each successful
-    track REPLACES its session state the same way the single-track process
-    endpoint does (``mastered_path``, ``parameters``, ``master_result``,
-    ``mastering_report``, ``status=completed``) and the album is persisted
-    once after ALL tracks.
+    Each track is ROUTED by its verdict (S4): a track that needs a mix runs
+    the mix engine first and masters the mixed WAV; every other track masters
+    the original. Both routes feed the EXISTING single-track pipeline, so the
+    DSP chain and the neutral contract are untouched. Each successful track
+    REPLACES its session state the same way the single-track process endpoint
+    does and the album is persisted once after ALL tracks.
 
-    Per-track process failures (IOError, InputQcError, engine errors) are
-    captured in the report — the track is marked with null metrics, the
-    error in ``warnings`` and ``within_tolerance=False`` — and the album
-    continues with the remaining tracks.
+    Per-track failures (mix errors, IOError, InputQcError, engine errors) are
+    captured in the report — the track is marked with null metrics, the error
+    in ``warnings`` and ``within_tolerance=False`` — and the album continues
+    with the remaining tracks.
     """
-    resolved, lras, targets, base, median, _analyses = (
-        await _measure_and_negotiate(req.session_ids, req.target_lufs_db)
+    resolved, lras, targets, base, median, analyses = await _measure_and_negotiate(
+        req.session_ids,
+        req.target_lufs_db,
+        preserve_relative_dynamics=req.preserve_relative_dynamics,
+        max_offset_db=req.max_gain_adjustment_db,
     )
+    album_id = uuid.uuid4().hex
+    flat_update = _params_update(req)
+    loop = asyncio.get_running_loop()
 
     tracks: list[AlbumProcessTrack] = []
-    for (sid, session), _lra, target in zip(
-        resolved, lras, targets, strict=True
+    files: list[dict[str, Any]] = []
+    for index, ((sid, session), _lra, target, analysis) in enumerate(
+        zip(resolved, lras, targets, analyses, strict=True), start=1
     ):
-        params = req.parameters.model_copy(update={"target_lufs_db": target})
+        verdict = _track_verdict(session, analysis)
+        needs_mix = bool(verdict and verdict.needs_mix)
+        route: RouteId = "mix_then_master" if needs_mix else "master_only"
+
+        params = req.parameters.model_copy(
+            update={"target_lufs_db": target, **flat_update}
+        )
         output_path = (
             settings.output_dir / f"{sid}_album_mastered.wav"
         ).resolve()
+        source_path: str | Path = session.original_path  # type: ignore[assignment]
         try:
-            result = await asyncio.get_running_loop().run_in_executor(
-                _dsp_executor, _run_track_processing, session, params, output_path
+            if needs_mix:
+                mix_result = await loop.run_in_executor(
+                    _dsp_executor, _run_track_mix, session
+                )
+                source_path = mix_result["mix_path"]
+            result = await loop.run_in_executor(
+                _dsp_executor,
+                _run_track_processing,
+                session,
+                params,
+                output_path,
+                source_path,
             )
         except Exception as e:
             # Preserve the failure (type + message, e.g. IOError,
@@ -399,6 +522,7 @@ async def process_album(
                     negotiated_target_lufs_db=target,
                     within_tolerance=False,
                     warnings=[f"{type(e).__name__}: {e}"],
+                    route=route,
                 )
             )
             continue
@@ -434,26 +558,100 @@ async def process_album(
         # Carry the engine's own delivery warnings (Spanish, neutral Latin American).
         warnings.extend(result.get("warnings", []) or [])
 
-        tracks.append(
-            AlbumProcessTrack(
-                session_id=sid,
-                original_filename=session.original_filename,
-                negotiated_target_lufs_db=target,
-                output_lufs_db=output_lufs,
-                output_lra_lu=result.get("lra"),
-                output_crest_db=result.get("crest_factor_db"),
-                output_true_peak_dbtp=result.get("true_peak_db"),
-                lufs_deviation_db=deviation,
-                within_tolerance=within,
-                warnings=warnings,
-            )
+        track = AlbumProcessTrack(
+            session_id=sid,
+            original_filename=session.original_filename,
+            negotiated_target_lufs_db=target,
+            output_lufs_db=output_lufs,
+            output_lra_lu=result.get("lra"),
+            output_crest_db=result.get("crest_factor_db"),
+            output_true_peak_dbtp=result.get("true_peak_db"),
+            lufs_deviation_db=deviation,
+            within_tolerance=within,
+            warnings=warnings,
+            route=route,
+        )
+        tracks.append(track)
+        files.append(
+            {
+                "track_number": index,
+                "filename": _album_track_filename(index, track.model_dump()),
+                "path": str(Path(session.mastered_path)),
+            }
         )
 
     # Single persistence point after ALL tracks (one disk write per album).
     save_sessions(sessions)
 
+    lra_median = round(median, 2) if median is not None else None
+    _register_album(
+        {
+            "album_id": album_id,
+            "target_base_lufs_db": base,
+            "lra_median_lu": lra_median,
+            "tracks": [track.model_dump(mode="json") for track in tracks],
+            "files": files,
+        }
+    )
+
     return AlbumProcessResult(
+        album_id=album_id,
         target_base_lufs_db=base,
-        lra_median_lu=round(median, 2) if median is not None else None,
+        lra_median_lu=lra_median,
         tracks=tracks,
+    )
+
+
+@router.get("/album/{album_id}/report")
+async def get_album_report(
+    album_id: str,
+    _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+) -> JSONResponse:
+    """JSON report of a processed album (S5). Unknown id → 404."""
+    record = _ALBUMS.get(album_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404, detail=f"Album '{album_id}' not found."
+        )
+    return JSONResponse(_album_report_payload(record))
+
+
+@router.get("/album/{album_id}/download")
+async def download_album(
+    album_id: str,
+    _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+) -> Response:
+    """ZIP with the album's final WAVs plus ``album_report.json`` (S5).
+
+    Built server-side so the Studio downloads one file instead of zipping
+    blobs in the browser. Tracks that failed processing are absent from the
+    archive but still listed in the report.
+    """
+    record = _ALBUMS.get(album_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404, detail=f"Album '{album_id}' not found."
+        )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for entry in record["files"]:
+            path = Path(entry["path"])
+            if path.exists():
+                archive.write(path, arcname=entry["filename"])
+        archive.writestr(
+            "album_report.json",
+            json.dumps(
+                _album_report_payload(record), ensure_ascii=False, indent=2
+            ),
+        )
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="album_{album_id}.zip"'
+            )
+        },
     )

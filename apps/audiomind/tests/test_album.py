@@ -18,7 +18,9 @@ Covers the new batch surface:
 Route fixtures mirror ``test_reference_external.py`` (fresh store, real
 WAV fixtures via ``soundfile``, stubbed DSP — no network).
 """
+import io
 import sys
+import zipfile
 
 sys.path.insert(0, "src")
 
@@ -49,8 +51,12 @@ def _fresh_store(monkeypatch):
     sessions.clear()
     # Force development mode so require_license allows all requests
     monkeypatch.setattr(settings, "license_key", "")
+    import audiomind.api.batch as batch_mod
+
+    batch_mod._ALBUMS.clear()
     yield
     sessions.clear()
+    batch_mod._ALBUMS.clear()
 
 
 # ── Synthetic fixtures ─────────────────────────────────────────────────
@@ -132,6 +138,7 @@ def _stub_process_album(monkeypatch, captured=None, failing_session_id=None):
         calls["n"] += 1
         if captured is not None:
             captured["params"] = captured.get("params", []) + [params]
+            captured["inputs"] = captured.get("inputs", []) + [str(input_path)]
             captured["output_paths"] = captured.get("output_paths", []) + [
                 str(Path(output_path).name)
             ]
@@ -497,3 +504,201 @@ class TestProcessAlbum:
         assert params.target_lufs_db == pytest.approx(
             track["negotiated_target_lufs_db"]
         )
+
+
+# ── Negotiation options (S6) ────────────────────────────────────────────
+
+
+class TestNegotiateTargetsOptions:
+    def test_preserve_relative_dynamics_false_returns_base(self):
+        lras = [10.0, 4.0, 7.0]
+        assert negotiate_targets(
+            lras, -14.0, preserve_relative_dynamics=False
+        ) == [-14.0, -14.0, -14.0]
+
+    def test_max_offset_db_clamps_the_relative_offset(self):
+        lras = [20.0, 2.0]  # median 11 → ±2.25 before clamping
+        assert negotiate_targets(lras, -14.0) == [-12.0, -16.0]
+        assert negotiate_targets(lras, -14.0, max_offset_db=0.5) == [
+            -13.5,
+            -14.5,
+        ]
+
+
+# ── Routing (S4) ────────────────────────────────────────────────────────
+
+
+class TestAlbumProcessRouting:
+    def test_mix_track_runs_mix_then_master_and_marks_route(self, monkeypatch):
+        raw_id = _make_session(_raw_clicks_program())
+        dense_id = _make_session(_dense_program())
+        captured: dict = {}
+        _stub_process_album(monkeypatch, captured=captured)
+
+        import audiomind.api.batch as batch_mod
+
+        mix_calls: list[dict] = []
+
+        def _fake_mix(session_id, input_path, **kwargs):
+            mix_calls.append(
+                {"session_id": session_id, "input_path": str(input_path)}
+            )
+            out = Path(settings.output_dir) / f"{session_id}_mix.wav"
+            _write_wav(out, _dense_program())
+            return {"mix_path": str(out), "mix_status": "completed"}
+
+        monkeypatch.setattr(batch_mod, "build_mix", _fake_mix)
+
+        resp = client.post(
+            "/api/album/process",
+            json={"session_ids": [raw_id, dense_id]},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["album_id"]
+        raw, dense = data["tracks"]
+        assert raw["route"] == "mix_then_master"
+        assert dense["route"] == "master_only"
+        assert len(mix_calls) == 1
+        assert mix_calls[0]["session_id"] == f"{raw_id}__album"
+        # The raw track's master input is the mixed WAV; the dense track's
+        # input is the original.
+        assert captured["inputs"][0].endswith(f"{raw_id}__album_mix.wav")
+        assert captured["inputs"][1].endswith(f"{dense_id}_orig.wav")
+
+    def test_mix_failure_marks_that_track_and_keeps_the_album(self, monkeypatch):
+        raw_id = _make_session(_raw_clicks_program())
+        dense_id = _make_session(_dense_program())
+        captured: dict = {}
+        _stub_process_album(monkeypatch, captured=captured)
+
+        import audiomind.api.batch as batch_mod
+
+        def _boom_mix(session_id, input_path, **kwargs):
+            raise RuntimeError("demucs exploded")
+
+        monkeypatch.setattr(batch_mod, "build_mix", _boom_mix)
+
+        resp = client.post(
+            "/api/album/process",
+            json={"session_ids": [raw_id, dense_id]},
+        )
+        assert resp.status_code == 200, resp.text
+        raw, dense = resp.json()["tracks"]
+        assert raw["route"] == "mix_then_master"
+        assert raw["within_tolerance"] is False
+        assert any("demucs exploded" in w for w in raw["warnings"])
+        assert dense["route"] == "master_only"
+        assert dense["output_lufs_db"] is not None
+
+
+# ── Request knobs (S6) ──────────────────────────────────────────────────
+
+
+class TestAlbumProcessKnobs:
+    def test_preserve_relative_dynamics_false_pins_every_track_to_base(
+        self, monkeypatch
+    ):
+        a = _make_session(_dynamic_program())
+        b = _make_session(_dense_program())
+        captured: dict = {}
+        _stub_process_album(monkeypatch, captured=captured)
+
+        resp = client.post(
+            "/api/album/process",
+            json={
+                "session_ids": [a, b],
+                "target_lufs_db": -13.0,
+                "preserve_relative_dynamics": False,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        targets = [p.target_lufs_db for p in captured["params"]]
+        assert targets == [-13.0, -13.0]
+
+    def test_max_gain_adjustment_clamps_offsets(self, monkeypatch):
+        a = _make_session(_dynamic_program())
+        b = _make_session(_dense_program())
+        captured: dict = {}
+        _stub_process_album(monkeypatch, captured=captured)
+
+        resp = client.post(
+            "/api/album/process",
+            json={"session_ids": [a, b], "max_gain_adjustment_db": 0.2},
+        )
+        assert resp.status_code == 200, resp.text
+        base = resp.json()["target_base_lufs_db"]
+        for params in captured["params"]:
+            assert abs(params.target_lufs_db - base) <= 0.2 + 1e-9
+
+    def test_flat_delivery_fields_reach_the_parameters(self, monkeypatch):
+        sid = _make_session(_dense_program())
+        captured: dict = {}
+        _stub_process_album(monkeypatch, captured=captured)
+
+        resp = client.post(
+            "/api/album/process",
+            json={
+                "session_ids": [sid],
+                "platform_target": "spotify",
+                "processing_mode": "transparent",
+                "output_sr": 48000,
+                "output_bit_depth": 16,
+                "strict_mode": True,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        params = captured["params"][0]
+        assert params.platform_target == "spotify"
+        assert params.processing_mode == "transparent"
+        assert params.output_sr == 48000
+        assert params.output_bit_depth == 16
+        assert params.strict_mode is True
+
+
+# ── Download + report (S5) ──────────────────────────────────────────────
+
+
+class TestAlbumDownloadAndReport:
+    def test_download_zip_contains_final_wavs_and_report(self, monkeypatch):
+        a = _make_session(_dense_program())
+        b = _make_session(_dynamic_program())
+
+        import audiomind.api.batch as batch_mod
+
+        def _fake_process(input_path, output_path, params, **kwargs):
+            _write_wav(output_path, _dense_program())
+            return {
+                "output_path": str(Path(output_path).resolve()),
+                "integrated_lufs": (params.target_lufs_db or -14.0) + 0.3,
+                "true_peak_db": -1.0,
+                "crest_factor_db": 9.0,
+                "lra": 6.0,
+                "warnings": [],
+            }
+
+        monkeypatch.setattr(batch_mod, "process_audio", _fake_process)
+
+        resp = client.post("/api/album/process", json={"session_ids": [a, b]})
+        assert resp.status_code == 200, resp.text
+        album_id = resp.json()["album_id"]
+
+        report = client.get(f"/api/album/{album_id}/report")
+        assert report.status_code == 200, report.text
+        payload = report.json()
+        assert payload["album_id"] == album_id
+        assert len(payload["tracks"]) == 2
+        assert "path" not in payload["tracks"][0]
+
+        download = client.get(f"/api/album/{album_id}/download")
+        assert download.status_code == 200, download.text
+        assert download.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            names = archive.namelist()
+            report_json = archive.read("album_report.json").decode("utf-8")
+        assert len([n for n in names if n.endswith(".wav")]) == 2
+        assert album_id in report_json
+
+    def test_unknown_album_returns_404(self):
+        assert client.get("/api/album/nope/report").status_code == 404
+        assert client.get("/api/album/nope/download").status_code == 404

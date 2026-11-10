@@ -39,17 +39,24 @@ ALBUM_MAX_RELATIVE_OFFSET_DB = 2.0
 ALBUM_LUFS_TOLERANCE_DB = 1.5
 
 
-def _clamp_offset(offset_db: float) -> float:
-    """Clamp a relative offset to ±ALBUM_MAX_RELATIVE_OFFSET_DB."""
-    return max(
-        -ALBUM_MAX_RELATIVE_OFFSET_DB,
-        min(ALBUM_MAX_RELATIVE_OFFSET_DB, offset_db),
-    )
+def _clamp_offset(offset_db: float, max_offset_db: float | None = None) -> float:
+    """Clamp a relative offset to the effective per-track ceiling.
+
+    ``max_offset_db`` narrows the album-wide ±2 dB bound (the client's
+    ``max_gain_adjustment_db``); it can only tighten it, never widen it.
+    """
+    ceiling = ALBUM_MAX_RELATIVE_OFFSET_DB
+    if max_offset_db is not None:
+        ceiling = min(ceiling, abs(float(max_offset_db)))
+    return max(-ceiling, min(ceiling, offset_db))
 
 
 def negotiate_targets(
     lras: list[float | None],
     base_lufs_db: float | None = None,
+    *,
+    preserve_relative_dynamics: bool = True,
+    max_offset_db: float | None = None,
 ) -> list[float | None]:
     """Negotiate one loudness target per track for an album/EP master.
 
@@ -57,6 +64,10 @@ def negotiate_targets(
         lras: One EBU 3342-style LRA value (LU) per track, in album order;
             None marks tracks whose dynamics could not be measured.
         base_lufs_db: Album-wide loudness base. None → the default (-14.0).
+        preserve_relative_dynamics: ``False`` pins every track to the album
+            base (no per-track relative offset at all).
+        max_offset_db: Optional tighter ceiling for the per-track offset,
+            clamped to the album-wide ±``ALBUM_MAX_RELATIVE_OFFSET_DB``.
 
     Returns:
         One target per input track, same order. ``target = round(base +
@@ -69,6 +80,8 @@ def negotiate_targets(
     if not lras:
         return []
     base = base_lufs_db if base_lufs_db is not None else DEFAULT_ALBUM_TARGET_LUFS_DB
+    if not preserve_relative_dynamics:
+        return [base] * len(lras)
     valid = [lra for lra in lras if lra is not None]
     if not valid:
         return [base] * len(lras)
@@ -78,6 +91,8 @@ def negotiate_targets(
         if lra is None:
             targets.append(base)
             continue
-        offset = _clamp_offset((lra - median) * ALBUM_LRA_SLOPE_DB_PER_LU)
+        offset = _clamp_offset(
+            (lra - median) * ALBUM_LRA_SLOPE_DB_PER_LU, max_offset_db
+        )
         targets.append(round(base + offset, 1))
     return targets

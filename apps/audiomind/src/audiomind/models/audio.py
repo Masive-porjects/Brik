@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from audiomind.models.intent_profile import IntentProfile
+from audiomind.processing.album import ALBUM_MAX_RELATIVE_OFFSET_DB
 from audiomind.processing.loudness import LOUDNESS_STANDARD
 
 
@@ -1176,18 +1177,58 @@ class BeatData(BaseModel):
 
 
 class AlbumNegotiateRequest(BaseModel):
-    """Body for POST /api/album/negotiate (measurement-only)."""
+    """Body for POST /api/album/negotiate (measurement-only).
+
+    ``preserve_relative_dynamics`` / ``max_gain_adjustment_db`` mirror the
+    process request so the preview shows exactly the targets the process will
+    apply.
+    """
 
     session_ids: list[str] = Field(default_factory=list)
     target_lufs_db: float | None = None  # album base; None -> -14.0
+    preserve_relative_dynamics: bool = True
+    max_gain_adjustment_db: float | None = Field(
+        default=None, ge=0.0, le=ALBUM_MAX_RELATIVE_OFFSET_DB
+    )
 
 
 class AlbumProcessRequest(BaseModel):
-    """Body for POST /api/album/process (master toward relative targets)."""
+    """Body for POST /api/album/process (master toward relative targets).
+
+    The flat delivery fields mirror ``MasteringParameters`` so the Studio can
+    send the same knobs it already sends to the single-track process endpoint
+    (pydantic ignored them before; now they are applied per track). The two
+    album-only knobs shape the negotiation itself:
+
+    * ``preserve_relative_dynamics`` (default True): when False, every track
+      is mastered to the album base with no per-track relative offset.
+    * ``max_gain_adjustment_db``: optional tighter ceiling for the per-track
+      offset (clamped to the album-wide ±2 dB; it can only narrow it).
+    """
 
     session_ids: list[str] = Field(default_factory=list)
     target_lufs_db: float | None = None  # album base; None -> -14.0
     parameters: MasteringParameters = MasteringParameters()
+    preserve_relative_dynamics: bool = True
+    max_gain_adjustment_db: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=ALBUM_MAX_RELATIVE_OFFSET_DB,
+        description=(
+            "Tope del offset relativo por pista. Solo puede acotar el límite "
+            "del álbum (±2 dB), nunca ampliarlo."
+        ),
+    )
+    platform_target: Literal[
+        "spotify", "apple_music", "youtube", "tidal", "custom"
+    ] | None = None
+    processing_mode: Literal["master", "transparent"] | None = None
+    output_sr: (
+        Literal["same_as_input", "44100", "48000", "96000", 44100, 48000, 96000]
+        | None
+    ) = None
+    output_bit_depth: int | None = Field(default=None, ge=16, le=32)
+    strict_mode: bool | None = None
 
 
 class AlbumNegotiationTrack(BaseModel):
@@ -1246,11 +1287,15 @@ class AlbumProcessTrack(BaseModel):
     lufs_deviation_db: float | None = None  # output − target (+ = louder)
     within_tolerance: bool = True
     warnings: list[str] = Field(default_factory=list)
+    # S4: which pipeline actually ran for this track. ``None`` when the track
+    # failed before a route could be chosen.
+    route: RouteId | None = None
 
 
 class AlbumProcessResult(BaseModel):
     """Result of POST /api/album/process."""
 
+    album_id: str
     target_base_lufs_db: float
     lra_median_lu: float | None = None
     tracks: list[AlbumProcessTrack] = Field(default_factory=list)
