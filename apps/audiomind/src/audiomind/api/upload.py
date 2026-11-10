@@ -10,6 +10,13 @@ from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import demo_guard
+from audiomind.services.audio_formats import (
+    SUPPORTED_FORMATS_TEXT,
+    AudioFormatError,
+    is_supported,
+    needs_transcode,
+    normalize_upload,
+)
 from audiomind.session_store import load_sessions, save_sessions
 
 router = APIRouter()
@@ -33,30 +40,43 @@ async def upload_audio(
     caller is signed in, the session records their id as ``owner_id``; private
     endpoints (SongStarter) use it to deny cross-user access.
     """
-    # Validate file type
+    # Validate file type against the shared upload policy.
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
     suffix = Path(file.filename).suffix.lower()
-    if suffix not in (".wav", ".mp3"):
+    if not is_supported(suffix):
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported format '{suffix}'. Only WAV and MP3 are supported.",
+            detail=(
+                f"Unsupported format '{suffix}'. Supported: {SUPPORTED_FORMATS_TEXT}."
+            ),
         )
 
     # Create session id and destination before streaming so a failed upload
     # can always clean up its own partial file.
     session_id = str(uuid.uuid4())
-    filename = f"{session_id}{suffix}"
-    file_path = (settings.upload_dir / filename).resolve()
+    raw_path = (settings.upload_dir / f"{session_id}{suffix}").resolve()
 
     # Stream to disk in bounded chunks: the file is never fully buffered in
     # memory and the exact file limit is enforced as the bytes arrive. The
     # helper removes the partial file on any failure (including cancellation).
     try:
-        await stream_upload_to(file, file_path)
+        await stream_upload_to(file, raw_path)
     finally:
         await file.close()
+
+    # Containers soundfile cannot read (M4A/AAC/WMA) are decoded once to WAV.
+    # The decode is subprocess-bound, so it runs off the event loop.
+    file_path = raw_path
+    if needs_transcode(suffix):
+        file_path = (settings.upload_dir / f"{session_id}.wav").resolve()
+        try:
+            file_path = await asyncio.to_thread(normalize_upload, raw_path, file_path)
+        except AudioFormatError as exc:
+            raw_path.unlink(missing_ok=True)
+            file_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Create session data
     session = SessionData(
@@ -69,7 +89,8 @@ async def upload_audio(
     sessions[session_id] = session
 
     # Demo duration guard: reject overlength uploads BEFORE any analysis or
-    # DSP. WAV probes the header only (fast); MP3 uses librosa/audioread.
+    # DSP. Every accepted format is read by soundfile (transcoded ones are
+    # already WAV), so the probe is a fast header read.
     # A failed probe never rejects — the defensive checks in /process and
     # /master catch it later (the backend is the authority in the end).
     if settings.demo_max_duration_seconds > 0.0:

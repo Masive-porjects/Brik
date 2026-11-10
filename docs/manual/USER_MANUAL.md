@@ -27,10 +27,10 @@ Dentro de mastering hay **2 modos de trabajo**: toggle **"Manual" / "Asistente I
 
 ## Paso 2 — Subir un track
 
-- **Formatos**: WAV y MP3, hasta **50 MB**.
+- **Formatos**: WAV, MP3, FLAC, OGG, OPUS, AIFF, CAF, W64, M4A, AAC y WMA, hasta **50 MB**.
 - Arrastras el archivo o tocas **"Seleccionar archivo"**.
 - Errores previos a subir:
-  - "Formato no soportado" — *"Solo aceptamos archivos WAV o MP3. ¡Mantengamos la compatibilidad!"*
+  - "Formato no soportado" — *"Ese formato no está soportado. Usa WAV, MP3, FLAC, OGG, OPUS, AIFF, CAF, W64, M4A, AAC o WMA."*
   - "Archivo demasiado grande" — *"Por favor, sube un archivo que pese menos de 50MB. ¡Mantengamos el estudio ágil!"*
 - Mientras sube: overlay **"Subiendo tu track a WaveAI..."** con % real → al 100%: **"Cargado"** con check.
 

@@ -7,6 +7,18 @@ import { useTranslation } from "@/i18n/useTranslation";
 
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
 
+// Keep in sync with audiomind.services.audio_formats (backend policy).
+const SUPPORTED_AUDIO_EXTENSIONS = [
+  "wav", "mp3", "flac", "ogg", "oga", "opus", "aif", "aiff", "caf", "w64",
+  "m4a", "m4b", "aac", "wma",
+] as const;
+const SUPPORTED_AUDIO_ACCEPT = SUPPORTED_AUDIO_EXTENSIONS.map((ext) => `.${ext}`).join(",");
+
+function isSupportedAudioFile(name: string): boolean {
+  const ext = name.split(".").pop()?.toLowerCase();
+  return ext !== undefined && (SUPPORTED_AUDIO_EXTENSIONS as readonly string[]).includes(ext);
+}
+
 interface DropZoneProps {
   onFileSelected: (file: File) => void;
   onError?: (title: string, message: string) => void;
@@ -55,8 +67,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
       const files = e.dataTransfer.files;
       if (files && files.length > 0) {
         const file = files[0];
-        const ext = file.name.split(".").pop()?.toLowerCase();
-        if (ext !== "wav" && ext !== "mp3" && ext !== "flac") {
+        if (!isSupportedAudioFile(file.name)) {
           onError?.(
             t("common.error"),
             t("upload.invalidFormat"),
@@ -83,8 +94,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
       const files = e.target.files;
       if (files && files.length > 0) {
         const file = files[0];
-        const ext = file.name.split(".").pop()?.toLowerCase();
-        if (ext !== "wav" && ext !== "mp3" && ext !== "flac") {
+        if (!isSupportedAudioFile(file.name)) {
           onError?.(
             t("common.error"),
             t("upload.invalidFormat"),
@@ -133,7 +143,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
         <input
           ref={inputRef}
           type="file"
-          accept=".wav,.mp3,.flac"
+          accept={SUPPORTED_AUDIO_ACCEPT}
           onChange={handleFileInput}
           disabled={disabled}
           className="absolute inset-0 w-full h-full opacity-0 pointer-events-none z-20"
@@ -141,7 +151,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
         <p className="text-xs text-[var(--text-muted)]">
           {isDragging ? t("upload.dropHere") : t("upload.changeTrack")}
         </p>
-        <p className="text-[10px] text-[var(--text-muted)] mt-1 opacity-60">WAV, MP3, FLAC</p>
+        <p className="text-[10px] text-[var(--text-muted)] mt-1 opacity-60">{t("upload.formatsShort")}</p>
       </div>
     );
   }
@@ -203,7 +213,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
       <input
         ref={inputRef}
         type="file"
-        accept=".wav,.mp3,.flac"
+        accept={SUPPORTED_AUDIO_ACCEPT}
         onChange={handleFileInput}
         disabled={disabled}
         className="absolute inset-0 w-full h-full opacity-0 pointer-events-none z-20"

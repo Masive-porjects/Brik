@@ -12,7 +12,7 @@ WaveAI es un estudio de mastering asistido por IA. El usuario sube WAV/MP3, el b
 
 | Propiedad | Valor |
 |---|---|
-| Formatos aceptados | `.wav`, `.mp3` (≤ 50 MB) |
+| Formatos aceptados | Nativos: `.wav`, `.mp3`, `.flac`, `.ogg`/`.oga`, `.opus`, `.aif`/`.aiff`, `.caf`, `.w64` · Transcoded a WAV 24-bit con ffmpeg: `.m4a`, `.m4b`, `.aac`, `.wma` (≤ 50 MB) |
 | Target loudness default | −14 LUFS |
 | Sample rate de trabajo | Nativo de la fuente (default config 44100 Hz) |
 | Formatos de salida | WAV float (pedalboard) y MP3 320 kbps (ffmpeg) |
@@ -46,7 +46,7 @@ WaveAI es un estudio de mastering asistido por IA. El usuario sube WAV/MP3, el b
 
 ## 4. Flujo de datos (happy path)
 
-1. `POST /api/upload` guarda el archivo como `{uuid}{suffix}` en `backend/uploads/`, crea `SessionData` en memoria y retorna de inmediato mientras el análisis librosa corre off-loop.
+1. `POST /api/upload` guarda el archivo como `{uuid}{suffix}` en `backend/uploads/` (los contenedores que libsndfile no lee —M4A/AAC/WMA— se decodifican antes a `{uuid}.wav` 24-bit con ffmpeg), crea `SessionData` en memoria y retorna de inmediato mientras el análisis librosa corre off-loop.
 2. El cliente hace polling de `GET /api/session/{id}` hasta que `analysis` esté poblado (intervalo 500 ms, presupuesto 90 s).
 3. El género detectado se mapea a `MasteringParameters` iniciales en el cliente (`genreToParams`).
 4. `POST /api/session/{id}/process` corre: reutilización de análisis → cadena DSP → WAV float en `backend/outputs/{id}_mastered.wav`, reportando progreso 0..1 por la sesión.
@@ -167,7 +167,7 @@ Base: `NEXT_PUBLIC_API_URL` o `http://localhost:8000/api`.
 
 | Método & path | Auth | Request | Response |
 |---|---|---|---|
-| `POST /api/upload` | — | multipart `file` (WAV/MP3 ≤ 50 MB) | SessionData; retorna ya, análisis en background |
+| `POST /api/upload` | — | multipart `file` (nativos + M4A/AAC/WMA transcoded, ≤ 50 MB) | SessionData; retorna ya, análisis en background |
 | `POST /api/session/new` | — | JSON opcional | `{session_id}` |
 | `GET /api/session/{id}` | — | — | SessionData (progress, status, analysis) |
 | `POST /api/session/{id}/process` | license | MasteringParameters JSON; query `preset_id` opcional | SessionData completed; sirve prebuilt si coincide |

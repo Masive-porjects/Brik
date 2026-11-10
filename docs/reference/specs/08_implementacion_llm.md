@@ -185,7 +185,7 @@ Navegador → Bridge:  { "type": "state",        "data": { "playing", "loop", "p
 **Lee `MASTERING_ECOSYSTEM_SPEC.md` (Parte I) y `Hackaton-midiMastering/03_*.md` y respeta TODO lo que dicen.** Resumen de lo no negociable:
 
 ### 5.1 Reglas de producto
-- Inputs: `.wav`, `.mp3`, máx 50 MB. Outputs: WAV float y MP3 320 kbps (ffmpeg).
+- Inputs: nativos `.wav`, `.mp3`, `.flac`, `.ogg`/`.oga`, `.opus`, `.aif`/`.aiff`, `.caf`, `.w64`; transcoded a WAV 24-bit con ffmpeg: `.m4a`, `.m4b`, `.aac`, `.wma`; máx 50 MB. Outputs: WAV float y MP3 320 kbps (ffmpeg).
 - Bit-depth: 16 (dither Lipshitz) o 24 (default). Target loudness default: −14 LUFS.
 - Sesiones en memoria (dict de módulo + `SessionCache`), `ProcessingStatus`: `uploaded → analyzing → processing → completed | error`.
 - `POST /api/session/{id}/process` con `ThreadPoolExecutor(4)` (prefix "dsp"); progreso 0..1 en la sesión; polling del cliente 500 ms.

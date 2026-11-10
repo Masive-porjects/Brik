@@ -16,7 +16,7 @@
 
 WaveAI es una sola interfaz de mastering IA:
 
-1. **Studio de mastering IA** — subes un WAV/MP3, el backend analiza (loudness, espectro, tempo, género) y corre una cadena DSP de 13 etapas para entregar un master profesional con player **A/B** (original vs masterizado).
+1. **Studio de mastering IA** — subes tu audio (WAV, MP3, FLAC, OGG, AIFF, M4A y más), el backend analiza (loudness, espectro, tempo, género) y corre una cadena DSP de 13 etapas para entregar un master profesional con player **A/B** (original vs masterizado).
 2. **Mix Engine** — mezcla IA+DSP con balance de stems por género y faders ±6 dB.
 
 **Estado:** el **Live Engine se retiró** (`ba3b4a6`). Su pestaña solo mostraba un "próximamente" y su motor no tenía consumidores. Quedan Mix y Mastering como los dos motores del producto; el schema `live_params` sobrevive como contrato dormido.
