@@ -93,6 +93,18 @@ def _dense_program() -> np.ndarray:
     return np.stack([x, x])
 
 
+def _raw_clicks_program(seconds: float = 6.0) -> np.ndarray:
+    """Raw, unmixed material: sparse full-scale clicks over silence.
+
+    Crest factor lands far above the 16 dB raw anchor, so ``build_verdict``
+    routes it to ``mix_then_master`` deterministically.
+    """
+    n = SR * int(seconds)
+    x = np.zeros(n)
+    x[:: SR // 2] = 1.0
+    return np.stack([x, x])
+
+
 def _make_session(samples) -> str:
     """Create a session whose original file is a REAL WAV (measurable)."""
     resp = client.post("/api/session/new", json={})
@@ -236,8 +248,10 @@ class TestNegotiateAlbumTargets:
             assert offset == pytest.approx(target - base, abs=0.01)
             assert abs(offset) <= ALBUM_MAX_RELATIVE_OFFSET_DB + 1e-9
             assert target == round(target, 1)  # one-decimal targets
-        # Sessions created programmatically carry no analysis → input LUFS None.
-        assert dyn["input_lufs_db"] is None
+        # Sessions created programmatically carry no analysis, so the
+        # negotiation MEASURES the original: the metrics are reported (S3).
+        assert dyn["input_lufs_db"] is not None
+        assert dyn["input_true_peak_dbtp"] is not None
         assert dyn["original_filename"] is None
 
     def test_empty_session_ids_returns_400(self):
@@ -286,9 +300,72 @@ class TestNegotiateAlbumTargets:
         assert bad["offset_db"] == 0.0
 
 
+class TestNegotiateVerdict:
+    """S3 — the negotiation also decides mix-vs-master per track."""
+
+    def test_raw_track_needs_mix_and_dense_track_needs_master(self):
+        raw_id = _make_session(_raw_clicks_program())
+        dense_id = _make_session(_dense_program())
+
+        resp = client.post(
+            "/api/album/negotiate",
+            json={"session_ids": [raw_id, dense_id]},
+        )
+        assert resp.status_code == 200, resp.text
+        raw, dense = resp.json()["tracks"]
+
+        assert raw["needs_mix"] is True
+        assert raw["recommended_path"] == "mix_then_master"
+        assert raw["reasoning_key"] == "raw_mix_detected"
+        assert raw["confidence"] is not None and raw["confidence"] > 0.5
+        assert raw["input_true_peak_dbtp"] is not None
+
+        assert dense["needs_mix"] is False
+        assert dense["recommended_path"] == "master_only"
+
+    def test_verdict_matches_build_verdict_on_the_measured_analysis(self):
+        sid = _make_session(_raw_clicks_program())
+
+        resp = client.post(
+            "/api/album/negotiate", json={"session_ids": [sid]}
+        )
+        assert resp.status_code == 200, resp.text
+        track = resp.json()["tracks"][0]
+
+        from audiomind.analysis.analyzer import analyze_audio
+        from audiomind.analysis.verdict import build_verdict
+
+        analysis = analyze_audio(sessions[sid].original_path)
+        expected = build_verdict(analysis, analysis.band_energies_db)
+
+        assert track["needs_mix"] is expected.needs_mix
+        assert track["recommended_path"] == expected.recommended_path
+        assert track["reasoning_key"] == expected.reasoning_key
+        assert track["confidence"] == pytest.approx(expected.confidence)
+        assert track["input_lufs_db"] == pytest.approx(
+            analysis.integrated_lufs, abs=0.1
+        )
+
+    def test_undecodable_track_has_null_verdict_and_album_alive(self):
+        good_id = _make_session(_dense_program())
+        bad_id = _make_session(_dense_program())
+        bad_path = settings.upload_dir / f"{bad_id}_orig.wav"
+        bad_path.write_bytes(b"this is not audio")
+        sessions[bad_id].original_path = str(bad_path.resolve())
+
+        resp = client.post(
+            "/api/album/negotiate",
+            json={"session_ids": [good_id, bad_id]},
+        )
+        assert resp.status_code == 200, resp.text
+        good, bad = resp.json()["tracks"]
+        assert good["needs_mix"] is not None
+        assert bad["needs_mix"] is None
+        assert bad["recommended_path"] is None
+        assert bad["confidence"] is None
+
+
 # ── Route tests: POST /api/album/process ────────────────────────────────
-
-
 class TestProcessAlbum:
     def test_happy_path_mutates_sessions_and_reports_tolerance(self, monkeypatch, tmp_path):
         dyn_id = _make_session(_dynamic_program())

@@ -1196,14 +1196,24 @@ class AlbumNegotiationTrack(BaseModel):
     Nullable by design: tracks whose file could not be loaded keep their
     metrics null and receive the album base unchanged, so the negotiation
     never fails the whole album for one bad track.
+
+    The routing verdict (S3) rides along: ``needs_mix`` / ``recommended_path``
+    / ``confidence`` / ``reasoning_key`` are derived from the SAME measured
+    analysis via ``build_verdict``. They stay ``None`` when the track could not
+    be measured — never a fabricated route.
     """
 
     session_id: str
     original_filename: str | None = None
     input_lufs_db: float | None = None
+    input_true_peak_dbtp: float | None = None
     input_lra_lu: float | None = None
     negotiated_target_lufs_db: float | None = None
     offset_db: float | None = None
+    needs_mix: bool | None = None
+    recommended_path: RouteId | None = None
+    confidence: float | None = None
+    reasoning_key: ReasoningKey | None = None
 
 
 class AlbumNegotiationResult(BaseModel):

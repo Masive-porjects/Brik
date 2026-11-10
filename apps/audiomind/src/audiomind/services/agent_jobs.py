@@ -222,32 +222,13 @@ def _execute_analyze(
 def _band_energies(input_path: str, sample_rate: int) -> list[float] | None:
     """Per-band levels of the ORIGINAL, or ``None`` when they cannot be read.
 
-    ``None`` (not ``[]``) on failure, because the two mean different things to
-    ``build_verdict``: ``None`` = "the spectrum was not measured", so the verdict
-    carries no deficiencies; an empty list would claim a measurement that came
-    back empty. The verdict still ships -- the ROUTE never depends on the
-    spectrum, so a decode failure here must not cost the user the decision.
+    Thin alias over the shared helper in ``services.verdict_measure`` (the
+    album negotiation needs the exact same measurement, so the decode lives
+    there once). See that helper for the ``None`` vs ``[]`` contract.
     """
-    try:
-        import librosa
-        import numpy as np
+    from audiomind.services.verdict_measure import measure_band_energies
 
-        from audiomind.analysis.analyzer import (
-            TARGET_BANDS_HZ,
-            analyze_band_energies,
-        )
-
-        y, sr = librosa.load(input_path, sr=None, mono=True)
-        sr = int(sr) if sr else sample_rate
-        return analyze_band_energies(np.asarray(y), sr, list(TARGET_BANDS_HZ))
-    except Exception as exc:  # noqa: BLE001 -- the verdict must still ship
-        logger.warning(
-            "No se pudo medir el espectro de %s (%s); el veredicto viaja sin "
-            "carencias por banda.",
-            input_path,
-            exc,
-        )
-        return None
+    return measure_band_energies(input_path, sample_rate)
 
 
 def _diagnose(state: AgentState, transport: Any | None) -> str | None:

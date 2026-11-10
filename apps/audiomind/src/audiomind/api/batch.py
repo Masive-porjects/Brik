@@ -40,6 +40,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from audiomind.analysis.verdict import build_verdict
 from audiomind.api.license import require_license
 from audiomind.api.mastering import (
     _dsp_executor,
@@ -55,6 +56,8 @@ from audiomind.models.audio import (
     AlbumProcessRequest,
     AlbumProcessResult,
     AlbumProcessTrack,
+    AnalysisResult,
+    AudioVerdict,
     MasteringParameters,
     ProcessingStatus,
     SessionData,
@@ -195,18 +198,37 @@ async def _measure_and_negotiate(
     list[float | None],
     float,
     float | None,
+    list[AnalysisResult | None],
 ]:
     """Shared measurement + negotiation pass for both album endpoints.
 
-    Returns ``(resolved, lras, targets, base, median)``. Per-track load
-    failures contribute None to ``lras`` (never aborting the album); the
-    negotiation then gives those tracks the album base unchanged.
+    Returns ``(resolved, lras, targets, base, median, analyses)``. Per-track
+    failures never abort the album: an undecodable file contributes ``None``
+    to ``lras``/``analyses`` (the negotiation then gives that track the album
+    base unchanged and the verdict stays null).
     """
     resolved = _resolve_sessions(session_ids)
+    loop = asyncio.get_running_loop()
     lras: list[float | None] = []
+    analyses: list[AnalysisResult | None] = []
     for _sid, session in resolved:
         try:
-            lra = await asyncio.get_running_loop().run_in_executor(
+            analysis = session.analysis
+            if analysis is None:
+                # S3: a session uploaded without a finished background
+                # analysis is measured here, once, and reused by the
+                # verdict. Never persisted: the negotiation stays a
+                # measurement pass, not a state mutation.
+                from audiomind.services.verdict_measure import analyze_original
+
+                analysis = await loop.run_in_executor(
+                    _dsp_executor, analyze_original, session
+                )
+            analyses.append(analysis)
+        except Exception:
+            analyses.append(None)
+        try:
+            lra = await loop.run_in_executor(
                 _dsp_executor, _measure_input_lra, session
             )
             lras.append(lra)
@@ -222,7 +244,41 @@ async def _measure_and_negotiate(
     targets = negotiate_targets(lras, base_lufs_db)
     valid_lras = [lra for lra in lras if lra is not None]
     median = statistics.median(valid_lras) if valid_lras else None
-    return resolved, lras, targets, base, median
+    return resolved, lras, targets, base, median, analyses
+
+
+def _track_verdict(
+    session: SessionData, analysis: AnalysisResult | None
+) -> AudioVerdict | None:
+    """Routing verdict for one album track, or ``None`` when unmeasurable.
+
+    Reuses the analysis the negotiation already paid for; the per-band
+    spectrum comes from that analysis when present, and from the shared
+    ``measure_band_energies`` helper otherwise. The ROUTE never depends on the
+    spectrum, so a spectrum failure only drops the deficiencies.
+    """
+    if analysis is None:
+        return None
+    try:
+        bands = (
+            list(analysis.band_energies_db)
+            if analysis.band_energies_db
+            else None
+        )
+        if bands is None:
+            from audiomind.services.verdict_measure import measure_band_energies
+
+            bands = measure_band_energies(
+                str(session.original_path), analysis.sample_rate
+            )
+        return build_verdict(analysis, bands)
+    except Exception as exc:  # noqa: BLE001 -- the album must keep going
+        logger.warning(
+            "No se pudo derivar el veredicto de la sesión %s: %s",
+            session.session_id,
+            exc,
+        )
+        return None
 
 
 @router.post("/album/negotiate", response_model=AlbumNegotiationResult)
@@ -237,22 +293,27 @@ async def negotiate_album_targets(
     its input metrics null and receives the album base unchanged — the
     negotiation never fails the whole album for one bad track.
     """
-    resolved, lras, targets, base, median = await _measure_and_negotiate(
+    resolved, lras, targets, base, median, analyses = await _measure_and_negotiate(
         req.session_ids, req.target_lufs_db
     )
 
     tracks: list[AlbumNegotiationTrack] = []
-    for (sid, session), lra, target in zip(resolved, lras, targets, strict=True):
-        analysis_lufs = (
-            session.analysis.integrated_lufs if session.analysis is not None else None
-        )
+    for (sid, session), lra, target, analysis in zip(
+        resolved, lras, targets, analyses, strict=True
+    ):
+        verdict = _track_verdict(session, analysis)
         tracks.append(
             AlbumNegotiationTrack(
                 session_id=sid,
                 original_filename=session.original_filename,
                 input_lufs_db=(
-                    round(analysis_lufs, 1)
-                    if analysis_lufs is not None
+                    round(analysis.integrated_lufs, 1)
+                    if analysis is not None
+                    else None
+                ),
+                input_true_peak_dbtp=(
+                    round(analysis.true_peak_db, 1)
+                    if analysis is not None
                     else None
                 ),
                 input_lra_lu=round(lra, 2) if lra is not None else None,
@@ -260,6 +321,12 @@ async def negotiate_album_targets(
                 offset_db=(
                     round(target - base, 1) if target is not None else None
                 ),
+                needs_mix=verdict.needs_mix if verdict else None,
+                recommended_path=(
+                    verdict.recommended_path if verdict else None
+                ),
+                confidence=verdict.confidence if verdict else None,
+                reasoning_key=verdict.reasoning_key if verdict else None,
             )
         )
 
@@ -306,8 +373,8 @@ async def process_album(
     error in ``warnings`` and ``within_tolerance=False`` — and the album
     continues with the remaining tracks.
     """
-    resolved, lras, targets, base, median = await _measure_and_negotiate(
-        req.session_ids, req.target_lufs_db
+    resolved, lras, targets, base, median, _analyses = (
+        await _measure_and_negotiate(req.session_ids, req.target_lufs_db)
     )
 
     tracks: list[AlbumProcessTrack] = []
