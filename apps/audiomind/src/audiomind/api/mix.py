@@ -27,6 +27,7 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
 from audiomind.processing.mix_engine import build_mix
+from audiomind.processing.mix_preview import write_preview_source
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
 from audiomind.services import demo_guard
@@ -123,6 +124,25 @@ class MixRequest(BaseModel):
         return value
 
 
+def _mix_kwargs(request: MixRequest | None) -> dict[str, Any]:
+    """Optional-body kwargs shared by ``/mix`` and ``/mix/preview``.
+
+    ``dimension_profiles`` keeps the v6 convention: ``None`` = enabled
+    (default), ``{}`` = disabled. Every other knob mirrors the request.
+    """
+    return {
+        "dimension_profiles": (
+            None
+            if (request is None or request.dimension_enabled)
+            else {}
+        ),
+        "auto_balance": bool(request is not None and request.auto_balance),
+        "stem_trims": request.stem_trims if request else None,
+        "character": request.character if request else None,
+        "character_seed": request.character_seed if request else None,
+    }
+
+
 @router.post("/session/{session_id}/mix")
 async def mix_session(
     session_id: str,
@@ -188,21 +208,10 @@ async def mix_session(
             # v6 — spatial dimension optional: None = enabled (default,
             # DIMENSION_PROFILES), {} = disabled (routing identical to
             # Paso 03, no dimension_report).
-            dimension_profiles: dict[str, dict[str, Any]] | None = (
-                None
-                if (request is None or request.dimension_enabled)
-                else {}
-            )
             return build_mix(
                 session_id,
                 str(session.original_path),
-                dimension_profiles=dimension_profiles,
-                auto_balance=bool(
-                    request is not None and request.auto_balance
-                ),
-                stem_trims=request.stem_trims if request else None,
-                character=request.character if request else None,
-                character_seed=request.character_seed if request else None,
+                **_mix_kwargs(request),
             )
 
     # The pipeline is about to run: publish the state BEFORE the heavy work
@@ -271,4 +280,157 @@ async def get_mix_audio(
         media_type="audio/wav",
         filename=f"{session_id}_mix.wav",
         headers={"X-Mix-Status": session.mix_status},
+    )
+
+
+class MixPreviewResult(BaseModel):
+    """Response of ``POST /session/{id}/mix/preview`` (S1).
+
+    The URLs are backend-relative: the Studio prefixes them with ``API_BASE``
+    and fetches them with the license headers, exactly like the mix player.
+    """
+
+    preview_mix_url: str
+    preview_original_url: str
+    window_start_seconds: float
+    window_seconds: float
+    duration_seconds: float
+    mix_status: str
+
+
+@router.post(
+    "/session/{session_id}/mix/preview", response_model=MixPreviewResult
+)
+async def preview_mix(
+    session_id: str,
+    request: MixRequest | None = None,
+    _: None = Depends(require_license),
+) -> MixPreviewResult:
+    """Render the densest ~20 s window through the mix pipeline (S1).
+
+    Cheap A/B before paying the full mix: the window is written to a source
+    WAV, ``build_mix`` runs on THAT window under a derived id
+    (``{sid}__preview``), and both files are persisted on the session. The
+    full ``mix_path`` / ``mix_analysis`` / ``mix_status`` are never touched —
+    the preview is its own artifact.
+
+    The optional body is the same ``MixRequest`` as ``/mix``, so the preview
+    reflects the routing the user is about to pay for.
+    """
+    session = sessions.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if not session.original_path or not Path(session.original_path).exists():
+        raise HTTPException(
+            status_code=400, detail="No audio file found for this session"
+        )
+
+    if demo_guard.duration_over_limit(
+        session.analysis.duration_seconds if session.analysis else None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=demo_guard.demo_duration_message(
+                settings.demo_max_duration_seconds
+            ),
+        )
+
+    preview_id = f"{session_id}__preview"
+
+    def _run_preview() -> dict[str, Any]:
+        with demo_guard.gate():
+            source_path = (
+                settings.output_dir / f"{preview_id}_source.wav"
+            ).resolve()
+            window = write_preview_source(
+                str(session.original_path), source_path
+            )
+            result = build_mix(
+                preview_id,
+                str(source_path),
+                with_versions=False,
+                creative_variants=0,
+                **_mix_kwargs(request),
+            )
+            return {
+                "result": result,
+                "source_path": str(source_path),
+                "window": window,
+            }
+
+    session.mix_preview_status = "processing"
+    save_sessions(sessions)
+
+    try:
+        outcome = await asyncio.get_running_loop().run_in_executor(
+            demo_guard.DSP_THREAD_POOL, _run_preview
+        )
+    except Exception as e:
+        session.mix_preview_status = "failed"
+        save_sessions(sessions)
+        raise HTTPException(
+            status_code=500, detail=f"Mix preview failed: {str(e)}"
+        ) from e
+
+    window = outcome["window"]
+    session.mix_preview_path = outcome["result"]["mix_path"]
+    session.mix_preview_source_path = outcome["source_path"]
+    session.mix_preview_window = window
+    session.mix_preview_status = "completed"
+    demo_guard.touch(session_id)
+    save_sessions(sessions)
+
+    return MixPreviewResult(
+        preview_mix_url=f"/api/session/{session_id}/mix/preview/audio",
+        preview_original_url=f"/api/session/{session_id}/mix/preview/original",
+        window_start_seconds=float(window["start_seconds"]),
+        window_seconds=float(window["duration_seconds"]),
+        duration_seconds=float(window["duration_seconds"]),
+        mix_status=session.mix_preview_status,
+    )
+
+
+@router.get("/session/{session_id}/mix/preview/audio")
+async def get_mix_preview_audio(
+    session_id: str,
+    _: None = Depends(require_license),
+) -> FileResponse:
+    """Serve the persisted preview mix WAV (S2)."""
+    session = sessions.get(session_id)
+    if (
+        not session
+        or not session.mix_preview_path
+        or not Path(session.mix_preview_path).exists()
+    ):
+        raise HTTPException(
+            status_code=404, detail="Mix preview not found for this session"
+        )
+    return FileResponse(
+        session.mix_preview_path,
+        media_type="audio/wav",
+        filename=f"{session_id}_mix_preview.wav",
+        headers={"X-Mix-Status": session.mix_preview_status},
+    )
+
+
+@router.get("/session/{session_id}/mix/preview/original")
+async def get_mix_preview_original(
+    session_id: str,
+    _: None = Depends(require_license),
+) -> FileResponse:
+    """Serve the same window of the ORIGINAL, for the A/B (S2)."""
+    session = sessions.get(session_id)
+    if (
+        not session
+        or not session.mix_preview_source_path
+        or not Path(session.mix_preview_source_path).exists()
+    ):
+        raise HTTPException(
+            status_code=404, detail="Mix preview not found for this session"
+        )
+    return FileResponse(
+        session.mix_preview_source_path,
+        media_type="audio/wav",
+        filename=f"{session_id}_preview_original.wav",
     )

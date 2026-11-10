@@ -1087,6 +1087,20 @@ class SessionData(BaseModel):
             "sobrevive al redeploy cuando el archivo local se pierde."
         ),
     )
+    # Short mix preview (feature ``odd/tasks/mix-preview-album.md``, S1): the
+    # densest ~20 s window rendered through the SAME mix pipeline so the user
+    # can A/B before paying the full mix. Independent pointers by design: the
+    # preview NEVER touches ``mix_path`` / ``mix_analysis`` / ``mix_status``.
+    mix_preview_path: str | None = None
+    mix_preview_source_path: str | None = None
+    mix_preview_status: MixStatus = "none"
+    mix_preview_window: dict[str, float] | None = Field(
+        default=None,
+        description=(
+            "Ventana del original usada por el preview: "
+            "{start_seconds, duration_seconds}."
+        ),
+    )
 
     # ── Chat Transcript (T4) ──────────────────────────────────────────────
     # Historial de conversación con Brik. Máximo 20 turnos (FIFO) para
