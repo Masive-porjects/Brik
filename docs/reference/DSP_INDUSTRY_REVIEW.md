@@ -105,6 +105,11 @@ removed from `test_engine_smoke.py`; `adaptive_comp.py` docstring updated.
 - Endpoints (`api/batch.py`): `POST /api/album/negotiate` (measurement-only) and `POST /api/album/process` (masters in order, overriding ONLY `target_lufs_db` per track through the existing `process_audio`; replaces session state like the single-track endpoint; `save_sessions` once after all tracks).
 - Failure semantics: guards fail fast (empty → 400, unknown session → 404, missing file → 400); per-track failures never abort the album — the track is marked (null metrics, `within_tolerance=False`, original exception type in `warnings`) and the rest continues.
 - Report: per-track `lufs_deviation_db = output − target`, `within_tolerance` when |deviation| ≤ 1.5 dB (same tolerance as `validation.py`); warnings in Spanish (neutral Latin American) for out-of-tolerance tracks, consistent with the engine surfaces.
+- Routing verdict (Phase D, additive): `negotiate` also measures each track with `analyze_audio` when the session has no `analysis` and returns `input_true_peak_dbtp`, `needs_mix`, `recommended_path` (`mix_then_master` | `master_only`), `confidence` and `reasoning_key` from `build_verdict` (`analysis/verdict.py`). Negotiation stays measurement-only: it never persists `session.analysis`. A measurement failure leaves the verdict null and the album continues.
+- Per-track routing: `process` honours the verdict. `mix_then_master` runs `build_mix` first (derived id `{sid}__album`, so `{sid}_mix.wav` is untouched) and masters the mixed WAV; `master_only` masters the original. The per-track result carries `route`. A failed mix fails only that track.
+- Request knobs: `preserve_relative_dynamics=false` pins every track to the album base; `max_gain_adjustment_db` only narrows the per-track offset and never exceeds the album-wide ±2.0 dB cap.
+- Mix preview (Phase D, opt-in): `POST /api/session/{id}/mix/preview` renders the densest ~20 s window (highest RMS, 0.5 s hop; shorter tracks use the whole track) through `build_mix` with derived id `{sid}__preview`, `with_versions=False` and `creative_variants=0`; `GET .../mix/preview/audio` and `GET .../mix/preview/original` serve the persisted WAVs. It is a cheap A/B against the same window of the original before paying for the full mix, and never touches the main mix artifacts.
+- Export: `process` returns `album_id`; `GET /api/album/{album_id}/download` streams a server-side ZIP with the final WAVs and `album_report.json`, and `GET /api/album/{album_id}/report` returns the public JSON report (no internal paths). Unknown album → 404.
 
 ---
 
@@ -115,7 +120,7 @@ removed from `test_engine_smoke.py`; `adaptive_comp.py` docstring updated.
 | A | smart gating + final correlation QC + real DR validation | `feature/dsp-phase-a` | `tests/test_phase_a.py` (11) |
 | B | side HPF <100 Hz + dynamic de-esser 3-8 kHz | `feature/dsp-phase-b` | `tests/test_deesser.py` (25) + `tests/test_spatial.py` (+7) |
 | C | external reference comparison (spectral diff + loudness/brightness profile), measurement-only | `feature/dsp-phase-c` | `tests/test_reference_external.py` (21) |
-| D | album/EP batch mastering with relative LUFS/DR target negotiation, additive-only | `feature/dsp-phase-d` | `tests/test_album.py` (19) |
+| D | album/EP batch mastering with relative LUFS/DR target negotiation, additive-only | `feature/dsp-phase-d` | `tests/test_album.py` (31: negotiation, verdict routing, knobs, ZIP/report) + `tests/test_mix_preview.py` (7) |
 
 Suite after all four: **321 passed** (`cd apps/audiomind && python -m pytest tests/ -q`).
 
