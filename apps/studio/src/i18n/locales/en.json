@@ -516,6 +516,92 @@
     "trackMissingCta": "Choose another audio",
     "trackError": "We couldn't load the track. Check your connection and try again."
   },
+  "albumMastering": {
+    "title": "Album / EP Mastering",
+    "subtitle": "Load several tracks, analyze the whole album and master toward coherent relative targets.",
+    "clearAll": "Clear all",
+    "dropTitle": "Drag your tracks here",
+    "dropHint": "Or click to select multiple files (WAV, MP3, FLAC, OGG, M4A and more — max 50 MB each)",
+    "addMore": "Add more tracks",
+    "removeTrack": "Remove track",
+    "uploading": "Uploading…",
+    "analyzingTrack": "Analyzing…",
+    "uploadFailed": "Upload failed",
+    "uploadError": "Error: {message}",
+    "columns": {
+      "track": "Track",
+      "lufs": "LUFS",
+      "truePeak": "TP",
+      "lra": "LRA",
+      "target": "Target"
+    },
+    "settingsTitle": "Album settings",
+    "platformTarget": "Target platform",
+    "platform": {
+      "spotify": "Spotify (-14 LUFS, -1.0 dBTP)",
+      "appleMusic": "Apple Music (-16 LUFS, -1.0 dBTP)",
+      "youtube": "YouTube (-13 LUFS, -1.0 dBTP)",
+      "tidal": "Tidal (-14 LUFS, -1.0 dBTP)",
+      "custom": "Custom"
+    },
+    "albumTarget": "Album LUFS target",
+    "albumTargetPlaceholder": "Auto (median)",
+    "maxGain": "Max gain adjustment",
+    "preserveDynamics": "Preserve relative dynamics",
+    "processingMode": "Processing mode",
+    "processingModes": {
+      "master": "Master (full DSP)",
+      "transparent": "Transparent (gain/LUFS/TP only)"
+    },
+    "outputSr": "Output sample rate",
+    "outputSrSame": "Same as input",
+    "outputBitDepth": "Bit depth",
+    "bitDepth16": "16-bit (with dither)",
+    "bitDepth24": "24-bit",
+    "bitDepth32": "32-bit float",
+    "strictMode": "Strict mode (rejects tracks with clipping/high TP)",
+    "analyze": "Analyze album",
+    "analyzing": "Analyzing…",
+    "reanalyze": "Recalculate targets",
+    "process": "Master album",
+    "processing": "Mastering the album…",
+    "processingHint": "{count} tracks in progress. This can take several minutes.",
+    "errorTitle": "Error",
+    "errorAnalyze": "The album could not be analyzed",
+    "errorProcess": "The album could not be mastered",
+    "errorDownload": "Download failed",
+    "resultsTitle": "Album mastered successfully",
+    "resultsSummary": "{count} tracks · Album LUFS target: {lufs} · Median LRA: {lra}",
+    "downloadZip": "Download ZIP",
+    "downloading": "Downloading…",
+    "table": {
+      "target": "Target LUFS",
+      "output": "Output LUFS",
+      "gain": "Gain",
+      "truePeak": "Output TP",
+      "status": "Status"
+    },
+    "statusOk": "OK",
+    "statusWarning": "Review",
+    "summary": {
+      "target": "Target LUFS",
+      "lra": "Median LRA",
+      "tracks": "Tracks"
+    },
+    "route": {
+      "label": "Process",
+      "mixThenMaster": "Mix + master",
+      "masterOnly": "Master only"
+    },
+    "preview": {
+      "button": "Play preview",
+      "loading": "Rendering preview…",
+      "failed": "The preview could not be generated",
+      "window": "Densest passage: {start}–{end}",
+      "mixedLabel": "Mix preview",
+      "originalLabel": "Original (same window)"
+    }
+  },
   "productor": {
     "loadAudioPrompt": "Load audio to use Brik.",
     "title": "Brik",
