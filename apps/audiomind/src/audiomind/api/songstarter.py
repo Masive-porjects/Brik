@@ -50,6 +50,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from audiomind.api.auth import UserContext, get_user_context
+from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import BeatData, SessionData
@@ -139,21 +140,24 @@ def _require_session_owner(session_id: str, ctx: UserContext) -> SessionData:
     session = sessions.get(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
-    if session.owner_id == ctx.user_id:
-        return session
-    if session.owner_id is None and ctx.token is None:
-        return session
-    raise HTTPException(status_code=404, detail=f"Session {session_id} not found.")
+    require_owner(
+        session.owner_id,
+        ctx,
+        f"Session {session_id} not found.",
+        allow_dev_fallback=True,
+    )
+    return session
 
 
 def _require_beat_owner(data: dict[str, Any], ctx: UserContext, beat_id: str) -> None:
     """Reject a beat whose ``owner_id`` is not the caller's."""
     owner = data.get("owner_id")
-    if owner == ctx.user_id:
-        return
-    if owner is None and ctx.token is None:
-        return
-    raise HTTPException(status_code=404, detail=f"Saved beat {beat_id} not found.")
+    require_owner(
+        owner,
+        ctx,
+        f"Saved beat {beat_id} not found.",
+        allow_dev_fallback=True,
+    )
 
 
 def _read_beat_metadata(beat_dir: Path, beat_id: str) -> dict[str, Any]:

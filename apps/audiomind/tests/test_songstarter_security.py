@@ -431,6 +431,25 @@ class TestBeatOwnership:
         listed = client.get("/api/beats", headers=_auth("tok_a")).json()
         assert all(b["id"] != "legacy000001" for b in listed)
 
+    def test_explicit_dev_fallback_keeps_access_to_legacy_unowned_beats(
+        self,
+        env: Path,
+        fake_auth: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _write_legacy_beat(env / "projects", "legacy000002")
+        monkeypatch.setattr(settings, "allow_dev_auth", True)
+        monkeypatch.setattr(
+            supabase_client_mod, "get_supabase_client", lambda *_a, **_k: None
+        )
+
+        response = client.get(
+            "/api/beat/legacy000002", headers=_auth("dev-token")
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["id"] == "legacy000002"
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # S5 — identifiers, stems and path containment
