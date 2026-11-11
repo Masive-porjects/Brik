@@ -6,6 +6,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.ownership import require_owner
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
@@ -172,10 +173,14 @@ async def create_session(
 
 
 @router.get("/session/{session_id}", response_model=SessionData)
-async def get_session(session_id: str) -> SessionData:
+async def get_session(
+    session_id: str,
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+) -> SessionData:
     """Get session status and data."""
     session = sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    require_owner(session.owner_id, ctx, "Session not found")
     demo_guard.touch(session_id)
     return session

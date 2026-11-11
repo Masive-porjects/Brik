@@ -426,6 +426,9 @@ class TestProcessAlbum:
         # The harness pins the session backend to this test's tmp_path.
         persisted = tmp_path / "sessions.json"
         assert persisted.exists()
+        import audiomind.api.batch as batch_mod
+
+        assert batch_mod._ALBUMS[data["album_id"]]["owner_id"] is None
 
     def test_failing_track_is_marked_and_album_continues(self, monkeypatch):
         good_id = _make_session(_dynamic_program())
@@ -895,3 +898,109 @@ class TestAlbumDemoGuardIntegration:
             assert sid in demo_guard._activity
         finally:
             demo_guard.clear_activity()
+
+
+@pytest.mark.parametrize("endpoint", ["negotiate", "process"])
+@pytest.mark.parametrize("foreign_index", [0, 1, 2])
+@pytest.mark.parametrize("bad_kind", ["foreign", "missing"])
+def test_album_authorizes_every_session_before_audio_or_dsp(
+    endpoint, foreign_index, bad_kind, monkeypatch
+):
+    """A foreign member rejects the album before any file or DSP work."""
+    import audiomind.api.batch as batch_mod
+    from audiomind.api.auth import UserContext, get_optional_user_context
+
+    stored_ids = [_make_session(_dense_program()) for _ in range(3)]
+    requested_ids = list(stored_ids)
+    for session_id in stored_ids:
+        sessions[session_id].owner_id = "owner-a"
+    if bad_kind == "foreign":
+        bad_session_id = requested_ids[foreign_index]
+        sessions[bad_session_id].owner_id = "owner-b"
+    else:
+        bad_session_id = "unknown-session"
+        requested_ids[foreign_index] = bad_session_id
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_optional_user_context,
+        lambda: UserContext(user_id="owner-a", token="token-a"),
+    )
+
+    audio_path_checks: list[str] = []
+    expected_paths = {sessions[sid].original_path for sid in stored_ids}
+    original_exists = Path.exists
+
+    def _track_audio_path_checks(path: Path) -> bool:
+        if str(path) in expected_paths:
+            audio_path_checks.append(str(path))
+        return original_exists(path)
+
+    monkeypatch.setattr(Path, "exists", _track_audio_path_checks)
+    work: list[str] = []
+
+    def _unexpected_work(*_args, **_kwargs):
+        work.append("called")
+        raise AssertionError("audio measurement or DSP ran before authorization")
+
+    monkeypatch.setattr(batch_mod, "_load_audio", _unexpected_work)
+    monkeypatch.setattr(batch_mod, "measure_lra", _unexpected_work)
+    monkeypatch.setattr(batch_mod, "process_audio", _unexpected_work)
+    monkeypatch.setattr(batch_mod, "build_mix", _unexpected_work)
+    monkeypatch.setattr(batch_mod, "save_sessions", _unexpected_work)
+    monkeypatch.setattr(batch_mod.demo_guard, "probe_duration", _unexpected_work)
+    monkeypatch.setattr(batch_mod.demo_guard, "touch", _unexpected_work)
+    monkeypatch.setattr(
+        batch_mod.demo_guard, "record_dsp_execution", _unexpected_work
+    )
+    from audiomind.services import verdict_measure
+
+    monkeypatch.setattr(verdict_measure, "analyze_original", _unexpected_work)
+    before = {sid: sessions[sid].model_dump() for sid in stored_ids}
+
+    response = client.post(
+        f"/api/album/{endpoint}", json={"session_ids": requested_ids}
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == f"Session '{bad_session_id}' not found."
+    assert audio_path_checks == []
+    assert work == []
+    assert {sid: sessions[sid].model_dump() for sid in stored_ids} == before
+    assert batch_mod._ALBUMS == {}
+
+
+def test_album_owner_is_backend_derived_and_request_owner_is_ignored(
+    monkeypatch,
+):
+    import audiomind.api.batch as batch_mod
+    from audiomind.api.auth import UserContext, get_optional_user_context
+
+    session_id = _make_session(_dense_program())
+    sessions[session_id].owner_id = "owner-a"
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_optional_user_context,
+        lambda: UserContext(user_id="owner-a", token="token-a"),
+    )
+    _stub_process_album(monkeypatch)
+    monkeypatch.setattr(batch_mod, "_load_audio", lambda *_args, **_kwargs: (None, 44100))
+    monkeypatch.setattr(batch_mod, "measure_lra", lambda *_args, **_kwargs: 5.0)
+
+    async def _no_verdict(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(
+        batch_mod, "_track_verdict", _no_verdict,
+    )
+    from audiomind.services import verdict_measure
+
+    monkeypatch.setattr(verdict_measure, "analyze_original", lambda *_args: None)
+
+    response = client.post(
+        "/api/album/process",
+        json={"session_ids": [session_id], "owner_id": "owner-b"},
+    )
+
+    assert response.status_code == 200, response.text
+    album_id = response.json()["album_id"]
+    assert batch_mod._ALBUMS[album_id]["owner_id"] == "owner-a"

@@ -46,12 +46,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, Response
 
 from audiomind.analysis.verdict import build_verdict
+from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.license import require_license
 from audiomind.api.mastering import (
     _dsp_executor,
     _master_result_from_engine,
     _mastering_report_from_engine,
 )
+from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import (
@@ -189,12 +191,15 @@ async def _persist_album_master_to_r2(
     )
 
 
-def _resolve_sessions(session_ids: list[str]) -> list[tuple[str, SessionData]]:
+def _resolve_sessions(
+    session_ids: list[str], ctx: UserContext | None
+) -> list[tuple[str, SessionData]]:
     """Guard: resolve session ids in album order; fail fast on structure.
 
-    400 for an empty list, 404 for an unknown session (naming it), 400 for
-    a session whose original file is missing on disk (naming it). Only
-    STRUCTURAL problems fail here — per-track measurement/processing
+    400 for an empty list, 404 for an unknown or foreign session (naming it),
+    400 for a session whose original file is missing on disk (naming it).
+    Every id is resolved and authorized before any audio path is checked.
+    Only STRUCTURAL problems fail here — per-track measurement/processing
     failures are handled by the endpoints, never here.
     """
     if not session_ids:
@@ -210,16 +215,16 @@ def _resolve_sessions(session_ids: list[str]) -> list[tuple[str, SessionData]]:
     for sid in session_ids:
         session = sessions.get(sid)
         if session is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Session '{sid}' not found.",
-            )
+            raise HTTPException(status_code=404, detail=f"Session '{sid}' not found.")
+        require_owner(session.owner_id, ctx, f"Session '{sid}' not found.")
+        resolved.append((sid, session))
+
+    for sid, session in resolved:
         if not session.original_path or not Path(session.original_path).exists():
             raise HTTPException(
                 status_code=400,
                 detail=f"Session '{sid}' has no audio file on disk.",
             )
-        resolved.append((sid, session))
     return resolved
 
 
@@ -268,6 +273,7 @@ async def _guard_demo_durations(
 async def _measure_and_negotiate(
     session_ids: list[str],
     base_lufs_db: float | None,
+    ctx: UserContext | None,
     *,
     preserve_relative_dynamics: bool = True,
     max_offset_db: float | None = None,
@@ -290,7 +296,7 @@ async def _measure_and_negotiate(
     exactly like ``negotiate_targets``; both endpoints pass them so the
     preview the Studio shows is the target the process will actually apply.
     """
-    resolved = _resolve_sessions(session_ids)
+    resolved = _resolve_sessions(session_ids, ctx)
     await _guard_demo_durations(resolved)
     loop = asyncio.get_running_loop()
     lras: list[float | None] = []
@@ -381,6 +387,7 @@ async def _track_verdict(
 async def negotiate_album_targets(
     req: AlbumNegotiateRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> AlbumNegotiationResult:
     """Measure per-track loudness/LRA and negotiate relative album targets.
 
@@ -392,6 +399,7 @@ async def negotiate_album_targets(
     resolved, lras, targets, base, median, analyses = await _measure_and_negotiate(
         req.session_ids,
         req.target_lufs_db,
+        ctx,
         preserve_relative_dynamics=req.preserve_relative_dynamics,
         max_offset_db=req.max_gain_adjustment_db,
     )
@@ -524,6 +532,7 @@ def _run_track_unit(
 async def process_album(
     req: AlbumProcessRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> AlbumProcessResult:
     """Master a batch of sessions toward negotiated relative targets.
 
@@ -542,6 +551,7 @@ async def process_album(
     resolved, lras, targets, base, median, analyses = await _measure_and_negotiate(
         req.session_ids,
         req.target_lufs_db,
+        ctx,
         preserve_relative_dynamics=req.preserve_relative_dynamics,
         max_offset_db=req.max_gain_adjustment_db,
     )
@@ -656,6 +666,7 @@ async def process_album(
     _register_album(
         {
             "album_id": album_id,
+            "owner_id": ctx.user_id if ctx is not None else None,
             "target_base_lufs_db": base,
             "lra_median_lu": lra_median,
             "tracks": [track.model_dump(mode="json") for track in tracks],
@@ -675,6 +686,7 @@ async def process_album(
 async def get_album_report(
     album_id: str,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> JSONResponse:
     """JSON report of a processed album (S5). Unknown id → 404."""
     record = _ALBUMS.get(album_id)
@@ -682,6 +694,7 @@ async def get_album_report(
         raise HTTPException(
             status_code=404, detail=f"Album '{album_id}' not found."
         )
+    require_owner(record.get("owner_id"), ctx, f"Album '{album_id}' not found.")
     return JSONResponse(_album_report_payload(record))
 
 
@@ -689,6 +702,7 @@ async def get_album_report(
 async def download_album(
     album_id: str,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> Response:
     """ZIP with the album's final WAVs plus ``album_report.json`` (S5).
 
@@ -701,6 +715,7 @@ async def download_album(
         raise HTTPException(
             status_code=404, detail=f"Album '{album_id}' not found."
         )
+    require_owner(record.get("owner_id"), ctx, f"Album '{album_id}' not found.")
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

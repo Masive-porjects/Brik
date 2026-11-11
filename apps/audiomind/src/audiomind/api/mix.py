@@ -22,9 +22,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
+from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.license import require_license
+from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
+from audiomind.models.audio import SessionData
 from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
 from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.mix_preview import write_preview_source
@@ -298,6 +301,17 @@ class MixPreviewResult(BaseModel):
     mix_status: str
 
 
+def _get_owned_preview_session(
+    session_id: str, ctx: UserContext | None
+) -> SessionData:
+    """Resolve and authorize a preview session before touching its files."""
+    session = sessions.get(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    require_owner(session.owner_id, ctx, "Session not found")
+    return session
+
+
 @router.post(
     "/session/{session_id}/mix/preview", response_model=MixPreviewResult
 )
@@ -305,6 +319,7 @@ async def preview_mix(
     session_id: str,
     request: MixRequest | None = None,
     _: None = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> MixPreviewResult:
     """Render the densest ~20 s window through the mix pipeline (S1).
 
@@ -317,9 +332,7 @@ async def preview_mix(
     The optional body is the same ``MixRequest`` as ``/mix``, so the preview
     reflects the routing the user is about to pay for.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
+    session = _get_owned_preview_session(session_id, ctx)
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
@@ -395,12 +408,12 @@ async def preview_mix(
 async def get_mix_preview_audio(
     session_id: str,
     _: None = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> FileResponse:
     """Serve the persisted preview mix WAV (S2)."""
-    session = sessions.get(session_id)
+    session = _get_owned_preview_session(session_id, ctx)
     if (
-        not session
-        or not session.mix_preview_path
+        not session.mix_preview_path
         or not Path(session.mix_preview_path).exists()
     ):
         raise HTTPException(
@@ -418,12 +431,12 @@ async def get_mix_preview_audio(
 async def get_mix_preview_original(
     session_id: str,
     _: None = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> FileResponse:
     """Serve the same window of the ORIGINAL, for the A/B (S2)."""
-    session = sessions.get(session_id)
+    session = _get_owned_preview_session(session_id, ctx)
     if (
-        not session
-        or not session.mix_preview_source_path
+        not session.mix_preview_source_path
         or not Path(session.mix_preview_source_path).exists()
     ):
         raise HTTPException(

@@ -193,3 +193,57 @@ class TestMixPreviewRoute:
         )
         resp = client.post(f"/api/session/{session_id}/mix/preview")
         assert resp.status_code == 400
+
+    @pytest.mark.parametrize(
+        "suffix", ["preview", "preview/audio", "preview/original"]
+    )
+    def test_foreign_session_preview_is_hidden_before_file_access(
+        self, tmp_path, monkeypatch, suffix
+    ):
+        import audiomind.api.mix as mix_mod
+        from audiomind.api.auth import UserContext, get_optional_user_context
+
+        session_id = _register_session(tmp_path, _loud_quiet_program(6.0))
+        session = sessions[session_id]
+        session.owner_id = "owner-a"
+        session.mix_preview_path = str(tmp_path / "preview.wav")
+        session.mix_preview_source_path = str(tmp_path / "source.wav")
+        monkeypatch.setitem(
+            app.dependency_overrides,
+            get_optional_user_context,
+            lambda: UserContext(user_id="owner-b", token="token-b"),
+        )
+        target_paths = {
+            session.original_path,
+            session.mix_preview_path,
+            session.mix_preview_source_path,
+        }
+        path_checks: list[str] = []
+        original_exists = Path.exists
+
+        def _track_exists(path: Path) -> bool:
+            if str(path) in target_paths:
+                path_checks.append(str(path))
+            return original_exists(path)
+
+        monkeypatch.setattr(Path, "exists", _track_exists)
+        monkeypatch.setattr(
+            mix_mod,
+            "build_mix",
+            lambda *_args, **_kwargs: pytest.fail("DSP ran before ownership"),
+        )
+        monkeypatch.setattr(
+            mix_mod,
+            "write_preview_source",
+            lambda *_args, **_kwargs: pytest.fail(
+                "audio read preceded ownership"
+            ),
+        )
+
+        if suffix == "preview":
+            response = client.post(f"/api/session/{session_id}/mix/{suffix}")
+        else:
+            response = client.get(f"/api/session/{session_id}/mix/{suffix}")
+
+        assert response.status_code == 404, response.text
+        assert path_checks == []
