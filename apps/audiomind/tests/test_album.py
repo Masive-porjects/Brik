@@ -20,6 +20,7 @@ WAV fixtures via ``soundfile``, stubbed DSP — no network).
 """
 import io
 import sys
+import threading
 import zipfile
 
 sys.path.insert(0, "src")
@@ -702,3 +703,195 @@ class TestAlbumDownloadAndReport:
     def test_unknown_album_returns_404(self):
         assert client.get("/api/album/nope/report").status_code == 404
         assert client.get("/api/album/nope/download").status_code == 404
+
+
+# ── Demo-guard integration (F-04) ───────────────────────────────────────
+
+
+class TestAlbumDemoGuardIntegration:
+    """The album surface must obey the SAME demo constraints as ``/process``.
+
+    Every assertion here is behavioral: it drives the real HTTP route and
+    checks WHERE the heavy work actually ran and WHICH guard recorded it,
+    never a private flag that could drift from the real path.
+    """
+
+    @staticmethod
+    def _stub_pipeline(monkeypatch, seen=None):
+        """Stub the engine and optionally record the thread it ran on."""
+        import audiomind.api.batch as batch_mod
+
+        def _fake(input_path, output_path, params, **kwargs):
+            if seen is not None:
+                seen.setdefault("threads", []).append(
+                    threading.current_thread().name
+                )
+            return {
+                "output_path": str(Path(output_path).resolve()),
+                "integrated_lufs": (params.target_lufs_db or -14.0) + 0.3,
+                "true_peak_db": -1.0,
+                "crest_factor_db": 9.0,
+                "lra": 6.0,
+                "warnings": [],
+            }
+
+        monkeypatch.setattr(batch_mod, "process_audio", _fake)
+
+    def test_process_runs_inside_the_gated_pool(self, monkeypatch):
+        """Heavy album DSP must run on ``demo_guard.DSP_THREAD_POOL``."""
+        sid = _make_session(_dense_program())
+        seen: dict = {}
+        self._stub_pipeline(monkeypatch, seen)
+
+        resp = client.post("/api/album/process", json={"session_ids": [sid]})
+
+        assert resp.status_code == 200, resp.text
+        assert seen["threads"], "the DSP pipeline never ran"
+        assert seen["threads"][0].startswith("dsp-gated"), seen["threads"]
+
+    def test_process_acquires_the_global_gate_once_per_track(self, monkeypatch):
+        """One gate acquisition per track, not one per mix/master stage.
+
+        The pair is deliberately ``mix_then_master`` + ``master_only``: two
+        master-only tracks would also enter the gate twice under a per-stage
+        implementation, so they cannot tell the two designs apart. Only a
+        track with TWO heavy stages does — per-track gives 2, per-stage 3.
+        """
+        from audiomind.services import demo_guard
+
+        sids = [
+            _make_session(_raw_clicks_program()),
+            _make_session(_dense_program()),
+        ]
+        self._stub_pipeline(monkeypatch)
+
+        import audiomind.api.batch as batch_mod
+
+        def _fake_mix(session_id, input_path, **kwargs):
+            out = Path(settings.output_dir) / f"{session_id}_mix.wav"
+            _write_wav(out, _dense_program())
+            return {"mix_path": str(out), "mix_status": "completed"}
+
+        monkeypatch.setattr(batch_mod, "build_mix", _fake_mix)
+
+        class _SpyGate:
+            def __init__(self) -> None:
+                self.entered = 0
+                self._lock = threading.Lock()
+
+            def __enter__(self):
+                with self._lock:
+                    self.entered += 1
+                return self
+
+            def __exit__(self, *exc_info):
+                return False
+
+        spy = _SpyGate()
+        monkeypatch.setattr(demo_guard, "gate", lambda: spy)
+
+        resp = client.post("/api/album/process", json={"session_ids": sids})
+
+        assert resp.status_code == 200, resp.text
+        # Pin the routes the count depends on, so a routing change cannot
+        # turn this test into a per-stage lookalike.
+        raw, dense = resp.json()["tracks"]
+        assert raw["route"] == "mix_then_master"
+        assert dense["route"] == "master_only"
+        assert spy.entered == 2
+
+    def test_duration_over_the_demo_limit_is_rejected_before_dsp(
+        self, monkeypatch
+    ):
+        """Both album routes fail fast like ``/mix`` and ``/process`` do."""
+        from audiomind.services import demo_guard
+
+        sid = _make_session(_dense_program())  # 8 s of audio
+        monkeypatch.setattr(settings, "demo_max_duration_seconds", 1.0)
+        seen: dict = {}
+        self._stub_pipeline(monkeypatch, seen)
+
+        expected = demo_guard.demo_duration_message(1.0)
+        negotiate = client.post(
+            "/api/album/negotiate", json={"session_ids": [sid]}
+        )
+        process = client.post("/api/album/process", json={"session_ids": [sid]})
+
+        assert negotiate.status_code == 422, negotiate.text
+        assert negotiate.json()["detail"] == expected
+        assert process.status_code == 422, process.text
+        assert process.json()["detail"] == expected
+        assert "threads" not in seen, "DSP ran despite the duration rejection"
+
+    def test_band_measurement_does_not_block_the_event_loop(self, monkeypatch):
+        """The fallback spectrum decode must leave the event-loop thread."""
+        from audiomind.models.audio import AnalysisResult
+        from audiomind.services import verdict_measure
+
+        sid = _make_session(_dense_program())
+        # An analysis WITHOUT measured bands forces the fallback spectrum
+        # measurement, which is the blocking librosa decode F-04 is about.
+        sessions[sid].analysis = AnalysisResult(
+            integrated_lufs=-14.0,
+            true_peak_db=-1.0,
+            dynamic_range_db=8.0,
+            spectral_centroid=1200.0,
+            tempo_bpm=120.0,
+            duration_seconds=8.0,
+            sample_rate=SR,
+            channels=2,
+        )
+        seen: dict = {}
+
+        def _fake_measure(path, sample_rate):
+            seen["thread"] = threading.current_thread().name
+            return [-30.0] * 8
+
+        monkeypatch.setattr(
+            verdict_measure, "measure_band_energies", _fake_measure
+        )
+        self._stub_pipeline(monkeypatch)
+
+        resp = client.post("/api/album/process", json={"session_ids": [sid]})
+
+        assert resp.status_code == 200, resp.text
+        assert "thread" in seen, "the fallback spectrum measurement never ran"
+        # ``_dsp_executor`` names its threads ``dsp_N``; the event-loop thread
+        # is never one of them, and ``DSP_THREAD_POOL`` uses ``dsp-gated_N``.
+        assert seen["thread"].startswith("dsp_"), seen["thread"]
+
+    def test_process_counts_every_heavy_pipeline_run(self, monkeypatch):
+        """The demo DSP meter must see album work like it sees ``/process``."""
+        from audiomind.services import demo_guard
+
+        sid = _make_session(_dense_program())
+        self._stub_pipeline(monkeypatch)
+        demo_guard.reset_dsp_count()
+        try:
+            resp = client.post(
+                "/api/album/process", json={"session_ids": [sid]}
+            )
+            assert resp.status_code == 200, resp.text
+            assert demo_guard.dsp_execution_count() == 1
+        finally:
+            demo_guard.reset_dsp_count()
+
+    def test_process_touches_the_session_activity_clock(self, monkeypatch):
+        """A processed album keeps its sessions alive for the TTL janitor."""
+        from audiomind.services import demo_guard
+
+        sid = _make_session(_dense_program())
+        self._stub_pipeline(monkeypatch)
+        monkeypatch.setattr(settings, "session_ttl_minutes", 30)
+        demo_guard.clear_activity()
+        try:
+            resp = client.post(
+                "/api/album/process", json={"session_ids": [sid]}
+            )
+            assert resp.status_code == 200, resp.text
+            # ``_activity`` has no public getter and the TTL janitor is its
+            # only consumer; asserting on the map is the only way to prove
+            # the album kept the session alive.
+            assert sid in demo_guard._activity
+        finally:
+            demo_guard.clear_activity()

@@ -73,7 +73,7 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import storage
+from audiomind.services import demo_guard, storage
 from audiomind.session_store import save_sessions
 
 
@@ -233,6 +233,38 @@ def _measure_input_lra(session: SessionData) -> float | None:
     return measure_lra(audio, sr)
 
 
+async def _guard_demo_durations(
+    resolved: list[tuple[str, SessionData]],
+) -> None:
+    """Reject tracks longer than the demo limit before paying for anything.
+
+    Same policy as ``POST /api/session/{id}/mix`` and ``/process``: the demo
+    box is sized for short material, so an over-long track is a 422, not a
+    slow run that gets killed. Runs BEFORE the measurement pass (which decodes
+    every file) and before any DSP, so a rejected album costs nothing.
+
+    The duration comes from the upload-time analysis when it exists; the
+    header-only probe is the fallback and runs off the event loop, because a
+    container/audioread probe on a non-WAV can still take real time.
+    """
+    loop = asyncio.get_running_loop()
+    for _sid, session in resolved:
+        duration = (
+            session.analysis.duration_seconds if session.analysis else None
+        )
+        if duration is None and session.original_path:
+            duration = await loop.run_in_executor(
+                _dsp_executor, demo_guard.probe_duration, session.original_path
+            )
+        if demo_guard.duration_over_limit(duration):
+            raise HTTPException(
+                status_code=422,
+                detail=demo_guard.demo_duration_message(
+                    settings.demo_max_duration_seconds
+                ),
+            )
+
+
 async def _measure_and_negotiate(
     session_ids: list[str],
     base_lufs_db: float | None,
@@ -259,6 +291,7 @@ async def _measure_and_negotiate(
     preview the Studio shows is the target the process will actually apply.
     """
     resolved = _resolve_sessions(session_ids)
+    await _guard_demo_durations(resolved)
     loop = asyncio.get_running_loop()
     lras: list[float | None] = []
     analyses: list[AnalysisResult | None] = []
@@ -303,7 +336,7 @@ async def _measure_and_negotiate(
     return resolved, lras, targets, base, median, analyses
 
 
-def _track_verdict(
+async def _track_verdict(
     session: SessionData, analysis: AnalysisResult | None
 ) -> AudioVerdict | None:
     """Routing verdict for one album track, or ``None`` when unmeasurable.
@@ -312,6 +345,10 @@ def _track_verdict(
     spectrum comes from that analysis when present, and from the shared
     ``measure_band_energies`` helper otherwise. The ROUTE never depends on the
     spectrum, so a spectrum failure only drops the deficiencies.
+
+    The fallback measurement DECODES the file with librosa, so it runs on the
+    analysis executor: doing it inline stalled the container's single event
+    loop for the length of a full decode.
     """
     if analysis is None:
         return None
@@ -324,8 +361,11 @@ def _track_verdict(
         if bands is None:
             from audiomind.services.verdict_measure import measure_band_energies
 
-            bands = measure_band_energies(
-                str(session.original_path), analysis.sample_rate
+            bands = await asyncio.get_running_loop().run_in_executor(
+                _dsp_executor,
+                measure_band_energies,
+                str(session.original_path),
+                analysis.sample_rate,
             )
         return build_verdict(analysis, bands)
     except Exception as exc:  # noqa: BLE001 -- the album must keep going
@@ -360,7 +400,7 @@ async def negotiate_album_targets(
     for (sid, session), lra, target, analysis in zip(
         resolved, lras, targets, analyses, strict=True
     ):
-        verdict = _track_verdict(session, analysis)
+        verdict = await _track_verdict(session, analysis)
         tracks.append(
             AlbumNegotiationTrack(
                 session_id=sid,
@@ -453,6 +493,33 @@ def _run_track_processing(
     )
 
 
+def _run_track_unit(
+    session: SessionData,
+    params: MasteringParameters,
+    output_path: Path,
+    source_path: str | Path,
+    needs_mix: bool,
+) -> dict[str, Any]:
+    """Run one album track's heavy DSP as a SINGLE gated unit.
+
+    Runs on ``demo_guard.DSP_THREAD_POOL`` and acquires ``demo_guard.gate()``
+    INSIDE the worker, mirroring the mix preview: the event loop must never
+    block waiting for the semaphore. One acquisition covers mix + master
+    because releasing it between the two stages would let another track start
+    its htdemucs run right there, which is exactly the peak the demo box is
+    sized against.
+
+    ``record_dsp_execution`` is called once per heavy pipeline (mix and/or
+    master), the same granularity ``_run_preset_job`` uses.
+    """
+    with demo_guard.gate():
+        if needs_mix:
+            demo_guard.record_dsp_execution()
+            source_path = _run_track_mix(session)["mix_path"]
+        demo_guard.record_dsp_execution()
+        return _run_track_processing(session, params, output_path, source_path)
+
+
 @router.post("/album/process", response_model=AlbumProcessResult)
 async def process_album(
     req: AlbumProcessRequest,
@@ -487,7 +554,7 @@ async def process_album(
     for index, ((sid, session), _lra, target, analysis) in enumerate(
         zip(resolved, lras, targets, analyses, strict=True), start=1
     ):
-        verdict = _track_verdict(session, analysis)
+        verdict = await _track_verdict(session, analysis)
         needs_mix = bool(verdict and verdict.needs_mix)
         route: RouteId = "mix_then_master" if needs_mix else "master_only"
 
@@ -499,18 +566,16 @@ async def process_album(
         ).resolve()
         source_path: str | Path = session.original_path  # type: ignore[assignment]
         try:
-            if needs_mix:
-                mix_result = await loop.run_in_executor(
-                    _dsp_executor, _run_track_mix, session
-                )
-                source_path = mix_result["mix_path"]
+            # One gated unit per track: gate + meter live INSIDE the worker
+            # (see ``_run_track_unit``), so the event loop never blocks.
             result = await loop.run_in_executor(
-                _dsp_executor,
-                _run_track_processing,
+                demo_guard.DSP_THREAD_POOL,
+                _run_track_unit,
                 session,
                 params,
                 output_path,
                 source_path,
+                needs_mix,
             )
         except Exception as e:
             # Preserve the failure (type + message, e.g. IOError,
@@ -535,6 +600,7 @@ async def process_album(
         session.status = ProcessingStatus.COMPLETED
         session.progress = 1.0
         session.error = None
+        demo_guard.touch(sid)
         # Durability: ``outputs/`` is ephemeral on Railway, so the album master
         # needs its R2 pointer exactly like the single-track path. Failure is
         # never fatal — the local master stays valid on this container.
@@ -581,7 +647,10 @@ async def process_album(
         )
 
     # Single persistence point after ALL tracks (one disk write per album).
-    save_sessions(sessions)
+    # Off the event loop: the backend write is a network round-trip and the
+    # digest bookkeeping inside ``save_sessions`` is lock-protected. The
+    # snapshot keeps iteration safe if the store changes concurrently.
+    await asyncio.to_thread(save_sessions, dict(sessions))
 
     lra_median = round(median, 2) if median is not None else None
     _register_album(
