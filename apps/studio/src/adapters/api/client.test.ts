@@ -38,6 +38,8 @@ import {
   getAssetDownloadUrl,
   apiRequest,
   ApiError,
+  authHeaders,
+  strictAuthFetch,
   DEFAULT_PARAMS,
   type ProjectDocumentV1,
 } from '@/adapters/api/client';
@@ -1252,6 +1254,112 @@ describe('apiRequest — Authorization header y 401', () => {
     // El body del primer 401 no se lee (solo se maneja el status).
     expect(jsonSpy).not.toHaveBeenCalled();
     expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('strictAuthFetch — autenticación estricta de álbumes', () => {
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockSignOut.mockReset();
+    mockRefreshSession.mockReset();
+    mockHref.href = '';
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    sessionStorage.setItem('waveai_license_key', 'license-123');
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem('waveai_license_key');
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('envía un Bearer estricto y conserva X-License-Key', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-strict' } },
+    });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await strictAuthFetch(`${API}/album/negotiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-License-Key': 'license-123' },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      'Content-Type': 'application/json',
+      'X-License-Key': 'license-123',
+      Authorization: 'Bearer tok-strict',
+    });
+  });
+
+  it('no hace fetch si getSession y el refresh no pueden establecer identidad', async () => {
+    mockGetSession.mockRejectedValue(new Error('Supabase unavailable'));
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    })).rejects.toThrow(/sesión.*inicia sesión/i);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockHref.href).toBe('/login');
+  });
+
+  it('refresca ante 401 y reintenta exactamente una vez conservando la licencia', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-old' } },
+    });
+    mockRefreshSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-new' } },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers)).toEqual([
+      { 'X-License-Key': 'license-123', Authorization: 'Bearer tok-old' },
+      { 'X-License-Key': 'license-123', Authorization: 'Bearer tok-new' },
+    ]);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('cierra sesión y muestra recuperación tras un segundo 401 sin otro retry', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-old' } },
+    });
+    mockRefreshSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-new' } },
+    });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    })).rejects.toThrow(/sesión.*inicia sesión/i);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockHref.href).toBe('/login');
+  });
+
+  it('authHeaders sigue permitiendo continuar sin Authorization si falla getSession', async () => {
+    mockGetSession.mockRejectedValueOnce(new Error('Supabase unavailable'));
+
+    await expect(authHeaders()).resolves.toEqual({ 'X-License-Key': 'license-123' });
+    expect(mockRefreshSession).not.toHaveBeenCalled();
   });
 });
 

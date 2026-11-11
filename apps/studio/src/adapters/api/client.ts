@@ -451,6 +451,89 @@ export async function tryRefreshSession(): Promise<boolean> {
   }
 }
 
+/** Refresh the Supabase session and return its current access token, if any. */
+async function refreshAccessToken(): Promise<string | null> {
+  try {
+    const {
+      data: { session },
+    } = await createClient().auth.refreshSession();
+    return session?.access_token || null;
+  } catch {
+    return null;
+  }
+}
+
+/** End an unrecoverable authenticated flow using the app's login recovery. */
+async function signOutAndRedirectToLogin(): Promise<void> {
+  try {
+    await createClient().auth.signOut();
+  } catch {
+    // Continue to login even when Supabase cannot clear the local session.
+  }
+  if (typeof window !== "undefined") {
+    window.location.href = "/login";
+  }
+}
+
+/**
+ * Fetch for endpoints that require a verified Studio identity.
+ *
+ * Unlike {@link authHeaders}, this path never falls back to license-only
+ * headers. It refreshes once when no current token exists, and once after an
+ * endpoint 401; an unrecoverable session is signed out and sent to login.
+ */
+export async function strictAuthFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  let accessToken: string | null = null;
+  try {
+    const {
+      data: { session },
+    } = await createClient().auth.getSession();
+    accessToken = session?.access_token || null;
+  } catch {
+    // A failed session lookup must be recovered before making this request.
+  }
+
+  if (!accessToken) {
+    accessToken = await refreshAccessToken();
+    if (!accessToken) {
+      await signOutAndRedirectToLogin();
+      throw new ApiError(
+        "Tu sesión expiró o no está disponible. Inicia sesión nuevamente para continuar.",
+        401,
+      );
+    }
+  }
+
+  const withToken = (token: string): RequestInit => ({
+    ...init,
+    headers: {
+      ...(init.headers as Record<string, string> | undefined),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  let response = await fetch(input, withToken(accessToken));
+  if (response.status === 401) {
+    const refreshedToken = await refreshAccessToken();
+    if (refreshedToken) {
+      response = await fetch(input, withToken(refreshedToken));
+    }
+  }
+
+  if (response.status === 401) {
+    await signOutAndRedirectToLogin();
+    throw new ApiError(
+      "Tu sesión expiró o no pudo recuperarse. Inicia sesión nuevamente para continuar.",
+      401,
+    );
+  }
+
+  return response;
+}
+
 /**
  * Obtiene el access_token de Supabase con fallback a localStorage.
  *
@@ -520,14 +603,7 @@ export async function handleUnauthorized(): Promise<void> {
   }
 
   // Refresh falló: cerrar sesión y redirigir.
-  try {
-    await createClient().auth.signOut();
-  } catch {
-    // Ignorar errores de signOut: igual seguimos con la redirección.
-  }
-  if (typeof window !== "undefined") {
-    window.location.href = "/login";
-  }
+  await signOutAndRedirectToLogin();
 }
 
 /**

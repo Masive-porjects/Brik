@@ -1,7 +1,7 @@
 /* ── Album Mastering (Phase D) ───────────────────────────── */
 
 import { API_BASE } from "./config";
-import { licenseHeaders } from "./client";
+import { licenseHeaders, strictAuthFetch } from "./client";
 
 /** Pipeline the backend actually runs for one album track. */
 export type RouteId = "mix_then_master" | "master_only";
@@ -121,7 +121,7 @@ export function resolveBackendUrl(path: string): string {
 export async function negotiateAlbum(
   request: AlbumNegotiateRequest
 ): Promise<AlbumNegotiateResponse> {
-  const res = await fetch(`${API_BASE}/album/negotiate`, {
+  const res = await strictAuthFetch(`${API_BASE}/album/negotiate`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...licenseHeaders() },
     body: JSON.stringify(request),
@@ -136,7 +136,7 @@ export async function negotiateAlbum(
 export async function processAlbum(
   request: AlbumProcessRequest
 ): Promise<AlbumProcessResponse> {
-  const res = await fetch(`${API_BASE}/album/process`, {
+  const res = await strictAuthFetch(`${API_BASE}/album/process`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...licenseHeaders() },
     body: JSON.stringify(request),
@@ -155,7 +155,7 @@ export async function processAlbum(
  * the mixed preview and the same window of the original.
  */
 export async function previewMix(sessionId: string): Promise<MixPreviewResult> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/mix/preview`, {
+  const res = await strictAuthFetch(`${API_BASE}/session/${sessionId}/mix/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...licenseHeaders() },
   });
@@ -176,7 +176,7 @@ export async function previewMix(sessionId: string): Promise<MixPreviewResult> {
  * and plays it from an object URL instead of hitting the endpoint directly.
  */
 export async function fetchPreviewAudio(url: string): Promise<Blob> {
-  const res = await fetch(resolveBackendUrl(url), {
+  const res = await strictAuthFetch(resolveBackendUrl(url), {
     headers: { ...licenseHeaders() },
   });
   if (!res.ok) {
@@ -189,7 +189,7 @@ export async function fetchPreviewAudio(url: string): Promise<Blob> {
 }
 
 export async function downloadAlbumZip(albumId: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/album/${albumId}/download`, {
+  const res = await strictAuthFetch(`${API_BASE}/album/${albumId}/download`, {
     headers: { ...licenseHeaders() },
   });
   if (!res.ok) {
@@ -200,7 +200,7 @@ export async function downloadAlbumZip(albumId: string): Promise<Blob> {
 }
 
 export async function getAlbumReport(albumId: string): Promise<AlbumReport> {
-  const res = await fetch(`${API_BASE}/album/${albumId}/report`, {
+  const res = await strictAuthFetch(`${API_BASE}/album/${albumId}/report`, {
     headers: { ...licenseHeaders() },
   });
   if (!res.ok) throw new Error("Failed to fetch album report");

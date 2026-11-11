@@ -24,7 +24,7 @@ import {
   type AlbumProcessResponse,
   type RouteId,
 } from "@/adapters/api/album";
-import { uploadAudio } from "@/adapters/api/client";
+import { ApiError, uploadAudio } from "@/adapters/api/client";
 import MixWaveformAB from "@/presentation/components/MixWaveformAB";
 import { useTranslation } from "@/i18n";
 
@@ -161,7 +161,12 @@ export default function AlbumMastering() {
         setPhase("idle");
       } catch (err) {
         setError(
-          err instanceof Error
+          err instanceof ApiError && err.status === 401
+            ? t(
+                "errors.authenticationRequired",
+                "Your sign-in session expired or could not be restored. Sign in again to continue."
+              )
+            : err instanceof Error
             ? err.message
             : t("albumMastering.errorAnalyze", "No se pudo analizar el álbum")
         );
@@ -266,7 +271,12 @@ export default function AlbumMastering() {
         updateTrack(track.id, {
           previewStatus: "error",
           previewError:
-            err instanceof Error
+            err instanceof ApiError && err.status === 401
+              ? t(
+                  "errors.authenticationRequired",
+                  "Your sign-in session expired or could not be restored. Sign in again to continue."
+                )
+              : err instanceof Error
               ? err.message
               : t(
                   "albumMastering.preview.failed",
@@ -317,7 +327,12 @@ export default function AlbumMastering() {
       setPhase("completed");
     } catch (err) {
       setError(
-        err instanceof Error
+        err instanceof ApiError && err.status === 401
+          ? t(
+              "errors.authenticationRequired",
+              "Your sign-in session expired or could not be restored. Sign in again to continue."
+            )
+          : err instanceof Error
           ? err.message
           : t(
               "albumMastering.errorProcess",
@@ -341,7 +356,12 @@ export default function AlbumMastering() {
       URL.revokeObjectURL(url);
     } catch (err) {
       setError(
-        err instanceof Error
+        err instanceof ApiError && err.status === 401
+          ? t(
+              "errors.authenticationRequired",
+              "Your sign-in session expired or could not be restored. Sign in again to continue."
+            )
+          : err instanceof Error
           ? err.message
           : t("albumMastering.errorDownload", "Error al descargar")
       );

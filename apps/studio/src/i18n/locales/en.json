@@ -815,6 +815,7 @@
     "serverRestartMessage": "The session was lost during processing. Reload the page: if the session is not restored, upload your audio again.",
     "processingFailedTitle": "Processing failed",
     "processingFailedMessage": "The engine could not finish processing. Check your audio and try again.",
+    "authenticationRequired": "Your sign-in session expired or could not be restored. Sign in again to continue.",
     "sessionExpiredTitle": "Your previous session expired",
     "sessionExpiredMessage": "The server was restarted and could not recover it. Upload your audio again to continue.",
     "uploadFailed": "Upload failed",
