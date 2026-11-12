@@ -71,6 +71,10 @@ def _fresh_store(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "upload_dir", tmp_path / "uploads")
     for _dir in ("outputs", "uploads"):
         (tmp_path / _dir).mkdir(parents=True, exist_ok=True)
+    # The durable mix flow uploads to R2 before delivering; keep the suite offline.
+    monkeypatch.setattr(
+        storage, "upload_file", lambda local_path, key, content_type=None: key
+    )
     # The session backend is redirected into ``tmp_path`` by the harness
     # fixture in conftest.py, so the endpoints' ``save_sessions`` calls cannot
     # write the developer's real uploads/sessions.json.

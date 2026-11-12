@@ -113,13 +113,19 @@ def load_sessions() -> dict[str, SessionData]:
     return loaded
 
 
-def save_sessions(sessions: dict[str, SessionData]) -> None:
+def save_sessions(sessions: dict[str, SessionData]) -> bool:
     """Persist the sessions that changed since the last write.
 
     Best-effort by contract: a persistence failure is logged, never raised,
-    because it must not be the reason an audio request fails. What the backends
-    report back decides whether a change is considered done, though -- see the
-    digest docstring above.
+    because it must not be the reason an audio request fails. Returns whether
+    the writes that were still pending got CONFIRMED (``True``), or ``False``
+    when a backend write failed and the change still has to be retried.
+
+    The return value is what durable-commit semantics need: a caller that just
+    confirmed an upload (e.g. the mix durable pointer) must branch on this
+    instead of treating the in-memory update as durable. A ``False`` means the
+    previous value is still the last CONFIRMED one, so no durable outcome may be
+    declared from that write.
     """
     global _last_digests
 
@@ -145,10 +151,13 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
         if changed and not backend.upsert_many(changed):
             for sid in changed:
                 settled.pop(sid, None)
+            # The write did NOT confirm: the change stays pending for the next
+            # save instead of being forgotten as done.
+            return False
 
         if not dropped:
             _last_digests = settled
-            return
+            return True
 
         if not _load_complete:
             # The in-memory view may be missing sessions that are still stored.
@@ -165,3 +174,4 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
                 settled[sid] = _last_digests[sid]
 
         _last_digests = settled
+        return True

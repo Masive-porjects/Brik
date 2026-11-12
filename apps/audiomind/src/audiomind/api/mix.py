@@ -33,7 +33,7 @@ from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.mix_preview import write_preview_source
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
-from audiomind.services import demo_guard
+from audiomind.services import demo_guard, storage
 from audiomind.session_store import save_sessions
 
 router = APIRouter()
@@ -146,6 +146,13 @@ def _mix_kwargs(request: MixRequest | None) -> dict[str, Any]:
     }
 
 
+#: Latest mix outcome per session id. Coalesced single-flight waiters all
+#: await the SAME flight future, so they must read the SAME outcome container
+#: that the flight's job wrote into — a per-request dict would stay empty in
+#: every waiter but the leader.
+_mixed_outcomes: dict[str, dict[str, Any]] = {}
+
+
 @router.post("/session/{session_id}/mix")
 async def mix_session(
     session_id: str,
@@ -184,6 +191,14 @@ async def mix_session(
     ``mix_path`` / ``mix_analysis`` survive a failure — they describe the
     last delivered mix). It is also exposed in the ``X-Mix-Result`` header
     and by ``GET /session/{id}``, so the client never has to invent it.
+
+    Durability contract (BRK-STORAGE P0.2.3): the run advances
+    GENERATED → UPLOADING → UPLOADED → COMMITTED before the ``FileResponse``
+    is returned. The generated mix is uploaded to R2 (``storage.upload_file``
+    verifies the object) and the ``session.mix_r2_key`` pointer is persisted
+    (confirmed through the session store) before the mix is declared
+    ``completed`` and delivered. A failed upload or an unconfirmed persistence
+    never delivers and leaves ``mix_status`` at ``failed``.
     """
     session = sessions.get(session_id)
     if not session:
@@ -206,12 +221,12 @@ async def mix_session(
             ),
         )
 
-    def _run_mix() -> dict[str, Any]:
+    def _run_mix() -> None:
         with demo_guard.gate():
             # v6 — spatial dimension optional: None = enabled (default,
             # DIMENSION_PROFILES), {} = disabled (routing identical to
             # Paso 03, no dimension_report).
-            return build_mix(
+            _mixed_outcomes[session_id] = build_mix(
                 session_id,
                 str(session.original_path),
                 **_mix_kwargs(request),
@@ -224,10 +239,23 @@ async def mix_session(
     session.mix_status = "processing"
     save_sessions(sessions)
 
+    # Single-flight per session: concurrent POST /mix calls for the same
+    # session share ONE mix execution instead of racing to the same local
+    # output + R2 key. In-process single-flight via ``demo_guard``; the
+    # deployed topology is a single uvicorn worker with a global DSP gate,
+    # so this is also the effective cross-request serialization for the
+    # sync path.
+    flight = demo_guard.get_or_create_flight(
+        session_id, f"mix:{session_id}", _run_mix
+    )
     try:
-        result = await asyncio.get_running_loop().run_in_executor(
-            demo_guard.DSP_THREAD_POOL, _run_mix
-        )
+        await asyncio.get_running_loop().run_in_executor(None, flight.result)
+        result = _mixed_outcomes.get(session_id)
+        if not result or not result.get("mix_path"):
+            raise RuntimeError("Mix pipeline produced no output file")
+        mix_path = str(result["mix_path"])
+        if not Path(mix_path).exists() or Path(mix_path).stat().st_size <= 0:
+            raise RuntimeError(f"Mix output {mix_path} is missing or empty")
     except Exception as e:
         # The mix failed: the live state must say so (the previous
         # ``mix_path`` / ``mix_analysis``, if any, stay untouched — they
@@ -236,25 +264,49 @@ async def mix_session(
         save_sessions(sessions)
         raise HTTPException(status_code=500, detail=f"Mix failed: {str(e)}") from e
 
+    # GENERATED → UPLOADING → UPLOADED: the mix bytes are generated and the
+    # durable upload is confirmed (``storage.upload_file`` verifies via
+    # ``head_object``).
+    key = storage.build_key("mixes", session_id, f"{session_id}_mix.wav")
+    try:
+        storage.upload_file(mix_path, key, content_type="audio/wav")
+    except Exception as e:
+        session.mix_status = "failed"
+        save_sessions(sessions)
+        raise HTTPException(status_code=500, detail=f"Mix upload failed: {str(e)}") from e
+
+    # UPLOADED → COMMITTED: persist the durable pointer and only then deliver.
     # The session payload mirrors the header: analysis + full-mix fields +
     # the state this mix reached. ``mix_path`` stays a separate field (the
     # file pointer) and ``mix_status`` is ALSO a first-class session field,
     # so the live state survives a later failed re-mix: the stored
     # ``mix_analysis`` is the snapshot of the last DELIVERED mix.
     payload = {
-        **{key: value for key, value in result.items() if key != "mix_path"},
+        **{k: v for k, v in result.items() if k != "mix_path"},
         "mix_status": "completed",
     }
     # Persist mix_metadata for adaptive mastering (Mix→Master handshake)
+    session.mix_r2_key = key
     session.mix_metadata = result.get("mix_metadata")
-    session.mix_path = result["mix_path"]
+    session.mix_path = mix_path
     session.mix_analysis = payload
     session.mix_status = "completed"
     demo_guard.touch(session_id)
-    save_sessions(sessions)
+    if not save_sessions(sessions):
+        # Upload confirmed but the durable reference did NOT: the mix is NOT
+        # COMMITTED and must not be delivered.
+        session.mix_status = "failed"
+        save_sessions(sessions)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Mix durable registration failed; the uploaded bytes were not "
+                "confirmed on the session. Retry the mix."
+            ),
+        )
 
     return FileResponse(
-        result["mix_path"],
+        mix_path,
         media_type="audio/wav",
         filename=f"{session_id}_mix.wav",
         headers={"X-Mix-Result": json.dumps(payload, ensure_ascii=True)},
@@ -265,21 +317,41 @@ async def mix_session(
 async def get_mix_audio(
     session_id: str,
     _: None = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> FileResponse:
     """Serve the persisted mix WAV (stable URL for player + download).
 
-    The mix survives backend restarts like any persisted session: this
-    GET reads ``session.mix_path`` directly instead of re-running
-    ``build_mix``, so the frontend player/download can use a stable URL
-    even after a page reload. ``X-Mix-Status`` reports the live mix state
-    so a player can tell a delivered mix from a failed one without a
-    second request to ``GET /session/{id}``.
+    The mix survives backend restarts like any persisted session: this GET
+    reads ``session.mix_path`` first and, when the local file is gone (e.g. a
+    redeploy wiped the ephemeral container disk), re-hydrates the bytes from
+    the durable ``session.mix_r2_key`` through the mastering recovery helper.
+
+    Ownership is resolved and checked BEFORE any file or R2 access: a caller
+    only reaches their own mix (anonymous sessions with no owner stay
+    accessible).
+
+    ``X-Mix-Status`` reports the live mix state so a player can tell a delivered
+    mix from a failed one without a second request to ``GET /session/{id}``.
     """
+    from audiomind.api.mastering import _hydrate_mix_from_r2
+
     session = sessions.get(session_id)
-    if not session or not session.mix_path or not Path(session.mix_path).exists():
+    if not session:
         raise HTTPException(status_code=404, detail="Mix not found for this session")
+    require_owner(session.owner_id, ctx, "Mix not found for this session")
+
+    mix_path = session.mix_path
+    if not mix_path or not Path(mix_path).exists():
+        # Redeploy survival: the local pointer may be gone, the durable R2
+        # key is the source of truth. No durable reference → honest 404.
+        if not session.mix_r2_key:
+            raise HTTPException(status_code=404, detail="Mix not found for this session")
+        mix_path = await _hydrate_mix_from_r2(session)
+        if not mix_path:
+            raise HTTPException(status_code=404, detail="Mix not found for this session")
+
     return FileResponse(
-        session.mix_path,
+        mix_path,
         media_type="audio/wav",
         filename=f"{session_id}_mix.wav",
         headers={"X-Mix-Status": session.mix_status},
@@ -301,10 +373,10 @@ class MixPreviewResult(BaseModel):
     mix_status: str
 
 
-def _get_owned_preview_session(
+def _get_owned_session(
     session_id: str, ctx: UserContext | None
 ) -> SessionData:
-    """Resolve and authorize a preview session before touching its files."""
+    """Resolve and authorize a session before touching its files."""
     session = sessions.get(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -332,7 +404,7 @@ async def preview_mix(
     The optional body is the same ``MixRequest`` as ``/mix``, so the preview
     reflects the routing the user is about to pay for.
     """
-    session = _get_owned_preview_session(session_id, ctx)
+    session = _get_owned_session(session_id, ctx)
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
@@ -411,7 +483,7 @@ async def get_mix_preview_audio(
     ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> FileResponse:
     """Serve the persisted preview mix WAV (S2)."""
-    session = _get_owned_preview_session(session_id, ctx)
+    session = _get_owned_session(session_id, ctx)
     if (
         not session.mix_preview_path
         or not Path(session.mix_preview_path).exists()
@@ -434,7 +506,7 @@ async def get_mix_preview_original(
     ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> FileResponse:
     """Serve the same window of the ORIGINAL, for the A/B (S2)."""
-    session = _get_owned_preview_session(session_id, ctx)
+    session = _get_owned_session(session_id, ctx)
     if (
         not session.mix_preview_source_path
         or not Path(session.mix_preview_source_path).exists()

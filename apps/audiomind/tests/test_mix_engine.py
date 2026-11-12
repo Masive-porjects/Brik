@@ -22,6 +22,7 @@ contract under test is the engine, not the separator.
 import json
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, "src")
@@ -36,6 +37,7 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ProcessingStatus, SessionData
+from audiomind.services import storage
 
 client = TestClient(app)
 
@@ -237,6 +239,8 @@ class TestMixEndpoint:
         session = sessions[session_id]
         assert session.mix_path == str(mix_path.resolve())
         assert session.mix_analysis == payload
+        # …and the DURABLE pointer to the uploaded mix (BRK-STORAGE P0.2.3).
+        assert session.mix_r2_key == f"mixes/{session_id}/{session_id}_mix.wav"
         # …and the mix is NOT the master: mastered_path stays untouched.
         assert session.mastered_path is None
         assert session.master_result is None
@@ -275,6 +279,150 @@ class TestMixEndpoint:
         resp = client.get("/api/session/nope-not-a-session/audio/mix")
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Mix not found for this session"
+
+    def test_mix_upload_failure_marks_failed_and_keeps_previous_mix(
+        self, tmp_path, monkeypatch
+    ):
+        """Upload R2 failure → not delivered, mix failed, last delivered mix kept."""
+        monkeypatch.setattr(mix_engine, "split_audio", _fake_split)
+        session_id = _register_session(tmp_path)
+        delivered = tmp_path / f"{session_id}_mix.wav"
+        _write_tone(delivered, hz=330.0, seconds=1.0)
+        session = sessions[session_id]
+        session.mix_path = str(delivered)
+        session.mix_analysis = {"tempo_bpm": 120.0, "mix_status": "completed"}
+        session.mix_status = "completed"
+        session.mix_r2_key = "mixes/previous/previous_mix.wav"
+
+        def _boom(local_path, key, content_type=None):
+            raise storage.StorageError(f"R2 upload failed for {key!r}")
+
+        monkeypatch.setattr(storage, "upload_file", _boom)
+        resp = client.post(f"/api/session/{session_id}/mix")
+
+        assert resp.status_code == 500
+        assert "Mix upload failed" in resp.json()["detail"]
+        session = sessions[session_id]
+        assert session.mix_status == "failed"
+        # The last DELIVERED mix survives verbatim; the failed run delivered nothing.
+        assert session.mix_path == str(delivered)
+        assert session.mix_r2_key == "mixes/previous/previous_mix.wav"
+
+    def test_mix_durable_registration_failure_does_not_deliver(
+        self, tmp_path, monkeypatch
+    ):
+        """Upload OK but persistence not confirmed → NOT delivered, not committed."""
+        import audiomind.api.mix as mix_mod
+
+        monkeypatch.setattr(mix_engine, "split_audio", _fake_split)
+        session_id = _register_session(tmp_path)
+        monkeypatch.setattr(mix_mod, "save_sessions", lambda sessions_arg: False)
+
+        resp = client.post(f"/api/session/{session_id}/mix")
+
+        assert resp.status_code == 500
+        assert "Mix durable registration failed" in resp.json()["detail"]
+        session = sessions[session_id]
+        # The unconfirmed persistence rolled the live state back and NOTHING
+        # was delivered: no committed mix, no delivery.
+        assert session.mix_status == "failed"
+        assert session.mix_status != "completed"
+
+    def test_get_mix_audio_recovers_from_r2_when_local_missing(
+        self, tmp_path, monkeypatch
+    ):
+        """Redeploy survival: local mix gone → serve from the durable R2 key."""
+        monkeypatch.setattr(mix_engine, "split_audio", _fake_split)
+        session_id = _register_session(tmp_path)
+        mix_resp = client.post(f"/api/session/{session_id}/mix")
+        assert mix_resp.status_code == 200
+
+        r2_key = sessions[session_id].mix_r2_key
+        local = Path(sessions[session_id].mix_path)
+        local.unlink()
+        fetched: list[str] = []
+
+        def _download(key, local_path):
+            fetched.append(key)
+            Path(local_path).write_bytes(b"RIREMIX-WAV-BYTES")
+            return local_path
+
+        monkeypatch.setattr(storage, "download_to", _download)
+        resp = client.get(f"/api/session/{session_id}/audio/mix")
+        assert resp.status_code == 200
+        assert fetched == [r2_key], "the mix must be re-fetched from R2"
+        assert resp.content == b"RIREMIX-WAV-BYTES"
+        assert resp.headers["x-mix-status"] == "completed"
+
+    def test_get_mix_audio_for_session_without_mix_returns_404(self, tmp_path):
+        """GET /audio/mix for a session that never mixed → 404."""
+        session_id = _register_session(tmp_path)
+        resp = client.get(f"/api/session/{session_id}/audio/mix")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Mix not found for this session"
+
+    def test_get_mix_audio_rejects_foreign_owner(self, tmp_path, monkeypatch):
+        """A signed-in caller cannot read another user's mix (404, no R2 access)."""
+        from audiomind.api.auth import UserContext, get_optional_user_context
+
+        monkeypatch.setattr(mix_engine, "split_audio", _fake_split)
+        session_id = _register_session(tmp_path)
+        assert client.post(f"/api/session/{session_id}/mix").status_code == 200
+        sessions[session_id].owner_id = "owner-a"
+        monkeypatch.setitem(
+            app.dependency_overrides,
+            get_optional_user_context,
+            lambda: UserContext(user_id="owner-b", token="token-b"),
+        )
+        resp = client.get(f"/api/session/{session_id}/audio/mix")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Mix not found for this session"
+
+    def test_concurrent_mix_same_session_runs_one_execution(
+        self, tmp_path, monkeypatch
+    ):
+        """N concurrent POST /mix for the same session → ONE mix execution."""
+        import time
+        from threading import Lock
+
+        import audiomind.api.mix as mix_mod
+
+        calls = {"n": 0}
+        lock = Lock()
+
+        def _slow(session_id, input_path, **kwargs):
+            with lock:
+                calls["n"] += 1
+            time.sleep(0.3)
+            mix_file = Path(settings.output_dir) / f"{session_id}_mix.wav"
+            mix_file.write_bytes(b"FAKE-MIX")
+            return {"mix_path": str(mix_file), "mix_metadata": None}
+
+        monkeypatch.setattr(mix_mod, "build_mix", _slow)
+
+        session_id = _register_session(tmp_path)
+
+        def do_mix():
+            resp = client.post(f"/api/session/{session_id}/mix")
+            return resp.status_code, resp.text
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(do_mix) for _ in range(4)]
+            results = [f.result() for f in futures]
+
+        assert all(r[0] == 200 for r in results), f"Some requests failed: {results}"
+        assert calls["n"] == 1, f"Single-flight violated: {calls['n']} executions"
+
+@pytest.fixture(autouse=True)
+def _mix_endpoint_r2_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub the R2 upload for every test in this module (never touch real R2).
+
+    The durable mix flow (BRK-STORAGE P0.2.3) uploads the generated mix to R2
+    before delivering, so endpoint-level tests must fake the storage layer.
+    """
+    monkeypatch.setattr(
+        storage, "upload_file", lambda local_path, key, content_type=None: key
+    )
 
 
 #: Version names in render order (payload keys of the versions dict).

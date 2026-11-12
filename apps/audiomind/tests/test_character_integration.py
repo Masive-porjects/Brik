@@ -277,6 +277,15 @@ class TestBedAuthorization:
 
 
 class TestMixEndpointOptIn:
+    @pytest.fixture(autouse=True)
+    def _r2_stub(self, monkeypatch):
+        """The durable mix flow uploads before delivering: keep the suite offline."""
+        from audiomind.services import storage
+
+        monkeypatch.setattr(
+            storage, "upload_file", lambda local_path, key, content_type=None: key
+        )
+
     def test_known_profile_is_accepted(self, tmp_path, monkeypatch):
         monkeypatch.setattr(mix_engine, "split_audio", _fake_split)
         session_id = _register_session(tmp_path)
