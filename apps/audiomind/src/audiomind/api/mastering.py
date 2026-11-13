@@ -968,7 +968,11 @@ def _run_preset_job(
     save_sessions(sessions)
 
 
-@router.post("/session/{session_id}/process")
+@router.post(
+    "/session/{session_id}/process",
+    response_model=SessionData,
+    response_model_exclude={"original_r2_key"},
+)
 async def process_session(
     session_id: str,
     params: MasteringParameters,
@@ -1473,7 +1477,11 @@ async def render_reference(
     )
 
 
-@router.post("/session/{session_id}/reset")
+@router.post(
+    "/session/{session_id}/reset",
+    response_model=SessionData,
+    response_model_exclude={"original_r2_key"},
+)
 async def reset_session_master(session_id: str) -> SessionData:
     """Revert the mastered state, leaving only the uploaded original.
 

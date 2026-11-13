@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import uuid
 from pathlib import Path
 from typing import Annotated, Any
@@ -10,17 +11,26 @@ from audiomind.api.ownership import require_owner
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
-from audiomind.services import demo_guard
+from audiomind.services import demo_guard, storage
 from audiomind.services.audio_formats import (
     SUPPORTED_FORMATS_TEXT,
     AudioFormatError,
+    content_type_for,
     is_supported,
     needs_transcode,
     normalize_upload,
 )
-from audiomind.session_store import load_sessions, save_sessions
+from audiomind.session_store import forget_session, load_sessions, save_sessions
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Client-facing failure messages. They deliberately say nothing about the
+# storage internals: a raw ``StorageError`` names the bucket/endpoint.
+_EMPTY_UPLOAD_DETAIL = "The uploaded file is empty. Choose an audio file with content."
+_R2_UPLOAD_FAILED_DETAIL = "The original could not be stored durably. Retry the upload."
+_PERSIST_FAILED_DETAIL = "The upload could not be registered durably. Retry the upload."
 
 # Session store — restored from disk so sessions survive restarts/redeploys
 # when a Railway volume is mounted at /app/uploads.
@@ -30,7 +40,11 @@ sessions: dict[str, SessionData] = load_sessions()
 _background_tasks: set[asyncio.Future[Any]] = set()
 
 
-@router.post("/upload", response_model=SessionData)
+@router.post(
+    "/upload",
+    response_model=SessionData,
+    response_model_exclude={"original_r2_key"},
+)
 async def upload_audio(
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
     file: UploadFile = File(...),
@@ -40,6 +54,11 @@ async def upload_audio(
     Auth is optional so the public demo keeps working anonymously. When the
     caller is signed in, the session records their id as ``owner_id``; private
     endpoints (SongStarter) use it to deny cross-user access.
+
+    Durability order (do not reorder): validate → stream → transcode → confirm
+    the final local file → confirm the R2 object → register the session
+    durably → only then schedule analysis/pre-render. ``200`` means all four
+    durability conditions held.
     """
     # Validate file type against the shared upload policy.
     if not file.filename:
@@ -63,9 +82,15 @@ async def upload_audio(
     # memory and the exact file limit is enforced as the bytes arrive. The
     # helper removes the partial file on any failure (including cancellation).
     try:
-        await stream_upload_to(file, raw_path)
+        total = await stream_upload_to(file, raw_path)
     finally:
         await file.close()
+
+    # An empty upload can never be a durable original: reject it before any
+    # transcode, R2 call or session row exists.
+    if total <= 0:
+        raw_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=_EMPTY_UPLOAD_DETAIL)
 
     # Containers soundfile cannot read (M4A/AAC/WMA) are decoded once to WAV.
     # The decode is subprocess-bound, so it runs off the event loop.
@@ -79,27 +104,25 @@ async def upload_audio(
             file_path.unlink(missing_ok=True)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Create session data
-    session = SessionData(
-        session_id=session_id,
-        owner_id=ctx.user_id if ctx else None,
-        status=ProcessingStatus.UPLOADED,
-        original_path=str(file_path),
-        original_filename=file.filename,
-    )
-    sessions[session_id] = session
+    # The file the pipeline will consume must be complete BEFORE we claim
+    # durability: uploading a truncated/empty file and recording it as the
+    # durable original would be a lie the backend cannot detect later.
+    if not file_path.exists() or file_path.stat().st_size <= 0:
+        raw_path.unlink(missing_ok=True)
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=_EMPTY_UPLOAD_DETAIL)
 
-    # Demo duration guard: reject overlength uploads BEFORE any analysis or
-    # DSP. Every accepted format is read by soundfile (transcoded ones are
-    # already WAV), so the probe is a fast header read.
-    # A failed probe never rejects — the defensive checks in /process and
-    # /master catch it later (the backend is the authority in the end).
+    # Demo duration guard: reject overlength uploads BEFORE the R2 write and
+    # BEFORE any session exists, so a rejected upload cannot leave an orphaned
+    # object behind. Every accepted format is read by soundfile (transcoded
+    # ones are already WAV), so the probe is a fast header read. A failed
+    # probe never rejects — the defensive checks in /process and /master catch
+    # it later (the backend is the authority in the end).
     if settings.demo_max_duration_seconds > 0.0:
         duration = demo_guard.probe_duration(file_path)
         if duration is not None and duration > settings.demo_max_duration_seconds:
-            # Best-effort cleanup of what we just created, then reject.
+            raw_path.unlink(missing_ok=True)
             file_path.unlink(missing_ok=True)
-            sessions.pop(session_id, None)
             raise HTTPException(
                 status_code=422,
                 detail=demo_guard.demo_duration_message(
@@ -107,12 +130,76 @@ async def upload_audio(
                 ),
             )
 
+    # Durable original: R2 comes FIRST. If the session row later turns out to
+    # be ambiguous, the object it points at is already proven to exist. The
+    # suffix is the FINAL pipeline file (WAV after a transcode), and the key
+    # never uses the client-supplied filename: two clients can send the same
+    # name, and only the session id keeps them apart.
+    r2_key = storage.build_key(
+        "originals", session_id, f"{session_id}{file_path.suffix}"
+    )
+    try:
+        # boto3 is blocking; run it off the event loop.
+        await asyncio.to_thread(
+            storage.upload_file,
+            str(file_path),
+            r2_key,
+            content_type=content_type_for(file_path.suffix),
+        )
+    except Exception as exc:  # noqa: BLE001 - every storage failure is a 502 here
+        # ``upload_file`` only returns after ``head_object`` confirms a
+        # non-empty object, so reaching here means the object is NOT durable.
+        logger.warning(
+            "Original upload not confirmed code=R2_UPLOAD_FAILED session=%s "
+            "key=%s error=%s",
+            session_id,
+            r2_key,
+            type(exc).__name__,
+        )
+        raw_path.unlink(missing_ok=True)
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=502, detail=_R2_UPLOAD_FAILED_DETAIL) from exc
+
+    # Create session data
+    session = SessionData(
+        session_id=session_id,
+        owner_id=ctx.user_id if ctx else None,
+        status=ProcessingStatus.UPLOADED,
+        original_path=str(file_path),
+        original_filename=file.filename,
+        original_r2_key=r2_key,
+    )
+    sessions[session_id] = session
     demo_guard.touch(session_id)
+
+    # Register the session durably BEFORE any analysis or pre-render is
+    # scheduled: those consume CPU and write outputs that would be orphaned by
+    # an unregistered session. ``save_sessions`` only returns ``True`` once the
+    # backend CONFIRMED the write.
+    session.status = ProcessingStatus.ANALYZING
+    if not save_sessions(sessions):
+        # The upload was confirmed in R2 but the durable reference was NOT.
+        # Roll the in-memory row back so the endpoint does not report a session
+        # that cannot be reloaded.
+        rolled_back = forget_session(sessions, session_id)
+        if rolled_back:
+            logger.warning(
+                "Upload not durable code=SESSION_PERSIST_FAILED session=%s "
+                "rollback=confirmed",
+                session_id,
+            )
+        else:
+            logger.error(
+                "Upload rollback unconfirmed code=SESSION_PERSIST_FAILED "
+                "session=%s: the row may survive with a confirmed R2 object",
+                session_id,
+            )
+        # Keep BOTH artifacts: a surviving row may still reference them, and
+        # deleting bytes whose ownership is ambiguous is not recoverable.
+        raise HTTPException(status_code=503, detail=_PERSIST_FAILED_DETAIL)
 
     # Auto-analyze the uploaded audio in the background so the upload
     # returns immediately and the event loop never blocks on librosa.
-    session.status = ProcessingStatus.ANALYZING
-    save_sessions(sessions)
     loop = asyncio.get_running_loop()
 
     def _analyze() -> None:
@@ -172,7 +259,11 @@ async def create_session(
     return {"session_id": session_id}
 
 
-@router.get("/session/{session_id}", response_model=SessionData)
+@router.get(
+    "/session/{session_id}",
+    response_model=SessionData,
+    response_model_exclude={"original_r2_key"},
+)
 async def get_session(
     session_id: str,
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],

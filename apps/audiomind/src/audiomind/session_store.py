@@ -134,7 +134,7 @@ def save_sessions(sessions: dict[str, SessionData]) -> bool:
     with _save_lock:
         changed: dict[str, dict[str, Any]] = {}
         digests: dict[str, str] = {}
-        for sid, session in sessions.items():
+        for sid, session in list(sessions.items()):
             payload = session.model_dump(mode="json")
             current = _digest(payload)
             digests[sid] = current
@@ -175,3 +175,33 @@ def save_sessions(sessions: dict[str, SessionData]) -> bool:
 
         _last_digests = settled
         return True
+
+
+def forget_session(sessions: dict[str, SessionData], session_id: str) -> bool:
+    """Drop ONE session from memory and from the durable backend, atomically.
+
+    ``save_sessions`` cannot guarantee this. A failed upsert never records the
+    digest, so a later save sees no ``dropped`` entry for that id and never
+    deletes the row -- exactly the case an ambiguous upload leaves behind.
+
+    The in-memory ``pop`` happens INSIDE ``_save_lock`` on purpose. Popping
+    first would let a concurrent ``save_sessions`` read the session from the
+    dict between the delete and the pop and resurrect the row; keeping both
+    steps in the same critical section removes that interleaving entirely.
+
+    Deliberately bypasses the ``_load_complete`` pruning guard: this is a
+    targeted delete of a session this request just created, not a mass prune
+    over an incomplete view.
+
+    Returns ``True`` only when the backend CONFIRMED the delete. ``False``
+    means the row may still exist: the caller must treat the rollback as
+    unconfirmed and never declare success.
+    """
+    backend = get_session_backend()  # outside the lock, same order as save_sessions
+
+    with _save_lock:
+        sessions.pop(session_id, None)
+        ok = backend.delete_many([session_id])
+        if ok:
+            _last_digests.pop(session_id, None)
+        return ok

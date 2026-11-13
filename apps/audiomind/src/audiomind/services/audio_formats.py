@@ -31,6 +31,26 @@ SUPPORTED_SUFFIXES = NATIVE_SUFFIXES | TRANSCODE_SUFFIXES
 #: Human-readable list for error messages (kept in sync with the sets above).
 SUPPORTED_FORMATS_TEXT = "WAV, MP3, FLAC, OGG, OPUS, AIFF, CAF, W64, M4A, AAC, WMA"
 
+#: Content type stored alongside each accepted upload in R2. The object store
+#: only serves correct media types when the writer names them, and the suffix
+#: is the only evidence available at ingest.
+_CONTENT_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/opus",
+    ".aif": "audio/aiff",
+    ".aiff": "audio/aiff",
+    ".caf": "audio/x-caf",
+    ".w64": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".m4b": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wma": "audio/x-ms-wma",
+}
+
 #: Common Windows install locations, used only when ffmpeg is not on PATH.
 _FFMPEG_FALLBACKS = (
     r"C:\ffmpeg\bin\ffmpeg.exe",
@@ -65,6 +85,16 @@ def is_supported(suffix: str) -> bool:
 def needs_transcode(suffix: str) -> bool:
     """True when ``suffix`` must be converted to WAV before downstream reads."""
     return suffix.lower() in TRANSCODE_SUFFIXES
+
+
+def content_type_for(suffix: str) -> str:
+    """Media type R2 should store for a file with ``suffix``.
+
+    Unknown suffixes fall back to ``application/octet-stream`` instead of
+    guessing: ``is_supported`` already rejects them at the endpoint, so this is
+    only a defensive default.
+    """
+    return _CONTENT_TYPES.get(suffix.lower(), "application/octet-stream")
 
 
 def normalize_upload(source: Path, target: Path) -> Path:

@@ -1020,6 +1020,13 @@ class SessionData(BaseModel):
     progress: float = 0.0
     original_path: str | None = None
     original_filename: str | None = None
+    # ``original_path`` is the temporary local location of the uploaded file;
+    # container local storage is not durable persistence. This key identifies
+    # the durable object stored in Cloudflare R2. Same story as ``mix_r2_key``:
+    # it is persisted internally but deliberately NOT exposed over HTTP (the
+    # four session surfaces exclude it), because it is an internal storage
+    # address, not client data.
+    original_r2_key: str | None = None
     reference_path: str | None = None
     reference_filename: str | None = None
     reference_comparison: ReferenceComparison | None = None
