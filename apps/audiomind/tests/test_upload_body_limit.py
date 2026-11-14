@@ -143,6 +143,7 @@ async def test_declared_content_length_over_limit_returns_413_without_reading_bo
     assert re.fullmatch(r"File too large \(\d+\.\dMB\)\. Maximum is 1MB\.", detail)
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 async def test_declared_content_length_at_limit_reaches_handler(
     monkeypatch, upload_dir
 ):
@@ -302,6 +303,7 @@ def test_partial_file_removed_when_stream_fails_midway(monkeypatch, upload_dir):
     assert sessions == {}
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_file_exactly_at_limit_is_accepted(monkeypatch, upload_dir):
     monkeypatch.setattr(settings, "max_file_size_mb", 1)
     payload = b"x" * _file_limit()
@@ -425,6 +427,7 @@ def test_request_max_body_size_patch_is_gone():
     assert not hasattr(app.state, "max_body_size")
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_small_wav_upload_still_works(upload_dir):
     response = client.post(
         "/api/upload",

@@ -234,6 +234,7 @@ def test_strict_mode_off_returns_warnings(tmp_path):
     assert any("clipping" in w for w in result["warnings"])
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_strict_mode_api_422(tmp_path, monkeypatch):
     """Session flow maps InputQcError → HTTP 422 with a clear Spanish detail.
 

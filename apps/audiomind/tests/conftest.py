@@ -214,3 +214,37 @@ def _sessions_never_leave_tmp_path(
         session_backend_mod.FileSessionBackend(tmp_path / "sessions.json"),
     )
     yield
+
+
+# ─────────────────────────── durable-upload helpers ────────────────────────
+
+
+@pytest.fixture
+def stub_r2_upload(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
+    """Replace the R2 write with an in-memory recorder.
+
+    ``POST /api/upload`` treats R2 as a hard dependency (P0.2.5.2), so any test
+    that exercises the endpoint needs a confirmed write. The fake mirrors the
+    real contract that matters: it returns only after proving the local file it
+    was handed exists and is non-empty (``upload_file`` verifies with
+    ``head_object`` in production). Every call is recorded as
+    ``(local_path, key, content_type)`` so tests can assert the key shape.
+
+    Deliberately NOT autouse: the durability tests must be able to simulate an
+    R2 failure, and a global stub would hide a forgotten one.
+    """
+    calls: list[tuple[str, str, str]] = []
+
+    def _fake_upload(
+        local_path: str, key: str, content_type: str = "audio/wav"
+    ) -> str:
+        path = Path(local_path)
+        if not path.exists() or path.stat().st_size <= 0:
+            raise StorageError(
+                f"fake R2: local file {local_path!r} is missing or empty"
+            )
+        calls.append((local_path, key, content_type))
+        return key
+
+    monkeypatch.setattr(storage, "upload_file", _fake_upload)
+    return calls

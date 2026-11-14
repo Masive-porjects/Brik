@@ -558,6 +558,7 @@ class TestSessionCreationOwnership:
         session = upload_mod.sessions[resp.json()["session_id"]]
         assert session.owner_id == USER_A
 
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_upload_records_the_authenticated_owner(
         self, env: Path, fake_auth: _FakeClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -583,6 +584,7 @@ class TestSessionCreationOwnership:
         assert resp.status_code == 200, resp.text
         assert resp.json()["owner_id"] == USER_A
 
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_upload_remains_anonymous_for_the_public_demo(
         self, env: Path, fake_auth: _FakeClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:

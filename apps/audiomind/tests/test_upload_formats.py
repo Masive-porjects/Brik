@@ -162,6 +162,7 @@ def test_normalize_upload_returns_native_source_untouched(tmp_path):
         (".aiff", "AIFF", None, "audio/aiff"),
     ],
 )
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_native_format_is_stored_untouched(
     upload_dir, suffix, fmt, subtype, content_type
 ):
@@ -181,6 +182,7 @@ def test_native_format_is_stored_untouched(
     assert sf.info(str(stored)).duration == pytest.approx(_DURATION, abs=0.02)
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_uppercase_native_suffix_is_accepted_and_lowercased(upload_dir):
     """Spec: format detection is case-insensitive; the stored suffix is lower."""
     response = _upload("LOUD.WAV", _encoded("WAV"), "audio/wav")
@@ -196,6 +198,7 @@ def test_uppercase_native_suffix_is_accepted_and_lowercased(upload_dir):
 # ── Transcode formats become WAV ───────────────────────────────────────
 
 
+@pytest.mark.usefixtures("stub_r2_upload")
 def test_m4a_is_transcoded_to_24bit_wav(upload_dir, tmp_path):
     """Spec: a container libsndfile cannot read lands as 24-bit PCM WAV."""
     ffmpeg = _ffmpeg_or_skip()

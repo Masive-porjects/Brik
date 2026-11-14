@@ -110,6 +110,7 @@ def _make_process_stub(call_counter=None):
 
 
 class TestDemoOnDemandUpload:
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_upload_no_dsp(self, monkeypatch, tmp_path):
         """Upload in on_demand mode triggers 0 process_audio calls."""
         monkeypatch.setattr(settings, "prerender_mode", "on_demand")
@@ -282,6 +283,7 @@ class TestDemoDownload:
 
 
 class TestDemoNormalMode:
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_prerender_all_presets(self, monkeypatch, tmp_path):
         """prerender_mode=all -> upload triggers 8-entry prerender cache."""
         import audiomind.api.mastering as mastering_mod
@@ -346,6 +348,7 @@ class TestDemoDurationLimit:
         assert resp.status_code == 422
         assert "Demo: carga hasta 60 segundos de audio." in resp.json()["detail"]
 
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_accepts_short_audio(self, monkeypatch, tmp_path):
         """30s WAV -> 200."""
         monkeypatch.setattr(settings, "demo_max_duration_seconds", 60.0)
@@ -359,6 +362,7 @@ class TestDemoDurationLimit:
             )
         assert resp.status_code == 200
 
+    @pytest.mark.usefixtures("stub_r2_upload")
     def test_mp3_accepted(self, tmp_path):
         """MP3 upload accepted when ffmpeg available."""
         ffmpeg = shutil.which("ffmpeg")
