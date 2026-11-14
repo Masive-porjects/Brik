@@ -188,7 +188,7 @@ class TestSplitApiRunInExecutor:
 
     @patch("audiomind.api.splitter.asyncio.get_running_loop")
     @patch("audiomind.api.splitter.sessions")
-    def test_split_session_uses_run_in_executor(
+    async def test_split_session_uses_run_in_executor(
         self, mock_sessions, mock_get_loop, tmp_path
     ):
         """La ruta llama a loop.run_in_executor con split_audio como primer
@@ -200,7 +200,10 @@ class TestSplitApiRunInExecutor:
 
         mock_loop = MagicMock()
         mock_get_loop.return_value = mock_loop
-        fut = _asyncio.Future()
+        # El Future se liga al loop activo de esta corrutina (el que administra
+        # pytest-asyncio), no a un loop global del hilo principal.
+        loop = _asyncio.get_event_loop()
+        fut = loop.create_future()
         fut.set_result(
             {
                 "stems": {
@@ -221,9 +224,7 @@ class TestSplitApiRunInExecutor:
         session.original_path = str(input_wav)
         mock_sessions.get.return_value = session
 
-        _asyncio.get_event_loop().run_until_complete(
-            splitter_api.split_session("session-1", "htdemucs")
-        )
+        await splitter_api.split_session("session-1", "htdemucs")
 
         args, _kwargs = mock_loop.run_in_executor.call_args
         assert args[0] is splitter_api.demo_guard.DSP_THREAD_POOL
@@ -233,7 +234,7 @@ class TestSplitApiRunInExecutor:
 
     @patch("audiomind.api.splitter.asyncio.get_running_loop")
     @patch("audiomind.api.splitter.sessions")
-    def test_split_session_propagates_errors(
+    async def test_split_session_propagates_errors(
         self, mock_sessions, mock_get_loop, tmp_path
     ):
         """Excepciones del executor se propagan como HTTPException 500."""
@@ -245,7 +246,10 @@ class TestSplitApiRunInExecutor:
 
         mock_loop = MagicMock()
         mock_get_loop.return_value = mock_loop
-        fut = _asyncio.Future()
+        # El Future se liga al loop activo de esta corrutina (el que administra
+        # pytest-asyncio), no a un loop global del hilo principal.
+        loop = _asyncio.get_event_loop()
+        fut = loop.create_future()
         fut.set_exception(RuntimeError("boom"))
         mock_loop.run_in_executor.return_value = fut
 
@@ -255,9 +259,7 @@ class TestSplitApiRunInExecutor:
         mock_sessions.get.return_value = session
 
         with pytest.raises(HTTPException) as excinfo:
-            _asyncio.get_event_loop().run_until_complete(
-                splitter_api.split_session("session-1", "htdemucs")
-            )
+            await splitter_api.split_session("session-1", "htdemucs")
         assert excinfo.value.status_code == 500
         assert "boom" in excinfo.value.detail
 
