@@ -18,6 +18,7 @@ without touching any DSP code:
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from audiomind.config import settings
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _flights: dict[tuple[str, str], Future[None]] = {}
@@ -203,11 +206,12 @@ def clear_activity() -> None:
 def prune_expired_sessions(now: float | None = None) -> list[str]:
     """Remove demo sessions idle longer than ``session_ttl_minutes``.
 
-    Disabled by default (0 = never prune). Tolerant by design: missing
-    files, partial sessions, lost caches and restart-emptied activity are
-    all skipped; sessions that are analyzing/processing (or have a preset
-    currently processing) are NEVER deleted. Only the session's own files
-    under ``uploads/`` and ``outputs/`` are removed.
+    Disabled by default (0 = never prune). Activity timestamps are
+    process-local, so only sessions touched by this process are eligible.
+    Sessions that are analyzing/processing (or have a preset currently
+    processing) are never deleted. Sessions with audio path/key references are
+    retained until durable ownership is known. TTL never deletes files from
+    uploads/ or outputs/ because a filename glob is not ownership evidence.
 
     Returns the list of pruned session ids.
     """
@@ -227,6 +231,11 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
         session = sessions.get(session_id)
         if session is None:
             continue
+        # First, and fail-closed: an uninspectable session is protected here
+        # instead of raising out of the loop below.
+        if _session_has_asset_references(session):
+            logger.info("Session TTL deferred code=LOCAL_ASSET_RETENTION_REQUIRED")
+            continue
         if session.status in (
             ProcessingStatus.ANALYZING,
             ProcessingStatus.PROCESSING,
@@ -236,7 +245,7 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
             entry.status == "processing" for entry in session.preset_masters.values()
         ):
             continue
-        _remove_session_files(session_id, _prerender_cache)
+        _clear_session_cache(session_id, _prerender_cache)
         sessions.pop(session_id, None)
         _activity.pop(session_id, None)
         pruned.append(session_id)
@@ -245,20 +254,90 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
     return pruned
 
 
-def _remove_session_files(
+def _clear_session_cache(
     session_id: str, prerender_cache: dict[str, dict[str, dict[str, Any]]]
 ) -> None:
-    """Delete every file owned by the session (upload + output + cache)."""
-    for pattern, directory in (
-        (f"{session_id}*", settings.upload_dir),
-        (f"{session_id}*.wav", settings.output_dir),
-    ):
-        for path in directory.glob(pattern):
-            try:
-                path.unlink(missing_ok=True)
-            except Exception:
-                pass  # tolerate transient locks / already-missing files
+    """Drop volatile cache state without deleting user audio files."""
     try:
         prerender_cache.pop(session_id, None)
     except Exception:
         pass
+
+
+#: Known top-level fields that point at audio artifacts (local or durable).
+_REFERENCE_FIELDS = (
+    "original_path",
+    "original_r2_key",
+    "reference_path",
+    "mastered_path",
+    "master_r2_key",
+    "mix_path",
+    "mix_r2_key",
+    "mix_preview_path",
+    "mix_preview_source_path",
+)
+
+#: Any key ending like this, at any depth, is treated as an artifact reference.
+_REFERENCE_SUFFIXES = ("_path", "r2_key")
+
+#: Nesting beyond this cannot be inspected with certainty, so it protects.
+_MAX_REFERENCE_DEPTH = 32
+
+
+class _Uninspectable(Exception):
+    """The session could not be inspected with certainty."""
+
+
+def _session_has_asset_references(session: Any) -> bool:
+    """Keep session metadata while it is the only route to audio artifacts.
+
+    Fail-closed: any session that is not a known model, has a malformed
+    structure, or raises while being inspected counts as referenced. An
+    inspection error is never read as "no references".
+    """
+    try:
+        return _inspect_session_references(session)
+    except Exception:  # noqa: BLE001 -- uncertainty must protect, never prune
+        logger.warning("Session TTL deferred code=SESSION_UNINSPECTABLE")
+        return True
+
+
+def _inspect_session_references(session: Any) -> bool:
+    session_type = type(session)
+    if not hasattr(session_type, "model_dump") or not hasattr(
+        session_type, "model_fields"
+    ):
+        raise _Uninspectable("unknown session type")
+
+    if any(getattr(session, name, None) for name in _REFERENCE_FIELDS):
+        return True
+
+    presets = getattr(session, "preset_masters", None)
+    if not isinstance(presets, dict):
+        raise _Uninspectable("preset_masters is not a mapping")
+    for entry in presets.values():
+        if getattr(entry, "output_path", None) or getattr(entry, "r2_key", None):
+            return True
+
+    # Catch-all: references nested in free-form fields (change_report,
+    # mix_metadata, ...) or added to the model later.
+    return _contains_reference(session.model_dump(mode="python"), depth=0)
+
+
+def _contains_reference(value: Any, depth: int) -> bool:
+    if depth > _MAX_REFERENCE_DEPTH:
+        raise _Uninspectable("structure too deep")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if (
+                isinstance(key, str)
+                and key.endswith(_REFERENCE_SUFFIXES)
+                and item not in (None, "", [], {})
+            ):
+                return True
+            if _contains_reference(item, depth + 1):
+                return True
+        return False
+    if isinstance(value, (list, tuple, set)):
+        return any(_contains_reference(item, depth + 1) for item in value)
+    return False
