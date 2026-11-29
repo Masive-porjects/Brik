@@ -10,10 +10,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import httpx
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from audiomind.config import settings
+from audiomind.services.safe_fetch import UnsafeURLError, fetch_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +21,53 @@ logger = logging.getLogger(__name__)
 _default_client: Client | None = None
 
 
-def get_supabase_client(token: str | None = None) -> Client | None:
-    """Get or create a Supabase client.
+def _admin_key() -> str | None:
+    """Service-role key only. Anon is never a fallback for admin/worker paths."""
+    key = settings.supabase_service_role_key.strip()
+    return key or None
 
-    If ``token`` is provided, a client initialized with that user token
-    is returned (for RLS enforcement). Otherwise, the service role key is
-    preferred to allow worker operations, falling back to anon key.
-    Returns None if Supabase credentials are not configured.
+
+def _create_user_client(url: str, token: str) -> Client | None:
+    """Build a user-scoped client without passing the JWT as the project key.
+
+    ``create_client``'s second argument is the project api key. The user JWT
+    belongs only in the Authorization header, where PostgREST and Auth can
+    resolve it as the caller identity for RLS and ``auth.get_user(jwt)``.
+    """
+    key = settings.supabase_anon_key.strip()
+    if not key:
+        return None
+
+    options = ClientOptions(
+        headers={**ClientOptions().headers, "Authorization": f"Bearer {token}"}
+    )
+    try:
+        return create_client(url, key, options)
+    except Exception as e:
+        # Log the exception TYPE only: constructor errors can echo arguments,
+        # and the user JWT must never reach a log sink.
+        logger.warning("Failed to initialize token-specific Supabase client: %s", type(e).__name__)
+        return None
+
+
+def _create_admin_client(url: str, key: str) -> Client | None:
+    """Build the unchanged service-role admin/worker client."""
+    try:
+        return create_client(url, key)
+    except Exception as e:
+        logger.error("Failed to initialize default Supabase client: %s", type(e).__name__)
+        return None
+
+
+def get_supabase_client(token: str | None = None) -> Client | None:
+    """Single factory for Supabase clients.
+
+    With a token, the client uses the project publishable key as ``apikey`` and
+    the user JWT as the bearer credential, so RLS enforces ownership. Without a
+    token, this is an explicit admin/worker client built from the service role
+    key. There is deliberately no silent anon fallback: an unconfigured worker
+    must fail closed instead of querying with weaker credentials. User-facing
+    callers must use ``get_user_supabase_client``.
     """
     global _default_client
 
@@ -35,32 +75,36 @@ def get_supabase_client(token: str | None = None) -> Client | None:
     if not url:
         return None
 
-    # Determine key to use
-    key = (
-        token
-        or settings.supabase_service_role_key.strip()
-        or settings.supabase_anon_key.strip()
-    )
+    if token:
+        return _create_user_client(url, token.strip())
+
+    key = _admin_key()
     if not key:
         return None
 
-    # If asking for a specific token or if service_role is not cached, create new
-    if token:
-        try:
-            return create_client(url, key)
-        except Exception as e:
-            logger.warning("Failed to initialize token-specific Supabase client: %s", e)
-            return None
-
     if _default_client is None:
-        try:
-            _default_client = create_client(url, key)
-            logger.info("Supabase client initialized successfully against %s", url)
-        except Exception as e:
-            logger.error("Failed to initialize default Supabase client: %s", e)
+        _default_client = _create_admin_client(url, key)
+        if _default_client is None:
             return None
+        logger.info("Supabase client initialized successfully against %s", url)
 
     return _default_client
+
+
+def get_user_supabase_client(token: str | None) -> Client | None:
+    """Client for user-facing endpoints. Never escalates to service_role.
+
+    A missing token returns ``None``; callers treat that as an auth failure
+    (or as the explicit dev fallback) instead of silently reading every row.
+    """
+    if not token or not token.strip():
+        return None
+    return get_supabase_client(token.strip())
+
+
+def get_admin_supabase_client() -> Client | None:
+    """Client for workers and admin operations that intentionally bypass RLS."""
+    return get_supabase_client()
 
 
 def download_storage_file(
@@ -80,13 +124,15 @@ def download_storage_file(
     client:
         Optional Supabase client. If None, `get_supabase_client()` is used.
     """
-    # 1. Direct HTTP/HTTPS download (works for pre-signed URLs or external sources)
+    # 1. Approved HTTPS storage URL (pre-signed R2/Supabase references only).
+    #    Client-controlled URLs go through the shared fetch boundary, never an
+    #    unrestricted httpx request.
     if source.startswith(("http://", "https://")):
-        logger.info("Downloading audio via HTTP URL: %s...", source[:60])
-        with httpx.Client(timeout=180.0, follow_redirects=True) as http_client:
-            response = http_client.get(source)
-            response.raise_for_status()
-            return response.content
+        logger.info("Downloading audio via approved HTTPS URL: %s...", source[:60])
+        try:
+            return fetch_bytes(source)
+        except UnsafeURLError as exc:
+            raise RuntimeError(str(exc)) from exc
 
     # 2. Supabase Storage download
     resolved_bucket = bucket or settings.supabase_originals_bucket

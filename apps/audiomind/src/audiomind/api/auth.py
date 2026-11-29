@@ -105,7 +105,7 @@ def get_user_context(
     """
     token = _extract_bearer(authorization)
 
-    client = supabase_client.get_supabase_client(token)
+    client = supabase_client.get_user_supabase_client(token)
     if client is None:
         # No auth backend to validate against. Fail closed unless the
         # deployment explicitly opted into the dev identity (local dev and

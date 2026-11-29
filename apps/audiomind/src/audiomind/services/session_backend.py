@@ -332,10 +332,10 @@ def get_session_backend() -> SessionBackend:
             else:
                 try:
                     from audiomind.services.supabase_client import (
-                        get_supabase_client,
+                        get_admin_supabase_client,
                     )
 
-                    client = get_supabase_client()
+                    client = get_admin_supabase_client()
                     if client is not None:
                         SupabaseSessionBackend.probe(client)
                         _backend = SupabaseSessionBackend(client)

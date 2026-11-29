@@ -11,6 +11,10 @@ export interface Env {
   // Supabase (service role: the DSP worker writes sessions/jobs server-side).
   AUDIOMIND_SUPABASE_URL?: string;
   AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY?: string;
+  // Public publishable/anon key for user-scoped Supabase clients. Set it with
+  // the prompted DEVELOP `wrangler secret put` command so no value is committed
+  // to tracked configuration.
+  AUDIOMIND_SUPABASE_ANON_KEY?: string;
 
   // Cloudflare R2 (mastered/mixed audio destination).
   AUDIOMIND_R2_ENDPOINT?: string;
