@@ -21,21 +21,25 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
+from job_store_fakes import ConfirmedWriteJobStore
 
 import audiomind.api.upload as upload_mod
 from audiomind.analysis.verdict import build_verdict
+from audiomind.api.auth import DEV_USER_ID
+from audiomind.api.errors import public_error_detail
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
 from audiomind.models.intent_profile import IntentProfile
 from audiomind.processing import agentic_loop as al
-from audiomind.services import agent_jobs, storage
-from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
+from audiomind.services import agent_jobs, storage, supabase_client
+from audiomind.services.job_store import AuthorityToken, JobStatus, set_job_store
 
 client = TestClient(app)
 
@@ -120,6 +124,7 @@ def _register_session(tmp_path: Path) -> str:
     sf.write(audio, np.zeros((_SR, 2), dtype=np.float32), _SR)
     upload_mod.sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         original_path=str(audio),
         original_filename="orig.wav",
         analysis=_analysis(),
@@ -129,7 +134,7 @@ def _register_session(tmp_path: Path) -> str:
 
 @pytest.fixture
 def agent_env(monkeypatch, tmp_path):
-    """Temp dirs + in-memory job store + cheap DSP + offline LLM."""
+    """Temp dirs + confirmed-write job store + cheap DSP + offline LLM."""
     outputs = tmp_path / "outputs"
     outputs.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(settings, "upload_dir", tmp_path / "uploads")
@@ -137,7 +142,17 @@ def agent_env(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "license_key", "")
     monkeypatch.setattr(settings, "demo_max_duration_seconds", 0.0)
 
-    store = InMemoryJobStore()
+    class _Auth:
+        def get_user(self, token: str) -> Any:
+            return SimpleNamespace(user=SimpleNamespace(id=DEV_USER_ID))
+
+    fake_client = SimpleNamespace(auth=_Auth())
+    monkeypatch.setattr(
+        supabase_client, "get_supabase_client", lambda *_a, **_k: fake_client
+    )
+    client.headers["Authorization"] = "Bearer phase1-test"
+
+    store = ConfirmedWriteJobStore()
     set_job_store(store)
 
     mix_file = outputs / "mix.wav"
@@ -207,6 +222,7 @@ def agent_env(monkeypatch, tmp_path):
     )
 
     yield SimpleNamespace(tmp_path=tmp_path, store=store, mix_file=mix_file)
+    client.headers.pop("Authorization", None)
     set_job_store(None)
 
 
@@ -320,7 +336,7 @@ class TestAgentJobRoute:
 
     def test_a_session_without_audio_is_400(self, agent_env):
         session_id = str(uuid.uuid4())
-        upload_mod.sessions[session_id] = SessionData(session_id=session_id)
+        upload_mod.sessions[session_id] = SessionData(session_id=session_id, owner_id=DEV_USER_ID)
 
         resp = client.post(f"/api/jobs/agent/{session_id}", json={})
 
@@ -336,7 +352,7 @@ class TestAgentJobRoute:
         resp = client.post(f"/api/jobs/agent/{session_id}", json={})
 
         assert resp.status_code == 503
-        assert "credencial" in resp.json()["detail"]
+        assert resp.json()["detail"] == public_error_detail()
         # Nothing was queued: no job to poll for.
         assert agent_env.store._jobs == {}
 
@@ -349,12 +365,20 @@ class TestAgentJobRoute:
     def test_an_unknown_job_is_404(self, agent_env):
         assert client.get(f"/api/jobs/agent/{uuid.uuid4()}").status_code == 404
 
-    def test_agent_job_events_stream_completed_stems_and_terminal_state(self, agent_env):
-        record = agent_env.store.create(
-            "agent", session_id="s1", result={"stem_names": ["drums", "bass"]}
+    def test_agent_job_events_stream_completed_stems_and_terminal_state(
+        self, agent_env
+    ):
+        result = agent_env.store.create(
+            "agent",
+            session_id="s1",
+            result={"stem_names": ["drums", "bass"]},
+            meta={"user_id": DEV_USER_ID},
         )
+        record = result.record
+        assert record is not None
         agent_env.store.update(
             record.job_id,
+            token=AuthorityToken.from_record(record),
             status=JobStatus.COMPLETED,
             progress=100,
             stage="done",
@@ -367,15 +391,22 @@ class TestAgentJobRoute:
         frames = [frame for frame in response.text.split("\n\n") if frame.strip()]
         assert len(frames) == 1
         assert "event: status" in frames[0]
-        data = next(line[6:] for line in frames[0].splitlines() if line.startswith("data: "))
+        data = next(
+            line[6:] for line in frames[0].splitlines() if line.startswith("data: ")
+        )
         payload = json.loads(data)
         assert payload["status"] == "completed"
         assert payload["result"]["stem_names"] == ["drums", "bass"]
 
     def test_agent_job_events_close_after_error_snapshot(self, agent_env):
-        record = agent_env.store.create("agent", session_id="s1")
+        result = agent_env.store.create(
+            "agent", session_id="s1", meta={"user_id": DEV_USER_ID}
+        )
+        record = result.record
+        assert record is not None
         agent_env.store.update(
             record.job_id,
+            token=AuthorityToken.from_record(record),
             status=JobStatus.ERROR,
             error="provider failed",
         )
@@ -385,7 +416,9 @@ class TestAgentJobRoute:
 
         assert len(frames) == 1
         assert "event: status" in frames[0]
-        data = next(line[6:] for line in frames[0].splitlines() if line.startswith("data: "))
+        data = next(
+            line[6:] for line in frames[0].splitlines() if line.startswith("data: ")
+        )
         payload = json.loads(data)
         assert payload["status"] == "error"
         assert payload["error"] == "provider failed"
@@ -393,7 +426,11 @@ class TestAgentJobRoute:
     def test_agent_job_events_include_each_new_stem_before_completion(
         self, agent_env, monkeypatch
     ):
-        record = agent_env.store.create("agent", session_id="s1")
+        result = agent_env.store.create(
+            "agent", session_id="s1", meta={"user_id": DEV_USER_ID}
+        )
+        record = result.record
+        assert record is not None
         import audiomind.api.jobs as jobs_api
 
         updates = iter(
@@ -411,7 +448,9 @@ class TestAgentJobRoute:
         def advance(_seconds):
             patch = next(updates, None)
             if patch is not None:
-                agent_env.store.update(record.job_id, **patch)
+                agent_env.store.update(
+                    record.job_id, token=AuthorityToken.from_record(record), **patch
+                )
 
         monkeypatch.setattr(jobs_api.time, "sleep", advance)
 
@@ -419,7 +458,11 @@ class TestAgentJobRoute:
 
         frames = [frame for frame in response.text.split("\n\n") if frame.strip()]
         payloads = [
-            json.loads(next(line[6:] for line in frame.splitlines() if line.startswith("data: ")))
+            json.loads(
+                next(
+                    line[6:] for line in frame.splitlines() if line.startswith("data: ")
+                )
+            )
             for frame in frames
         ]
         assert [payload["status"] for payload in payloads] == [
@@ -439,7 +482,11 @@ class TestAgentJobRoute:
         # The worker is what normally writes the terminal state, so a worker
         # killed mid-run leaves `processing` behind. The lease is what makes
         # that orphan detectable instead of pollable forever.
-        record = agent_env.store.create("agent", session_id="s1")
+        result = agent_env.store.create(
+            "agent", session_id="s1", meta={"user_id": DEV_USER_ID}
+        )
+        record = result.record
+        assert record is not None
         record.lease_expires_at = datetime.now(UTC) - timedelta(hours=1)
 
         body = client.get(f"/api/jobs/agent/{record.job_id}").json()
@@ -450,7 +497,9 @@ class TestAgentJobRoute:
 
 class TestAgentJobRunner:
     def test_submit_records_the_prompt_durably(self, agent_env):
-        record = agent_jobs.submit_agent_job("s1", prompt="más graves")
+        created = agent_jobs.submit_agent_job("s1", prompt="más graves")
+        record = created.record
+        assert record is not None
         stored = agent_env.store.get(record.job_id)
         assert stored is not None
         assert stored.status is JobStatus.PROCESSING
@@ -460,28 +509,34 @@ class TestAgentJobRunner:
     def test_a_failing_loop_marks_the_job_as_error_and_never_raises(
         self, agent_env, monkeypatch
     ):
-        monkeypatch.setattr(
-            al, "default_transport", lambda **kwargs: _BoomTransport()
-        )
+        monkeypatch.setattr(al, "default_transport", lambda **kwargs: _BoomTransport())
         session_id = _register_session(agent_env.tmp_path)
-        record = agent_jobs.submit_agent_job(session_id)
+        created = agent_jobs.submit_agent_job(session_id)
+        record = created.record
+        assert record is not None
 
-        agent_jobs.run_agent_job(record.job_id, session_id)  # must not raise
+        agent_jobs.run_agent_job(
+            record.job_id, session_id, token=AuthorityToken.from_record(record)
+        )  # must not raise
 
         stored = agent_env.store.get(record.job_id)
         assert stored is not None
         assert stored.status is JobStatus.ERROR
-        assert "proveedor caído" in (stored.error or "")
+        assert stored.error == public_error_detail()
 
     def test_a_missing_session_fails_with_a_reason(self, agent_env):
-        record = agent_jobs.submit_agent_job("no-existe")
+        created = agent_jobs.submit_agent_job("no-existe")
+        record = created.record
+        assert record is not None
 
-        agent_jobs.run_agent_job(record.job_id, "no-existe")
+        agent_jobs.run_agent_job(
+            record.job_id, "no-existe", token=AuthorityToken.from_record(record)
+        )
 
         stored = agent_env.store.get(record.job_id)
         assert stored is not None
         assert stored.status is JobStatus.ERROR
-        assert "no-existe" in (stored.error or "")
+        assert stored.error == public_error_detail()
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -657,6 +712,7 @@ class TestAnalyzeJob:
         session_id = str(uuid.uuid4())
         upload_mod.sessions[session_id] = SessionData(
             session_id=session_id,
+            owner_id=DEV_USER_ID,
             original_path=audio,
             original_filename="shaped.wav",
             analysis=None,  # sin análisis previo: el job mide de cero
@@ -676,7 +732,7 @@ class TestAnalyzeJob:
 
     def test_a_session_without_audio_is_400(self, agent_env):
         session_id = str(uuid.uuid4())
-        upload_mod.sessions[session_id] = SessionData(session_id=session_id)
+        upload_mod.sessions[session_id] = SessionData(session_id=session_id, owner_id=DEV_USER_ID)
 
         resp = client.post(f"/api/jobs/agent/{session_id}/analyze")
 
@@ -727,6 +783,7 @@ class TestAnalyzeJob:
         Sin esto, un job que murió antes de medir reportaría un veredicto nulo
         como si fuera un resultado.
         """
+
         def boom(*args, **kwargs):
             raise RuntimeError("el motor de análisis explotó")
 
@@ -738,13 +795,14 @@ class TestAnalyzeJob:
 
         assert stored is not None
         assert stored.status is JobStatus.ERROR
-        assert "explotó" in (stored.error or "")
+        assert stored.error == public_error_detail()
 
     def test_a_missing_audio_fails_with_a_reason(self, agent_env):
         """La sesion existe pero el archivo no: el error dice CUÁL."""
         session_id = str(uuid.uuid4())
         upload_mod.sessions[session_id] = SessionData(
             session_id=session_id,
+            owner_id=DEV_USER_ID,
             original_path=str(agent_env.tmp_path / "no-existe.wav"),
         )
 
@@ -864,9 +922,7 @@ class TestAnalyzeJobDecisionPropagation:
         assert "render_mix" not in tools
         assert "send_to_master" in tools
 
-    def test_auto_follows_the_master_only_verdict_without_user_input(
-        self, agent_env
-    ):
+    def test_auto_follows_the_master_only_verdict_without_user_input(self, agent_env):
         """``auto`` es el default: sigue al veredicto sin que el usuario pida nada."""
         session_id = _register_session(agent_env.tmp_path)
 
@@ -983,9 +1039,7 @@ class TestBuildAgentResult:
 
     def test_a_failed_master_is_not_reported_as_master_metrics(self):
         state = al.AgentState(session_id="s", input_path=Path("x.wav"))
-        state.tool_log.append(
-            al.ToolResult.fail("send_to_master", "mastering falló")
-        )
+        state.tool_log.append(al.ToolResult.fail("send_to_master", "mastering falló"))
 
         result = agent_jobs.build_agent_result(state, {"mix": None, "master": None})
 
@@ -1104,7 +1158,14 @@ class TestAgentJobChangeReport:
         report = block["report"]
         assert report["status"] == "ready"
         assert report["before_bands_hz"] == [
-            60, 150, 400, 1000, 2500, 6000, 10000, 15000
+            60,
+            150,
+            400,
+            1000,
+            2500,
+            6000,
+            10000,
+            15000,
         ]
         assert len(report["band_deltas_db"]) == 8
 

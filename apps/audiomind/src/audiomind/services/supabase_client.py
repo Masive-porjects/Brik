@@ -7,9 +7,13 @@ sessions and enabling cloud-native workflow execution.
 
 from __future__ import annotations
 
+import json
 import logging
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
+from storage3.exceptions import StorageApiError
 from supabase import Client, ClientOptions, create_client
 
 from audiomind.config import settings
@@ -193,18 +197,378 @@ def upload_storage_file(
     return clean_path
 
 
-def create_or_update_master_record(
+class StorageObjectState(StrEnum):
+    """Internal outcome of a real Supabase Storage readback."""
+
+    CONFIRMED = "confirmed"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class StorageObjectConfirmation:
+    """Evidence returned by the Storage object-info readback."""
+
+    status: StorageObjectState
+    path: str | None = None
+    size_bytes: int | None = None
+
+
+def confirm_storage_object(
+    client: Client,
+    path: str,
+    *,
+    bucket: str | None = None,
+) -> StorageObjectConfirmation:
+    """Confirm an object through the installed Storage SDK's ``info`` call.
+
+    ``create_signed_url`` is deliberately not used: a signed URL can be minted
+    for a path without proving that an object exists. This is a Supabase
+    Storage operation only; no R2 API is involved.
+
+    A missing object, a zero-byte object or a path mismatch are known failures.
+    Transport errors and unrecognised payloads stay UNKNOWN instead of being
+    silently promoted to success or to a definite failure.
+    """
+    resolved_bucket = bucket or settings.supabase_masters_bucket
+    clean_path = path
+    if ":" in clean_path and not clean_path.startswith("http"):
+        clean_path = clean_path.split(":", 1)[1]
+    clean_path = clean_path.lstrip("/")
+
+    try:
+        info = client.storage.from_(resolved_bucket).info(clean_path)
+    except StorageApiError as exc:
+        missing = str(exc.status) in {"400", "404"} or str(exc.code).lower() in {
+            "404",
+            "notfound",
+            "not_found",
+        }
+        state = StorageObjectState.FAILED if missing else StorageObjectState.UNKNOWN
+        return StorageObjectConfirmation(status=state)
+    except Exception:
+        return StorageObjectConfirmation(status=StorageObjectState.UNKNOWN)
+
+    if not isinstance(info, dict):
+        return StorageObjectConfirmation(status=StorageObjectState.UNKNOWN)
+
+    reported_path = info.get("name") or info.get("path")
+    if not isinstance(reported_path, str) or reported_path.lstrip("/") != clean_path:
+        return StorageObjectConfirmation(status=StorageObjectState.FAILED)
+
+    metadata = info.get("metadata")
+    raw_size = metadata.get("size") if isinstance(metadata, dict) else info.get("size")
+    if isinstance(raw_size, bool) or not isinstance(raw_size, (int, str)):
+        return StorageObjectConfirmation(status=StorageObjectState.UNKNOWN)
+    try:
+        size = int(raw_size)
+    except (TypeError, ValueError):
+        return StorageObjectConfirmation(status=StorageObjectState.UNKNOWN)
+    if size <= 0:
+        return StorageObjectConfirmation(status=StorageObjectState.FAILED)
+
+    return StorageObjectConfirmation(
+        status=StorageObjectState.CONFIRMED,
+        path=clean_path,
+        size_bytes=size,
+    )
+
+
+_UNIQUE_VIOLATION = "23505"
+
+
+class MasterRecordConflictError(RuntimeError):
+    """A new master row collided with an existing primary key."""
+
+
+class MasterRecordUnconfirmedError(RuntimeError):
+    """The INSERT response did not prove that the master row exists."""
+
+
+class MasterPublishUnconfirmedError(RuntimeError):
+    """The conditional pending -> completed UPDATE did not prove publication."""
+
+
+class MasterFinalizationError(RuntimeError):
+    """The private RPC could not be invoked or returned an unusable payload."""
+
+
+class MasterFinalizationStatus(StrEnum):
+    """Outcome of the private, transactional finalization RPC.
+
+    ``UNKNOWN`` is deliberately separate: an ambiguous transport result is
+    never folded into ``SUCCESS``. The caller may recover the persisted outcome
+    with :func:`recover_master_finalization` instead of guessing.
+    """
+
+    SUCCESS = "success"
+    ALREADY_FINALIZED = "already_finalized"
+    REJECTED = "rejected"
+    ERROR = "error"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class MasterFinalizationResult:
+    """Typed outcome of a finalization RPC invocation."""
+
+    status: MasterFinalizationStatus
+    master_id: str | None = None
+    job_status: str | None = None
+    reason: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.status in {
+            MasterFinalizationStatus.SUCCESS,
+            MasterFinalizationStatus.ALREADY_FINALIZED,
+        }
+
+
+def _call_rpc(client: Client, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    try:
+        response = client.rpc(name, params).execute()
+    except Exception as exc:
+        raise MasterFinalizationError(
+            f"{name} failed: {type(exc).__name__}: {exc}"
+        ) from exc
+    data = getattr(response, "data", None)
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError as exc:
+            raise MasterFinalizationError(f"{name} returned invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise MasterFinalizationError(f"{name} returned an unverifiable payload")
+    return data
+
+
+def _parse_finalization(data: dict[str, Any]) -> MasterFinalizationResult:
+    raw_status = data.get("status")
+    try:
+        status = MasterFinalizationStatus(str(raw_status))
+    except ValueError:
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.UNKNOWN,
+            reason=f"unrecognized RPC status {raw_status!r}",
+        )
+    payload_master = data.get("master") or {}
+    master_id = (
+        payload_master.get("id")
+        if isinstance(payload_master, dict)
+        else data.get("master_id")
+    )
+    payload_job = data.get("job") or {}
+    job_status = (
+        payload_job.get("status")
+        if isinstance(payload_job, dict)
+        else data.get("job_status")
+    )
+    return MasterFinalizationResult(
+        status=status,
+        master_id=str(master_id) if master_id is not None else None,
+        job_status=str(job_status) if job_status is not None else None,
+        reason=data.get("reason"),
+    )
+
+
+def _missing_identity(
+    *,
+    job_id: str,
+    authority_generation: int,
+    operation_id: str,
+    master_id: str,
+    user_id: str,
+    track_id: str,
+) -> str | None:
+    """Reject an absent or empty finalization identity before any RPC call.
+
+    The two fencing fields must be copied from the worker's ``AuthorityToken``;
+    neither they nor the identity fields may come from a later read of the row.
+    """
+    if not isinstance(job_id, str) or not job_id.strip():
+        return "finalization requires a job_id"
+    if (
+        isinstance(authority_generation, bool)
+        or not isinstance(authority_generation, int)
+        or authority_generation < 1
+    ):
+        return "finalization requires a positive authority_generation from the token"
+    if not isinstance(operation_id, str) or not operation_id.strip():
+        return "finalization requires an operation_id from the token"
+    if not isinstance(master_id, str) or not master_id.strip():
+        return "finalization requires a master_id"
+    if not isinstance(user_id, str) or not user_id.strip():
+        return "finalization requires a user_id"
+    if not isinstance(track_id, str) or not track_id.strip():
+        return "finalization requires a track_id"
+    return None
+
+
+def finalize_master_record(
+    client: Client,
+    *,
+    job_id: str,
+    authority_generation: int,
+    operation_id: str,
+    master_id: str,
+    user_id: str,
+    track_id: str,
+    status: str,
+    result: dict[str, Any] | None = None,
+    error: str | None = None,
+) -> MasterFinalizationResult:
+    """Finish the job, publish the master and write the outbox in one RPC.
+
+    ``authority_generation`` and ``operation_id`` are the exact fields of the
+    creation-issued ``AuthorityToken`` carried by the worker; a missing or
+    empty value is rejected here, before any network call. The private
+    PostgreSQL function re-checks ownership, generation, lease, job-master
+    linkage and pending status before committing. A stale worker cannot reach
+    any of those writes. Transport failures never become success.
+    """
+    missing = _missing_identity(
+        job_id=job_id,
+        authority_generation=authority_generation,
+        operation_id=operation_id,
+        master_id=master_id,
+        user_id=user_id,
+        track_id=track_id,
+    )
+    if missing is not None:
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.ERROR,
+            master_id=master_id,
+            reason=missing,
+        )
+    try:
+        data = _call_rpc(
+            client,
+            "rb7_finalize_master",
+            {
+                "p_job_id": job_id,
+                "p_authority_generation": authority_generation,
+                "p_operation_id": operation_id,
+                "p_master_id": master_id,
+                "p_user_id": user_id,
+                "p_track_id": track_id,
+                "p_status": status,
+                "p_result": result or {},
+                "p_error": error,
+            },
+        )
+    except Exception as exc:
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.ERROR,
+            master_id=master_id,
+            reason=f"{type(exc).__name__}: {exc}",
+        )
+    return _parse_finalization(data)
+
+
+def recover_master_finalization(
+    client: Client,
+    *,
+    job_id: str,
+    authority_generation: int,
+    operation_id: str,
+    master_id: str,
+    user_id: str,
+    track_id: str,
+    event_type: str = "master_job_completed",
+) -> MasterFinalizationResult:
+    """Read the persisted outcome after an ambiguous finalization response.
+
+    Recovery is strictly read-only. It presents the token's two fencing fields
+    plus the full finalization identity so the guarded RPC cannot report a
+    committed publication for a different job, operation, owner, track or
+    outbox event. Missing or empty identity values are rejected locally.
+    """
+    missing = _missing_identity(
+        job_id=job_id,
+        authority_generation=authority_generation,
+        operation_id=operation_id,
+        master_id=master_id,
+        user_id=user_id,
+        track_id=track_id,
+    )
+    if missing is not None:
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.ERROR,
+            master_id=master_id,
+            reason=missing,
+        )
+    if not isinstance(event_type, str) or not event_type.strip():
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.ERROR,
+            master_id=master_id,
+            reason="finalization requires an event_type",
+        )
+    try:
+        data = _call_rpc(
+            client,
+            "rb7_get_finalization_fenced",
+            {
+                "p_job_id": job_id,
+                "p_authority_generation": authority_generation,
+                "p_operation_id": operation_id,
+                "p_master_id": master_id,
+                "p_user_id": user_id,
+                "p_track_id": track_id,
+                "p_event_type": event_type,
+            },
+        )
+    except Exception as exc:
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.ERROR,
+            master_id=master_id,
+            reason=f"{type(exc).__name__}: {exc}",
+        )
+    parsed = _parse_finalization(data)
+    if parsed.status is MasterFinalizationStatus.SUCCESS:
+        return parsed
+    if (
+        parsed.status is MasterFinalizationStatus.REJECTED
+        and parsed.reason == "pending"
+    ):
+        return MasterFinalizationResult(
+            status=MasterFinalizationStatus.UNKNOWN,
+            master_id=master_id,
+            reason="finalization has not been persisted yet",
+        )
+    return parsed
+
+
+def insert_master_record(
     client: Client,
     record: dict[str, Any],
 ) -> dict[str, Any]:
-    """Insert or upsert a master record in `public.masters`."""
-    response = client.table("masters").upsert(record).execute()
-    if response.data and isinstance(response.data, list) and len(response.data) > 0:
-        item = response.data[0]
-        if isinstance(item, dict):
-            return dict(item)
-    return record
+    """Insert a new master record in `public.masters`.
 
+    Always a plain INSERT, never an upsert: the worker writes with the
+    service-role key, so an upsert keyed on ``id`` would let a colliding id
+    overwrite another user's row. A duplicate primary key raises
+    ``MasterRecordConflictError``; every other error propagates unchanged.
+    An empty or ambiguous response is not a confirmation and never falls back
+    to echoing the submitted record.
+    """
+    try:
+        response = client.table("masters").insert(record).execute()
+    except Exception as exc:
+        if getattr(exc, "code", None) == _UNIQUE_VIOLATION:
+            raise MasterRecordConflictError(
+                "master id already exists; refusing to overwrite"
+            ) from exc
+        raise
+
+    data = getattr(response, "data", None)
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        row = dict(data[0])
+        if row.get("id") == record.get("id"):
+            return row
+    raise MasterRecordUnconfirmedError(
+        "master insert did not return exactly one confirmed row"
+    )
 
 
 def update_track_status(

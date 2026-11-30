@@ -18,6 +18,39 @@ Diseño aprobado v14 (correcciones D3/H-1 y H-4):
 * **Deadline real (D2)**: wall-clock por petición; al vencer, la espera
   se desengancha (unknown) y el trabajo en vuelo conserva su slot.
 * **Sin LLM (H-4)**: fuera del alcance de esta entrega.
+
+Política de durabilidad (P0-3.4.6, re-keyed por el entorno en P0-3.4.7)
+-------------------------------------------------------------------
+Un Job Store en memoria puede servir en desarrollo, pero en producción
+aceptar un job que no sobrevive al proceso es prometer algo que el sistema
+no puede cumplir. Con el contrato de entorno (``AUDIOMIND_ENVIRONMENT``,
+ver ``config.py``) la política por entorno se deriva de ``environment``:
+``production`` requiere un Job Store durable; ``development``/``test`` lo
+permiten. Un override explícito (``AUDIOMIND_JOB_STORE_REQUIRE_DURABLE``)
+puede alterarlo, pero nunca la flag de auth (``allow_dev_auth``), que es una
+señal de identidad de desarrollo y no debe decidir durabilidad.
+
+Este endpoint reporta por separado:
+
+* ``dependencies.job_store``: ¿la implementación elegida es durable?
+* ``capabilities.job_creation``: ¿puede este despliegue aceptar jobs nuevos?
+* ``job_store``: identidad del backend seleccionado (``supabase``/``memory``)
+  y si la durabilidad es obligatoria en este entorno.
+
+Liveness no se toca: ``GET /health`` sigue respondiendo ``ok`` mientras el
+proceso viva, aunque el entorno requiera durabilidad. La degradación de
+readiness es información para operadores, no un interruptor que apague
+rutas que no crean jobs.
+
+Seis señales de salud, por separado (P0-3.4.7):
+
+* **Liveness** ``GET /health``: el proceso responde. Siempre 200 mientras viva.
+* **Readiness general** ``GET /api/health/ready``: estado global informativo,
+  siempre 200 (estado en el JSON). Cubre DSP/Supabase/Job Store obligatorios.
+* **Job creation readiness** ``GET /api/health/ready/jobs``: señal
+  independiente del liveness. HTTP 200 con
+  ``status: "available"`` cuando ``capabilities.job_creation`` es
+  ``available``; HTTP 503 cuando no (``unavailable`` / ``unknown``), fail-closed.
 """
 
 from __future__ import annotations
@@ -40,7 +73,7 @@ from fastapi.responses import JSONResponse
 from supabase import Client
 
 from audiomind.config import settings
-from audiomind.services import supabase_client
+from audiomind.services import job_store, supabase_client
 
 logger = logging.getLogger(__name__)
 
@@ -190,11 +223,12 @@ async def _await_probe(name: str, fut: Future[str], deadline: float) -> str:
 
 
 def _probe_functions() -> dict[str, Callable[[], str]]:
-    """Los tres probes del contrato; lookup en cada llamada."""
+    """Los cuatro probes del contrato; lookup en cada llamada."""
     return {
         "dsp_engine": _probe_dsp_engine,
         "demucs": _probe_demucs,
         "supabase": _probe_supabase,
+        "job_store": _probe_job_store,
     }
 
 
@@ -236,10 +270,28 @@ def _probe_supabase() -> str:
 
     Sin credenciales → ``unavailable`` sin abrir conexión alguna.
     """
-    client = supabase_client.get_supabase_client()
+    client = supabase_client.get_admin_supabase_client()
     if client is None:
         return "unavailable"
     return _supabase_count_probe(client)
+
+
+def _probe_job_store() -> str:
+    """Durabilidad del Job Store seleccionado (P0-3.4.6).
+
+    ``available`` significa que las filas devueltas por una creación de job
+    seguirán existiendo tras un reinicio; ``unavailable`` que se está usando
+    el fallback en memoria. Un ``SELECT`` que funcionó antes NO demuestra
+    nada sobre esto: el estado se deriva de la implementación elegida, nunca
+    de un probe exitoso.
+    """
+    try:
+        status = job_store.resolve_job_store_status()
+    except Exception:
+        return "unknown"
+    if status.backend is job_store.JobStoreBackend.UNRESOLVED:
+        return "unknown"
+    return "available" if status.durable else "unavailable"
 
 
 def _supabase_count_probe(client: Client) -> str:
@@ -285,22 +337,40 @@ def _worst(*states: str) -> str:
     )
 
 
-def _aggregate(results: dict[str, str]) -> dict[str, Any]:
+def _aggregate(
+    results: dict[str, str],
+    *,
+    store_status: job_store.JobStoreStatus | None = None,
+) -> dict[str, Any]:
     """Estado global a partir de los resultados por dependencia (D5/D6).
 
     * Obligatorias: ``dsp_engine`` siempre; ``supabase`` solo en
-      producción (``allow_dev_auth=False`` → auth falla cerrado).
+      producción (``allow_dev_auth=False`` → auth falla cerrado);
+      ``job_store`` solo cuando la política exige durabilidad (P0-3.4.6).
     * ``demucs`` NO es obligatoria global: gatilla ``capabilities.mix``
       (mezcla nueva = DSP + Demucs) y se reporta en ``dependencies``.
     * Una dependencia opcional caída no degrada el estado global.
+
+    ``job_store`` (dependencia) responde "¿el store es durable?" y
+    ``capabilities.job_creation`` responde la pregunta que de verdad importa:
+    "¿puede este despliegue aceptar jobs nuevos?". En desarrollo con el
+    fallback en memoria la primera es ``unavailable`` y la segunda
+    ``available``: los jobs funcionan, solo que dentro del proceso.
     """
     dsp = results["dsp_engine"]
     demucs = results["demucs"]
     supabase = results["supabase"]
+    store = results["job_store"]
+    required = job_store.durability_required()
 
     mandatory: dict[str, str] = {"dsp_engine": dsp}
-    if not settings.allow_dev_auth:
+    # P0-3.4.7: the mandatory set follows the environment contract, not the
+    # auth flag. Production authenticates real users (fail closed on an
+    # unvalidatable token), so its readiness must include the auth backend.
+    if settings.environment == "production":
         mandatory["supabase"] = supabase
+    if required:
+        mandatory["job_store"] = store
     if any(state == "unavailable" for state in mandatory.values()):
         status = "unavailable"
     elif any(state == "unknown" for state in mandatory.values()):
@@ -308,6 +378,17 @@ def _aggregate(results: dict[str, str]) -> dict[str, Any]:
     else:
         status = "healthy"
 
+    if store == "available":
+        job_creation = "available"
+    elif store == "unknown":
+        job_creation = "unknown"
+    else:
+        # Process-local store: acceptable only where durability is optional.
+        job_creation = "unavailable" if required else "available"
+
+    resolved = (
+        store_status if store_status is not None else job_store.job_store_status()
+    )
     return {
         "status": status,
         "checked_at": datetime.now(UTC).isoformat(),
@@ -317,11 +398,20 @@ def _aggregate(results: dict[str, str]) -> dict[str, Any]:
             # Mezcla NUEVA = DSP + Demucs (caché por sesión: fuera del
             # contrato global; la decide split_audio en el punto de consumo).
             "mix": _worst(dsp, demucs),
+            "job_creation": job_creation,
         },
         "dependencies": {
             "dsp_engine": dsp,
             "demucs": demucs,
             "supabase": supabase,
+            "job_store": store,
+        },
+        # Identity of the selected backend, not a probe result: operators
+        # need to know whether job rows survive a restart without reading logs.
+        "job_store": {
+            "backend": resolved.backend.value,
+            "durable": resolved.durable,
+            "durable_required": resolved.durable_required,
         },
     }
 
@@ -368,6 +458,50 @@ async def health_ready() -> JSONResponse:
                 "dsp_engine": "unknown",
                 "demucs": "unknown",
                 "supabase": "unknown",
+                "job_store": "unknown",
             }
         )
     return JSONResponse(status_code=200, content=snapshot)
+
+
+@router.get(
+    "/health/ready/jobs",
+    summary="Job creation readiness (fail-closed)",
+)
+async def health_ready_jobs() -> JSONResponse:
+    """Señal independiente e independiente del liveness: ¿se puede crear un job ahora?
+
+    P0-3.4.7. Diferida de ``GET /api/health/ready`` (readiness general, siempre
+    200 informativo): aquí la respuesta lleva semántica de capacidad. HTTP 200
+    con ``status: "available"`` solo cuando ``capabilities.job_creation`` es
+    ``available`` (Job Store durable resuelto, o no durable requerido). HTTP
+    503 cuando no: ``unavailable`` (fallback en memoria bajo política durable)
+    o ``unknown`` (probe sin completar / error). Fail-closed: si no se puede
+    probar la capacidad, no se reporta lista para crear.
+
+    El cuerpo no incluye credenciales ni detalles de infraestructura: solo el
+    estado, la identidad del backend duradero y la política que aplica.
+    """
+    try:
+        snapshot = await _readiness_snapshot()
+    except Exception:
+        logger.exception("readiness: snapshot falló; se responde unknown")
+        snapshot = _aggregate(
+            {
+                "dsp_engine": "unknown",
+                "demucs": "unknown",
+                "supabase": "unknown",
+                "job_store": "unknown",
+            }
+        )
+    job_creation = snapshot["capabilities"]["job_creation"]
+    body = {
+        "status": job_creation,
+        "job_creation": job_creation,
+        "checked_at": snapshot["checked_at"],
+        "job_store": snapshot["job_store"],
+    }
+    return JSONResponse(
+        status_code=200 if job_creation == "available" else 503,
+        content=body,
+    )

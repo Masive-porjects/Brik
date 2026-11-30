@@ -30,16 +30,29 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import tempfile
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from audiomind.config import settings
+from audiomind.api.errors import public_error_detail
 from audiomind.processing.splitter import STEM_NAMES, split_audio
 from audiomind.services import demo_guard, storage
-from audiomind.services.job_store import JobStatus, get_job_store
+from audiomind.services.job_store import (
+    AuthorityToken,
+    JobCreateResult,
+    JobCreateStatus,
+    JobStatus,
+    JobWriteRejectedError,
+    ensure_accepted,
+    finish_job,
+    get_job_store,
+    keep_lease,
+    start_job,
+)
+from audiomind.services.local_cleanup import evaluate_and_clean
+from audiomind.services.scratch import ScratchManager
 
 logger = logging.getLogger(__name__)
 
@@ -52,14 +65,51 @@ _DONE_PROGRESS = 100
 _DEFAULT_MODEL = "htdemucs"
 
 
+def _authority_guard(
+    store: Any,
+    job_id: str,
+    token: AuthorityToken,
+    authority_lost: threading.Event,
+) -> Callable[[], None]:
+    """Fail closed before publishing when the run no longer owns the job.
+
+    The event is set when a fenced heartbeat is rejected. The extra fenced
+    update closes the gap between the last heartbeat and publication: if the
+    token is no longer current, the write is rejected and no R2 upload or DB
+    registration may follow.
+    """
+
+    def guard() -> None:
+        if authority_lost.is_set():
+            raise JobWriteRejectedError(
+                f"Job {job_id} lost authority before publication"
+            )
+        ensure_accepted(
+            store.update(job_id, token=token),
+            job_id,
+            "publication authority",
+        )
+
+    return guard
+
+
 @dataclass(frozen=True)
 class SeparateSubmitOutcome:
-    """What the submit endpoint needs to answer the client."""
+    """What the submit endpoint needs to answer the client.
+
+    ``creation`` carries the typed creation outcome for a freshly requested
+    job and is ``None`` only when a finished separation was reused (no write
+    was attempted). The API layer gates on it: only ``WRITE_CONFIRMED`` may
+    answer with a job id and let the client poll. ``job_id`` is therefore
+    ``None`` whenever the creation was not confirmed -- a locally generated
+    id must never be presented as a job the store can serve.
+    """
 
     reused: bool
     status: str
-    job_id: str
+    job_id: str | None
     result: dict[str, Any] | None = None
+    creation: JobCreateResult | None = None
 
 
 def submit_separate_job(
@@ -76,6 +126,15 @@ def submit_separate_job(
     Called by the endpoint after ownership checks. Probes for an already
     completed separation of the same bytes first; only creates + enqueues a
     fresh job when there is nothing to reuse.
+
+    The fresh creation is gated on ``WRITE_CONFIRMED``: ``WRITE_FAILED`` and
+    ``WRITE_UNKNOWN`` return an outcome with ``job_id=None`` and no queued
+    task, because dispatching Demucs against a row that may not exist would
+    leave the client polling a promise nobody keeps. ``WRITE_UNKNOWN`` also
+    keeps the generated id out of the response so a later reconciliation is
+    the only thing that can claim it -- never a blind retry from here.
+    ``CREATED_LOCAL`` (the in-memory store) is not a durable creation either,
+    so it follows the same no-dispatch path.
     """
     store = get_job_store()
 
@@ -94,7 +153,7 @@ def submit_separate_job(
                 result=existing.result if isinstance(existing.result, dict) else None,
             )
 
-    record = store.create(
+    created = store.create(
         "separate",
         meta={
             "user_id": user_id,
@@ -104,65 +163,135 @@ def submit_separate_job(
             "model": model,
         },
     )
-    background_tasks.add_task(run_separate_job, record.job_id)
+    if created.status is not JobCreateStatus.WRITE_CONFIRMED or created.record is None:
+        logger.error(
+            "Separate job for project %s asset %s was not confirmed (%s): %s",
+            project_id,
+            asset_id,
+            created.status.value,
+            created.error,
+        )
+        return SeparateSubmitOutcome(
+            reused=False,
+            status=created.status.value,
+            job_id=None,
+            creation=created,
+        )
+
+    job_id = created.record.job_id
+    token = created.token
+    if token is None:
+        # A confirmed creation without an authority token cannot dispatch:
+        # there is no valid fencing identity for the worker's writes.
+        logger.error("Separate job %s creation has no authority token", job_id)
+        return SeparateSubmitOutcome(
+            reused=False,
+            status=created.status.value,
+            job_id=None,
+            creation=created,
+        )
+    background_tasks.add_task(run_separate_job, job_id, token=token)
     logger.info(
         "Separate job %s queued for project %s asset %s",
-        record.job_id,
+        job_id,
         project_id,
         asset_id,
     )
     return SeparateSubmitOutcome(
-        reused=False, status="processing", job_id=record.job_id
+        reused=False,
+        status="processing",
+        job_id=job_id,
+        creation=created,
     )
 
 
-def run_separate_job(job_id: str) -> None:
+def run_separate_job(job_id: str, *, token: AuthorityToken) -> None:
     """Execute a submitted separate job. Runs as the background task.
 
-    Never raises: a failure is recorded on the job so the poller learns about
-    it, because an exception escaping into a BackgroundTask would be logged and
-    dropped, leaving the client waiting on a job that already died.
+    ``token`` is the authority issued at creation; it is never recovered from
+    a later read. Never raises: a failure is recorded on the job so the poller
+    learns about it, because an exception escaping into a BackgroundTask would
+    be logged and dropped, leaving the client waiting on a job that already
+    died.
     """
     store = get_job_store()
+    started = start_job(
+        store,
+        job_id,
+        token=token,
+        progress=_RUNNING_PROGRESS,
+        stage="download",
+    )
+    if not started.succeeded or started.token is None:
+        return
+    run_token = started.token
+    authority_lost = threading.Event()
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage="download")
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop),
+        kwargs={"token": run_token, "authority_lost": authority_lost},
+        daemon=True,
     )
     heartbeat.start()
+    assert_authority = _authority_guard(store, job_id, run_token, authority_lost)
     try:
-        result = _execute(job_id)
-        store.update(
+        result = _execute(job_id, token=run_token, assert_authority=assert_authority)
+        final = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             result=result,
         )
+        ensure_accepted(final, job_id, "completion")
         logger.info("Separate job %s completed", job_id)
-    except Exception as exc:
+    except Exception:
         logger.exception("Separate job %s failed", job_id)
-        store.update(
+        error_outcome = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
+        if not error_outcome.succeeded:
+            logger.error(
+                "Separate job %s failure not recorded (%s): %s",
+                job_id,
+                error_outcome.status.value,
+                error_outcome.reason,
+            )
     finally:
         stop.set()
 
 
-def _heartbeat_loop(store: Any, job_id: str, stop: threading.Event) -> None:
+def _heartbeat_loop(
+    store: Any,
+    job_id: str,
+    stop: threading.Event,
+    *,
+    token: AuthorityToken,
+    authority_lost: threading.Event | None = None,
+) -> None:
     """Refresh the job lease until the job finishes.
 
     The lease is what lets a reader tell "still running" from "the worker
     died". Without it, an OOM kill during Demucs looks identical to a slow
-    separation, and the client polls forever.
+    separation, and the client polls forever. Stops once the store rejects
+    the heartbeat; a rejection also signals the worker to abort before
+    publishing stems.
     """
-    interval = max(5, settings.job_lease_seconds // 3)
-    while not stop.wait(interval):
-        store.heartbeat(job_id)
+    keep_lease(store, job_id, stop, token=token, authority_lost=authority_lost)
 
 
-def _execute(job_id: str) -> dict[str, Any]:
+def _execute(
+    job_id: str,
+    *,
+    token: AuthorityToken,
+    assert_authority: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Download the original, reuse or run Demucs, upload + register the stems.
 
     Returns the deliverable payload that goes on the completed job row.
@@ -202,29 +331,67 @@ def _execute(job_id: str) -> dict[str, Any]:
     if not r2_key:
         raise RuntimeError(f"Original asset {asset_id} has no R2 key")
 
-    with tempfile.TemporaryDirectory(prefix="separate_") as tmp:
-        source = Path(tmp) / f"original{Path(r2_key).suffix or '.wav'}"
-        storage.download_to(r2_key, str(source))
+    with ScratchManager.from_settings().job(job_id) as scratch:
+        source = scratch.path / f"original{Path(r2_key).suffix or '.wav'}"
+        try:
+            storage.download_to(r2_key, str(source))
+            scratch.check_quota()
+        except Exception:
+            # The source remains durable in R2; a failed/partial local download
+            # is not a result that needs to survive this execution.
+            scratch.mark_discardable()
+            raise
 
-        if not media_hash:
-            # Authoritative hash of the bytes we are about to separate. Backfill
-            # it everywhere so this run is discoverable by the next probe.
-            media_hash = _sha256(source)
-            store.update(job_id, meta={"media_hash": media_hash})
-            _backfill_media_hash(client, asset_id, user_id, project_id, media_hash)
-            existing = store.find_completed_separate(
-                user_id, project_id, media_hash, exclude_job_id=job_id
+        try:
+            if not media_hash:
+                # Authoritative hash of the bytes we are about to separate.
+                # Backfill it so later jobs can discover this input.
+                media_hash = _sha256(source)
+                ensure_accepted(
+                    store.update(job_id, token=token, meta={"media_hash": media_hash}),
+                    job_id,
+                    "media hash",
+                )
+                _backfill_media_hash(client, asset_id, user_id, project_id, media_hash)
+                existing = store.find_completed_separate(
+                    user_id, project_id, media_hash, exclude_job_id=job_id
+                )
+                if existing is not None:
+                    scratch.mark_discardable()
+                    return existing.result if isinstance(existing.result, dict) else {}
+
+            ensure_accepted(
+                store.update(
+                    job_id,
+                    token=token,
+                    stage="separate",
+                    progress=_RUNNING_PROGRESS,
+                ),
+                job_id,
+                "stage",
             )
-            if existing is not None:
-                return existing.result if isinstance(existing.result, dict) else {}
-
-        store.update(job_id, stage="separate", progress=_RUNNING_PROGRESS)
-        output_dir = Path(tmp) / "stems"
+        except Exception:
+            # No new separation output exists yet; the R2 original is durable.
+            scratch.mark_discardable()
+            raise
+        output_dir = scratch.path / "stems"
         # The gate is the DSP concurrency policy: Demucs reserves a lot of
         # memory and unbounded parallel runs are how the container OOMs.
-        with demo_guard.gate():
-            separated = split_audio(str(source), str(output_dir), model)
+        try:
+            with demo_guard.gate():
+                separated = split_audio(str(source), str(output_dir), model)
+        except BaseException:
+            # split_audio waits for or kills its isolated child before raising.
+            # The durable original is enough to regenerate invalid partial stems.
+            scratch.mark_discardable()
+            raise
 
+        # The run may have expanded a compressed source into several WAVs.
+        # Do not upload or report success if it crossed the configured budget.
+        scratch.check_quota()
+
+        if assert_authority is not None:
+            assert_authority()
         stems = _deliver_stems(
             separated=separated,
             client=client,
@@ -232,7 +399,22 @@ def _execute(job_id: str) -> dict[str, Any]:
             user_id=user_id,
             job_id=job_id,
             source_media_hash=media_hash,
+            assert_authority=assert_authority,
         )
+        scratch.mark_persisted()
+
+        # Coordinate safe cleanup of the local stems copy.
+        # After durable persistence (stems uploaded to R2 + DB registration),
+        # the local files are considered temporary. Pass the execution object
+        # directly so evaluate_and_clean can perform _remove_owned_directory
+        # without relying on get_execution (which the real ScratchManager does
+        # not implement).
+        evaluate_and_clean(
+            scratch.manager,
+            scratch.path,
+            execution=scratch,
+        )
+
         return {
             "media_hash": media_hash,
             "project_id": project_id,
@@ -251,6 +433,7 @@ def _deliver_stems(
     user_id: str,
     job_id: str,
     source_media_hash: str | None,
+    assert_authority: Callable[[], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Upload every stem to R2 and register it as a project asset."""
     stem_paths = separated.get("stems") or {}
@@ -262,11 +445,13 @@ def _deliver_stems(
         local = stem_paths.get(name)
         if not local or not Path(local).exists():
             raise RuntimeError(f"Demucs produced no {name} stem")
-        key = storage.build_key(
-            "projects", project_id, "stems", job_id, f"{name}.wav"
-        )
+        key = storage.build_key("projects", project_id, "stems", job_id, f"{name}.wav")
+        if assert_authority is not None:
+            assert_authority()
         storage.upload_file(str(local), key, content_type="audio/wav")
         size = Path(local).stat().st_size
+        if assert_authority is not None:
+            assert_authority()
         asset = _register_stem(
             client=client,
             project_id=project_id,
@@ -361,21 +546,15 @@ def _service_client() -> Any:
     """
     from audiomind.services import supabase_client
 
-    client = supabase_client.get_supabase_client()
+    client = supabase_client.get_admin_supabase_client()
     if client is None:
-        raise RuntimeError(
-            "Supabase no está configurado; no se pueden separar stems."
-        )
+        raise RuntimeError("Supabase no está configurado; no se pueden separar stems.")
     return client
 
 
 def _read_asset(client: Any, asset_id: str) -> dict[str, Any] | None:
     resp = (
-        client.table("audio_assets")
-        .select("*")
-        .eq("id", asset_id)
-        .limit(1)
-        .execute()
+        client.table("audio_assets").select("*").eq("id", asset_id).limit(1).execute()
     )
     rows = _data(resp)
     return rows[0] if rows else None

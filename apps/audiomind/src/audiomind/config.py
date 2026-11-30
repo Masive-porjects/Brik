@@ -1,3 +1,4 @@
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -20,6 +21,29 @@ class Settings(BaseSettings):
     # Pre-built mastered tracks (hackathon / demo speedup)
     prebuilt_dir: Path = _BACKEND_DIR / "prebuilt"
     max_file_size_mb: int = 50
+
+    # Per-execution scratch only. The default is outside the checkout and is
+    # created lazily by the scratch manager; uploads/, outputs/ and projects/
+    # remain unchanged until the durable-originals phase.
+    scratch_dir: Path = Field(
+        default=Path(tempfile.gettempdir()) / "brikmaster-audiomind" / "scratch",
+        validation_alias=AliasChoices("AUDIOMIND_SCRATCH_DIR"),
+    )
+    scratch_quota_bytes: int = Field(
+        default=4 * 1024**3,
+        ge=1,
+        validation_alias=AliasChoices("AUDIOMIND_SCRATCH_QUOTA_BYTES"),
+    )
+    scratch_job_reservation_bytes: int = Field(
+        default=512 * 1024**2,
+        ge=1,
+        validation_alias=AliasChoices("AUDIOMIND_SCRATCH_JOB_RESERVATION_BYTES"),
+    )
+    scratch_min_free_bytes: int = Field(
+        default=512 * 1024**2,
+        ge=0,
+        validation_alias=AliasChoices("AUDIOMIND_SCRATCH_MIN_FREE_BYTES"),
+    )
 
     # Processing
     target_lufs: float = -14.0
@@ -51,8 +75,33 @@ class Settings(BaseSettings):
     # Auth fail-closed switch. The fixed DEV identity is reachable only when
     # this is explicitly true AND Supabase is unavailable. Production must
     # leave it false: a token that cannot be validated is then a 503, never a
-    # user. Local development without Supabase may set it explicitly.
+    # user. Local development without Supabase may set it explicitly. NOTE
+    # (P0-3.4.7): this flag is a dev-identity switch ONLY. Environment policy
+    # (durability, readiness mandatory set) is derived from ``environment``,
+    # never from this flag.
     allow_dev_auth: bool = False  # AUDIOMIND_ALLOW_DEV_AUTH
+
+    # Explicit environment contract (P0-3.4.7). Valid values: development /
+    # test / production. The ABSENT variable defaults to ``production`` (fail
+    # safe: a deployment that sets nothing must still require a durable job
+    # store). An invalid value fails boot with a validation error instead of
+    # silently coercing. The job-store durability policy and the readiness
+    # "mandatory dependencies" set are derived from this value, never from the
+    # auth flag above.
+    environment: Literal["development", "test", "production"] = Field(
+        default="production",
+        validation_alias=AliasChoices("AUDIOMIND_ENVIRONMENT"),
+    )
+
+    # Durability policy for job state (P0-3.4.6, re-keyed by the environment
+    # in P0-3.4.7). ``None`` derives it from the environment: production
+    # requires a durable job store, development/test may use the in-memory
+    # fallback. Set it explicitly to override that derivation without touching
+    # the environment (e.g. a staging box that opts out).
+    job_store_require_durable: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AUDIOMIND_JOB_STORE_REQUIRE_DURABLE"),
+    )
 
     # ── Client demo mode ────────────────────────────────────────────────
     # All demo knobs default to the historic "master all presets" behavior
@@ -63,7 +112,7 @@ class Settings(BaseSettings):
     #   AUDIOMIND_DEMO_MAX_DURATION_SECONDS=240     (demo upload cap: 4 min)
     #   AUDIOMIND_MAX_FILE_SIZE_MB=100              (demo covers 4-min PCM24
     #                                                44.1k stereo ≈ 63.5 MB)
-    #   AUDIOMIND_SESSION_TTL_MINUTES=60            (janitor prunes idle uploads)
+    #   AUDIOMIND_SESSION_TTL_MINUTES=60            (prunes idle sessions without asset refs)
     prerender_mode: Literal["all", "on_demand"] = "all"
     max_concurrent_dsp: int = 2
     demo_max_duration_seconds: float = 0.0

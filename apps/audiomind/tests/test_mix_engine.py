@@ -33,13 +33,17 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 import audiomind.processing.mix_engine as mix_engine
+from audiomind.api.auth import DEV_USER_ID
+from audiomind.api.errors import public_error_detail
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import storage
 
-client = TestClient(app)
+# Mix mutations are authenticated after Phase 1; this module tests DSP and
+# persistence behavior, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _SR = 44100
 # (tone hz, duration s) per stem — differing lengths force the pad path.
@@ -70,6 +74,7 @@ def _register_session(tmp_path: Path, with_audio: bool = True) -> str:
         _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path) if original_path else None,
         original_filename=original_path.name if original_path else None,
@@ -301,7 +306,7 @@ class TestMixEndpoint:
         resp = client.post(f"/api/session/{session_id}/mix")
 
         assert resp.status_code == 500
-        assert "Mix upload failed" in resp.json()["detail"]
+        assert resp.json()["detail"] == public_error_detail()
         session = sessions[session_id]
         assert session.mix_status == "failed"
         # The last DELIVERED mix survives verbatim; the failed run delivered nothing.

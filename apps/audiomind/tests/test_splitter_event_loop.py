@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from audiomind.api.errors import public_error_detail
 from audiomind.processing import splitter as splitter_mod
 import audiomind.api.splitter as splitter_api
 from audiomind.processing.splitter import cancel_demucs_process
@@ -261,7 +262,9 @@ class TestSplitApiRunInExecutor:
         with pytest.raises(HTTPException) as excinfo:
             await splitter_api.split_session("session-1", "htdemucs")
         assert excinfo.value.status_code == 500
-        assert "boom" in excinfo.value.detail
+        # P0-3.4.8: the 500 keeps its shape; the executor's exception text is
+        # logged by the module and never echoed to the client.
+        assert excinfo.value.detail == public_error_detail()
 
 
 # ── Concurrency tests (P0-2 Delivery 1 correction) ───────────────────────

@@ -32,10 +32,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from audiomind.config import settings
+from audiomind.api.errors import public_error_detail
 from audiomind.processing.mix_engine import build_mix
 from audiomind.services import demo_guard, storage
-from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
+from audiomind.services.job_store import (
+    AuthorityToken,
+    JobCreateResult,
+    JobStatus,
+    JobWritePersistenceError,
+    JobWriteRejectedError,
+    ensure_accepted,
+    finish_job,
+    get_job_store,
+    keep_lease,
+    start_job,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,30 +95,70 @@ def submit_mix_job(
     options: MixJobOptions,
     *,
     original_path: str,
-) -> JobRecord:
-    """Register a mix job and return it in ``processing`` state.
+    owner_user_id: str | None = None,
+) -> JobCreateResult:
+    """Register a mix job and return its typed creation outcome.
 
     The caller is responsible for having validated the session and its audio
-    first; this function only records intent durably.
+    first; this function only records intent through the durable store.
+
+    Returns the ``JobCreateResult`` so the API layer can gate dispatch on
+    ``WRITE_CONFIRMED`` before flipping the session or queueing the task.
+
+    ``owner_user_id`` is the verified caller (``None`` when anonymous). It is
+    written as ``meta.user_id`` by the same ``create`` that makes the row, so
+    the job is never readable by anyone else, not even for a moment.
     """
     store = get_job_store()
-    record = store.create("mix", session_id=session_id)
-    logger.info("Mix job %s queued for session %s", record.job_id, session_id)
-    return record
+    result = store.create(
+        "mix",
+        session_id=session_id,
+        meta={"user_id": owner_user_id} if owner_user_id else None,
+    )
+    if result.record is not None:
+        logger.info(
+            "Mix job %s queued for session %s", result.record.job_id, session_id
+        )
+    return result
 
 
-def run_mix_job(job_id: str, session_id: str, options: MixJobOptions) -> None:
+def run_mix_job(
+    job_id: str,
+    session_id: str,
+    options: MixJobOptions,
+    *,
+    token: AuthorityToken,
+) -> None:
     """Execute a submitted mix job. Runs as the background task.
 
     Never raises: a failure is recorded on the job so the poller learns about
     it, because an exception escaping into a BackgroundTask would be logged
     and dropped, leaving the client waiting on a job that already died.
+
+    ``token`` is the authority issued at creation. The token confirmed by
+    ``start_job`` fences every later write, heartbeat and publication.
     """
     store = get_job_store()
+    started = start_job(
+        store, job_id, token=token, progress=_RUNNING_PROGRESS, stage="split"
+    )
+    if not started.succeeded or started.token is None:
+        return
+    active_token = started.token
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage="split")
+    authority_lost = threading.Event()
+
+    def _assert_authority() -> None:
+        """Abort before any side effect if the lease was fenced away."""
+        if authority_lost.is_set():
+            raise JobWriteRejectedError(
+                f"Mix job {job_id} lost authority before publication"
+            )
+
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop, active_token, authority_lost),
+        daemon=True,
     )
     heartbeat.start()
 
@@ -116,43 +167,72 @@ def run_mix_job(job_id: str, session_id: str, options: MixJobOptions) -> None:
 
         Progress is UI feedback, never a reason to fail the job: a store
         write that fails here must not take down a mix whose bytes are
-        already on their way to R2.
+        already on their way to R2. A REJECTED write is different: the job
+        is finished or stale, so ``ensure_accepted`` raises and the run stops
+        before it uploads a result nobody can publish.
         """
+        _assert_authority()
         try:
-            store.update(job_id, progress=int(round(pct)), stage=stage)
+            outcome = store.update(
+                job_id, token=active_token, progress=int(round(pct)), stage=stage
+            )
+        except (JobWriteRejectedError, JobWritePersistenceError):
+            raise
         except Exception:
             logger.warning("Progress update failed for job %s", job_id)
+            return
+        ensure_accepted(outcome, job_id, "progress")
 
     try:
-        _delivered = _execute(job_id, session_id, options, progress_cb=_progress)
-        store.update(
+        _delivered = _execute(
             job_id,
+            session_id,
+            options,
+            progress_cb=_progress,
+            assert_authority=_assert_authority,
+        )
+        completed = finish_job(
+            store,
+            job_id,
+            token=active_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             result=_delivered,
         )
-        logger.info("Mix job %s completed", job_id)
+        ensure_accepted(completed, job_id, "completion")
+        if completed.succeeded:
+            logger.info("Mix job %s completed", job_id)
     except Exception as exc:
         logger.exception("Mix job %s failed", job_id)
-        _mark_mix_failed(session_id)
-        store.update(
+        if isinstance(exc, JobWriteRejectedError):
+            authority_lost.set()
+        if not authority_lost.is_set():
+            _mark_mix_failed(session_id)
+        finish_job(
+            store,
             job_id,
+            token=active_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
     finally:
         stop.set()
 
 
-def _heartbeat_loop(store: Any, job_id: str, stop: threading.Event) -> None:
+def _heartbeat_loop(
+    store: Any,
+    job_id: str,
+    stop: threading.Event,
+    token: AuthorityToken,
+    authority_lost: threading.Event,
+) -> None:
     """Refresh the job lease until the job finishes.
 
     The lease is what lets a reader tell "still running" from "the worker
     died". Without it, an OOM kill during a mix looks identical to a slow mix.
+    Stops and signals ``authority_lost`` once the store rejects a heartbeat.
     """
-    interval = max(5, settings.job_lease_seconds // 3)
-    while not stop.wait(interval):
-        store.heartbeat(job_id)
+    keep_lease(store, job_id, stop, token=token, authority_lost=authority_lost)
 
 
 def _execute(
@@ -161,6 +241,7 @@ def _execute(
     options: MixJobOptions,
     *,
     progress_cb: Callable[[float, str], None] | None = None,
+    assert_authority: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Run the DSP chain on the gated pool, then upload the result.
 
@@ -169,6 +250,9 @@ def _execute(
     Future. Waiting on that Future is safe because a Starlette background task
     runs in its own threadpool, never in the (possibly single-worker) DSP
     pool -- otherwise the wait would deadlock against its own gate.
+
+    ``assert_authority`` is called immediately before each publication side
+    effect so a fenced worker cannot upload or register a result.
 
     Returns the deliverable payload (R2 key + download URL + analysis).
     """
@@ -199,7 +283,11 @@ def _execute(
     # the DSP's final checkpoint until the job flips to 100.
     if progress_cb is not None:
         progress_cb(99, "upload")
+    if assert_authority is not None:
+        assert_authority()
     delivered = _deliver(result, session_id)
+    if assert_authority is not None:
+        assert_authority()
     _record_mix_on_session(
         session_id,
         local_path=result.get("mix_path"),
@@ -321,6 +409,4 @@ def _mark_mix_failed(session_id: str) -> None:
         session.mix_status = "failed"
         save_sessions(sessions)
     except Exception:
-        logger.exception(
-            "Could not mark the mix failed on session %s", session_id
-        )
+        logger.exception("Could not mark the mix failed on session %s", session_id)

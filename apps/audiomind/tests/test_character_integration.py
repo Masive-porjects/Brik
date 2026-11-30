@@ -25,6 +25,7 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 import audiomind.processing.mix_engine as mix_engine
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
@@ -32,7 +33,9 @@ from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.processing.character import CHARACTER_DEFAULT_SEED
 from audiomind.processing.quality_checks import MAX_QC_RELAX_DB
 
-client = TestClient(app)
+# Mix mutations are authenticated after Phase 1; this module tests character
+# propagation, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _SR = 44100
 _STEM_SPECS = {
@@ -87,6 +90,7 @@ def _register_session(tmp_path: Path) -> str:
     _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path),
         original_filename=original_path.name,

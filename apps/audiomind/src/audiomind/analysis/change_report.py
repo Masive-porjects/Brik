@@ -139,9 +139,11 @@ def build_change_report(
             true_peak_delta_db=tp_delta,
             loudness_standard=LOUDNESS_STANDARD,
         )
-    except Exception as exc:  # noqa: BLE001 -- the report is the report
-        logger.warning("Change report could not be computed: %s", exc)
+    except Exception:  # noqa: BLE001 -- the report is the report
+        # The client reads ``message``: it must never carry ``str(exc)`` (paths,
+        # signed URLs, decoder internals). The real diagnostic is the log's.
+        logger.warning("Change report could not be computed", exc_info=True)
         return ChangeReport(
             status="error",
-            message=str(exc)[:200] or exc.__class__.__name__,
+            message="The change report could not be measured",
         )

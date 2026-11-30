@@ -19,8 +19,9 @@ Failure semantics (documented contract):
 - Per-track measurement/processing failures NEVER abort the album: the
   affected track is marked (null metrics + error in ``warnings``,
   ``within_tolerance=False``) and the remaining tracks are processed. The
-  original exception type is preserved in the warning (``IOError``,
-  ``InputQcError``, …) so callers can react without losing the reason.
+  warning is a stable string: the exception type and message go to the
+  server log and are never published (P0-3.4.8), so a path, a provider body
+  or a driver message cannot leak into the album report.
 - All statements in English; report-facing warning strings follow the
   existing Spanish (neutral Latin American) convention of the engine/mastering
   surfaces.
@@ -53,7 +54,7 @@ from audiomind.api.mastering import (
     _master_result_from_engine,
     _mastering_report_from_engine,
 )
-from audiomind.api.ownership import require_owner
+from audiomind.api.ownership import require_anonymous_operation, require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import (
@@ -75,7 +76,8 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, local_cleanup, storage
+from audiomind.services.scratch import ScratchManager
 from audiomind.session_store import save_sessions
 
 
@@ -388,6 +390,7 @@ async def negotiate_album_targets(
     req: AlbumNegotiateRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
     ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
+    _anon: None = Depends(require_anonymous_operation("album_negotiate")),
 ) -> AlbumNegotiationResult:
     """Measure per-track loudness/LRA and negotiate relative album targets.
 
@@ -533,6 +536,7 @@ async def process_album(
     req: AlbumProcessRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
     ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
+    _anon: None = Depends(require_anonymous_operation("album_process")),
 ) -> AlbumProcessResult:
     """Master a batch of sessions toward negotiated relative targets.
 
@@ -587,16 +591,18 @@ async def process_album(
                 source_path,
                 needs_mix,
             )
-        except Exception as e:
-            # Preserve the failure (type + message, e.g. IOError,
-            # InputQcError) and keep mastering the rest of the album.
+        except Exception:
+            # P0-3.4.8: the public album report must not carry exception
+            # text (paths, provider internals). The full diagnostic keeps
+            # going to the internal log; the client gets a stable warning.
+            logger.exception("Album track %s failed", sid)
             tracks.append(
                 AlbumProcessTrack(
                     session_id=sid,
                     original_filename=session.original_filename,
                     negotiated_target_lufs_db=target,
                     within_tolerance=False,
-                    warnings=[f"{type(e).__name__}: {e}"],
+                    warnings=["the track could not be processed"],
                     route=route,
                 )
             )
@@ -615,6 +621,30 @@ async def process_album(
         # needs its R2 pointer exactly like the single-track path. Failure is
         # never fatal — the local master stays valid on this container.
         await _persist_album_master_to_r2(session, session.mastered_path)
+        # After durable persistence (R2 upload + DB registration), the local
+        # file in outputs/ is considered temporary. Coordinate safe cleanup
+        # via the coordinator so that subsequent runs may clean the local copy
+        # without touching the proven R2 original or any deliverables.
+        #
+        # ``job()`` is a @contextmanager: it yields the ScratchExecution that
+        # carries ``mark_persisted``/``manager``.
+        try:
+            with ScratchManager.from_settings().job(session.session_id) as execution:
+                execution.mark_persisted()
+                local_cleanup.evaluate_and_clean(
+                    execution.manager,
+                    Path(session.mastered_path),
+                    execution=execution,
+                )
+        except Exception:  # noqa: BLE001 — cleanup is best-effort here
+            # The album master IS durable: a scratch/quota failure must not
+            # fail the track. The real reason stays in the log.
+            logger.warning(
+                "Local cleanup deferred code=BATCH_LOCAL_CLEANUP_DEFERRED "
+                "session=%s",
+                session.session_id,
+                exc_info=True,
+            )
 
         output_lufs = result.get("integrated_lufs")
         deviation = (

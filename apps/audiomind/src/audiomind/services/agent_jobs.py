@@ -37,7 +37,7 @@ from typing import Any
 
 from audiomind.analysis.analyzer import analyze_audio
 from audiomind.analysis.verdict import build_verdict
-from audiomind.config import settings
+from audiomind.api.errors import public_error_detail
 from audiomind.processing import agentic_loop, prompts
 from audiomind.processing.agentic_loop import (
     AgentState,
@@ -45,9 +45,20 @@ from audiomind.processing.agentic_loop import (
     DecisionRecord,
     ToolResult,
 )
-from audiomind.services import demo_guard, storage
-from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
+from audiomind.services import demo_guard, local_cleanup, storage
+from audiomind.services.job_store import (
+    AuthorityToken,
+    JobCreateResult,
+    JobStatus,
+    JobWriteRejectedError,
+    ensure_accepted,
+    finish_job,
+    get_job_store,
+    keep_lease,
+    start_job,
+)
 from audiomind.services.narrative import build_narrative
+from audiomind.services.scratch import ScratchManager
 
 logger = logging.getLogger(__name__)
 
@@ -80,36 +91,79 @@ def ensure_transport_available() -> None:
     agentic_loop.default_transport()
 
 
-def submit_agent_job(session_id: str, *, prompt: str | None = None) -> JobRecord:
-    """Register an agent job and return it in ``processing`` state.
+def submit_agent_job(
+    session_id: str,
+    *,
+    prompt: str | None = None,
+    owner_user_id: str | None = None,
+) -> JobCreateResult:
+    """Register an agent job and return its typed creation outcome.
 
     The caller is responsible for having validated the session and its audio
-    first; this function only records intent durably. ``prompt`` is stored as
-    job meta for observability -- the runner receives the value itself, so the
-    job never depends on reading it back.
+    first; this function only records intent through the durable store.
+    ``prompt`` is stored as job meta for observability -- the runner receives
+    the value itself, so the job never depends on reading it back.
+
+    The ``JobCreateResult`` is returned instead of a bare record so the API
+    layer can refuse to dispatch when the write was not durably confirmed
+    (``WRITE_FAILED``/``WRITE_UNKNOWN``) or is only process-local
+    (``CREATED_LOCAL``).
+
+    ``owner_user_id`` is the verified caller (``None`` when anonymous). It is
+    written as ``meta.user_id`` by the same ``create`` that makes the row, so
+    there is no window in which the job exists without its owner.
     """
     store = get_job_store()
-    record = store.create("agent", session_id=session_id, meta={"prompt": prompt})
-    logger.info("Agent job %s queued for session %s", record.job_id, session_id)
-    return record
+    meta: dict[str, Any] = {"prompt": prompt}
+    if owner_user_id:
+        meta["user_id"] = owner_user_id
+    result = store.create("agent", session_id=session_id, meta=meta)
+    if result.record is not None:
+        logger.info(
+            "Agent job %s queued for session %s (%s)",
+            result.record.job_id,
+            session_id,
+            result.status.value,
+        )
+    return result
 
 
-def submit_analyze_job(session_id: str) -> JobRecord:
+def submit_analyze_job(
+    session_id: str, *, owner_user_id: str | None = None
+) -> JobCreateResult:
     """Register the analysis job — the FIRST breakpoint of the decision layer.
 
     A distinct ``kind`` (``agent_analyze``) rather than a flavour of ``agent``:
     the poller reconciles two different things over the same session, and a
     reader that cannot tell "the diagnosis is ready" from "the master is ready"
     would report a finished file for a job that never produced one.
+
+    Returns the typed ``JobCreateResult`` for the same reason as
+    :func:`submit_agent_job`: only ``WRITE_CONFIRMED`` may dispatch.
+    ``owner_user_id`` is bound at creation, as in :func:`submit_agent_job`.
     """
     store = get_job_store()
-    record = store.create("agent_analyze", session_id=session_id)
-    logger.info("Analyze job %s queued for session %s", record.job_id, session_id)
-    return record
+    result = store.create(
+        "agent_analyze",
+        session_id=session_id,
+        meta={"user_id": owner_user_id} if owner_user_id else None,
+    )
+    if result.record is not None:
+        logger.info(
+            "Analyze job %s queued for session %s (%s)",
+            result.record.job_id,
+            session_id,
+            result.status.value,
+        )
+    return result
 
 
 def run_analyze_job(
-    job_id: str, session_id: str, *, transport: Any | None = None
+    job_id: str,
+    session_id: str,
+    *,
+    token: AuthorityToken,
+    transport: Any | None = None,
 ) -> None:
     """Execute an analysis job. Runs as the background task.
 
@@ -120,38 +174,76 @@ def run_analyze_job(
     This run is SHORT by design -- one LLM turn plus the verdict. No Demucs, no
     render, no master. The user is waiting to be asked a question, so the job
     that asks it must not cost minutes.
+
+    ``token`` is the creation authority; the token confirmed by ``start_job``
+    fences every later write and the final publication.
     """
     store = get_job_store()
+    started = start_job(
+        store, job_id, token=token, progress=_RUNNING_PROGRESS, stage=_ANALYZING_STAGE
+    )
+    if not started.succeeded or started.token is None:
+        return
+    active_token = started.token
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage=_ANALYZING_STAGE)
+    authority_lost = threading.Event()
+
+    def _assert_authority() -> None:
+        """Abort before any side effect if the lease was fenced away."""
+        if authority_lost.is_set():
+            raise JobWriteRejectedError(
+                f"Analyze job {job_id} lost authority before publication"
+            )
+
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop, active_token, authority_lost),
+        daemon=True,
     )
     heartbeat.start()
 
     try:
-        state = _execute_analyze(session_id, job_id=job_id, transport=transport)
-        store.update(
+        _assert_authority()
+        state = _execute_analyze(
+            session_id,
+            job_id=job_id,
+            transport=transport,
+            assert_authority=_assert_authority,
+        )
+        _assert_authority()
+        completed = finish_job(
+            store,
             job_id,
+            token=active_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             stage="done",
             result=build_analyze_result(state, {"mix": None, "master": None}),
         )
-        logger.info("Analyze job %s completed", job_id)
+        ensure_accepted(completed, job_id, "completion")
+        if completed.succeeded:
+            logger.info("Analyze job %s completed", job_id)
     except Exception as exc:  # noqa: BLE001 -- the job record is the report
         logger.exception("Analyze job %s failed", job_id)
-        store.update(
+        if isinstance(exc, JobWriteRejectedError):
+            authority_lost.set()
+        finish_job(
+            store,
             job_id,
+            token=active_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
     finally:
         stop.set()
 
 
 def _execute_analyze(
-    session_id: str, *, job_id: str, transport: Any | None
+    session_id: str,
+    *,
+    job_id: str,
+    transport: Any | None,
+    assert_authority: Callable[[], None] | None = None,
 ) -> AgentState:
     """Diagnose only: measure, build the verdict, persist it, one LLM turn.
 
@@ -168,7 +260,8 @@ def _execute_analyze(
        here is what is missing".
 
     The verdict is persisted on the session before the model speaks, so the user
-    keeps it even if the LLM turn fails afterwards.
+    keeps it even if the LLM turn fails afterwards. ``assert_authority`` guards
+    that session write against a worker that lost fencing mid-run.
     """
     input_path = _original_path(session_id)
     captured: dict[str, AgentState] = {}
@@ -203,6 +296,8 @@ def _execute_analyze(
             )
         )
 
+        if assert_authority is not None:
+            assert_authority()
         if session is not None:
             session.analysis = analysis
             session.verdict = verdict
@@ -268,9 +363,7 @@ def _diagnosis_transcript(state: AgentState) -> list[dict[str, Any]]:
     measurements -- so the model sees what it would see in a full run and its
     prose does not disagree with the verdict the user is reading.
     """
-    measurements = (
-        state.analysis.model_dump(mode="json") if state.analysis else {}
-    )
+    measurements = state.analysis.model_dump(mode="json") if state.analysis else {}
     return [
         {
             "role": "user",
@@ -323,9 +416,7 @@ def build_analyze_result(
     return {
         "session_id": state.session_id,
         "diagnosis": state.diagnosis,
-        "verdict": (
-            state.verdict.model_dump(mode="json") if state.verdict else None
-        ),
+        "verdict": (state.verdict.model_dump(mode="json") if state.verdict else None),
         "decision": {
             "requested": state.decision.requested,
             "applied": applied,
@@ -340,7 +431,7 @@ def build_analyze_result(
                 "tool": result.tool,
                 "ok": result.ok,
                 "detail": result.detail,
-                "payload": result.payload,
+                "payload": _public_tool_payload(result.payload),
                 "error": result.error,
             }
             for result in state.tool_log
@@ -355,6 +446,7 @@ def run_agent_job(
     prompt: str | None = None,
     decision: Decision = "auto",
     *,
+    token: AuthorityToken,
     transport: Any | None = None,
 ) -> None:
     """Execute a submitted agent job. Runs as the background task.
@@ -371,18 +463,45 @@ def run_agent_job(
     ``transport`` is injectable so tests can drive the whole HTTP surface with
     no network call. When omitted the loop builds the real one from
     ``LLM_PROVIDER``.
+
+    ``token`` is the creation authority; the token confirmed by ``start_job``
+    fences every update, heartbeat, publication and final write.
     """
     store = get_job_store()
+    started = start_job(
+        store, job_id, token=token, progress=_RUNNING_PROGRESS, stage=_RUNNING_STAGE
+    )
+    if not started.succeeded or started.token is None:
+        return
+    active_token = started.token
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage=_RUNNING_STAGE)
+    authority_lost = threading.Event()
+
+    def _assert_authority() -> None:
+        """Abort before any side effect if the lease was fenced away."""
+        if authority_lost.is_set():
+            raise JobWriteRejectedError(
+                f"Agent job {job_id} lost authority before publication"
+            )
+
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop, active_token, authority_lost),
+        daemon=True,
     )
     heartbeat.start()
 
     try:
+
         def publish_stems(stem_names: list[str]) -> None:
-            store.update(job_id, result={"stem_names": stem_names})
+            _assert_authority()
+            ensure_accepted(
+                store.update(
+                    job_id, token=active_token, result={"stem_names": stem_names}
+                ),
+                job_id,
+                "stem names",
+            )
 
         state = _execute(
             session_id,
@@ -392,23 +511,35 @@ def run_agent_job(
             transport=transport,
             on_stems_completed=publish_stems,
         )
+        _assert_authority()
         _remember_treatment(state)
+        _assert_authority()
         result = build_agent_result(state, _deliver(state))
+        _assert_authority()
         result["change_report"] = _change_report_block(state)
-        store.update(
+        _assert_authority()
+        completed = finish_job(
+            store,
             job_id,
+            token=active_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             stage="done",
             result=result,
         )
-        logger.info("Agent job %s completed", job_id)
+        ensure_accepted(completed, job_id, "completion")
+        if completed.succeeded:
+            logger.info("Agent job %s completed", job_id)
     except Exception as exc:  # noqa: BLE001 -- the job record is the report
         logger.exception("Agent job %s failed", job_id)
-        store.update(
+        if isinstance(exc, JobWriteRejectedError):
+            authority_lost.set()
+        finish_job(
+            store,
             job_id,
+            token=active_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
     finally:
         stop.set()
@@ -496,18 +627,23 @@ def _original_path(session_id: str) -> str:
     return str(session.original_path)
 
 
-def _heartbeat_loop(store: Any, job_id: str, stop: threading.Event) -> None:
+def _heartbeat_loop(
+    store: Any,
+    job_id: str,
+    stop: threading.Event,
+    token: AuthorityToken,
+    authority_lost: threading.Event,
+) -> None:
     """Refresh the job lease until the job finishes.
 
     The lease is what lets a reader tell "still running" from "the worker died".
     Without it an OOM kill mid-loop looks identical to a slow loop.
 
     Twin of ``mix_jobs._heartbeat_loop``: kept local rather than imported so the
-    two services stay independent.
+    two services stay independent. Stops and signals ``authority_lost`` once the
+    store rejects the heartbeat.
     """
-    interval = max(5, settings.job_lease_seconds // 3)
-    while not stop.wait(interval):
-        store.heartbeat(job_id)
+    keep_lease(store, job_id, stop, token=token, authority_lost=authority_lost)
 
 
 def build_agent_result(
@@ -554,7 +690,7 @@ def build_agent_result(
                 "tool": result.tool,
                 "ok": result.ok,
                 "detail": result.detail,
-                "payload": result.payload,
+                "payload": _public_tool_payload(result.payload),
                 "error": result.error,
             }
             for result in state.tool_log
@@ -569,13 +705,33 @@ def build_agent_result(
 #: avoids by dropping ``mix_path``.
 _MASTER_LOCATION_KEYS = frozenset({"master_path", "source_path", "active_master_path"})
 
+#: Any tool payload may name a location too (``input_path``, ``mix_path``,
+#: ``stems_dir``). ``tools_executed`` is client-facing, so those keys are
+#: projected out there; the model transcript keeps the working values.
+_TOOL_LOCATION_KEYS = frozenset(
+    {
+        "source_path",
+        "master_path",
+        "active_master_path",
+        "stems_dir",
+        "input_path",
+        "mix_path",
+        "file_path",
+    }
+)
+
+
+def _public_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """A tool payload without the internal locations it may carry."""
+    return {
+        key: value for key, value in payload.items() if key not in _TOOL_LOCATION_KEYS
+    }
+
 
 def _master_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     """The measured numbers from a master payload, without its locations."""
     return {
-        key: value
-        for key, value in payload.items()
-        if key not in _MASTER_LOCATION_KEYS
+        key: value for key, value in payload.items() if key not in _MASTER_LOCATION_KEYS
     }
 
 
@@ -635,6 +791,27 @@ def _remember_treatment(state: AgentState) -> None:
             state.session_id,
             exc,
         )
+        return
+
+    # Local cleanup is a SEPARATE, best-effort step: a scratch/quota failure
+    # must never be reported as a persistence failure, and the durable
+    # originals/generated files are already registered at this point.
+    #
+    # ``job()`` is a @contextmanager: it yields the ScratchExecution that
+    # carries ``mark_persisted``/``manager``.
+    try:
+        with ScratchManager.from_settings().job(session.session_id) as execution:
+            execution.mark_persisted()
+            _cleanup_authorized_local(execution, session.mastered_path)
+            # Also protect the mix path if it exists and is different from master
+            if session.mix_path and session.mix_path != session.mastered_path:
+                _cleanup_authorized_local(execution, session.mix_path)
+    except Exception:  # noqa: BLE001 — cleanup never fails a finished run
+        logger.warning(
+            "Local cleanup deferred code=AGENT_LOCAL_CLEANUP_DEFERRED session=%s",
+            state.session_id,
+            exc_info=True,
+        )
 
 
 def _deliver(state: AgentState) -> dict[str, dict[str, Any] | None]:
@@ -664,9 +841,7 @@ def _upload(
 
     path = Path(local_path)
     if not path.exists():
-        logger.warning(
-            "Agent %s output vanished before upload: %s", kind, local_path
-        )
+        logger.warning("Agent %s output vanished before upload: %s", kind, local_path)
         return None
 
     prefix = "mixes" if kind == "mix" else "masters"
@@ -766,9 +941,7 @@ def _change_report_block(state: AgentState) -> dict[str, Any]:
                 json.dump(payload, fh)
             key = storage.build_key("reports", state.session_id, "change-report.json")
             storage.upload_file(tmp_name, key, content_type="application/json")
-            block.update(
-                r2_key=key, url=storage.presigned_url(key), durable=True
-            )
+            block.update(r2_key=key, url=storage.presigned_url(key), durable=True)
         except storage.StorageError as exc:
             logger.warning(
                 "R2 unavailable for the agent %s change report (%s); the "
@@ -786,3 +959,24 @@ def _change_report_block(state: AgentState) -> dict[str, Any]:
                     os.unlink(tmp_name)
 
     return block
+
+
+def _cleanup_authorized_local(execution: Any, local_path: str | None) -> None:
+    """Run evaluate_and_clean for one local path if it is authorized.
+
+    Delegates to ``evaluate_and_clean`` with the execution object yielded by
+    ``ScratchManager.job()`` — the real manager exposes no ``get_execution``,
+    so the coordinator must receive the execution itself. When ``local_path``
+    is ``None``, empty, or the path does not exist, the call is a no-op (the
+    coordinator's 9 conditions protect conservative paths).
+    """
+    if not local_path:
+        return
+    path = Path(local_path)
+    if not path.exists():
+        return
+    local_cleanup.evaluate_and_clean(
+        execution.manager,
+        path,
+        execution=execution,
+    )

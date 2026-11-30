@@ -26,13 +26,16 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 import audiomind.processing.mix_engine as mix_engine
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.processing.mix_preview import PREVIEW_SECONDS, find_densest_window
 
-client = TestClient(app)
+# Mix-preview mutations are authenticated after Phase 1; this module tests the
+# preview contract, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _SR = 44100
 _STEM_SPECS = {
@@ -80,6 +83,7 @@ def _register_session(tmp_path: Path, samples: np.ndarray) -> str:
     sf.write(str(original_path), blocks, _SR)
     sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path),
         original_filename=original_path.name,
@@ -188,6 +192,7 @@ class TestMixPreviewRoute:
         session_id = str(uuid.uuid4())
         sessions[session_id] = SessionData(
             session_id=session_id,
+            owner_id=DEV_USER_ID,
             status=ProcessingStatus.UPLOADED,
             original_path=None,
         )

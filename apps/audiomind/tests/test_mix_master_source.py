@@ -32,6 +32,8 @@ from fastapi.testclient import TestClient
 
 import audiomind.api.mastering as mastering_mod
 import audiomind.processing.mix_engine as mix_engine
+from audiomind.api.auth import DEV_USER_ID
+from audiomind.api.errors import public_error_detail
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
@@ -43,7 +45,9 @@ from audiomind.models.audio import (
 )
 from audiomind.services import storage
 
-client = TestClient(app)
+# Mix/master mutations are authenticated after Phase 1; this module tests source
+# routing, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _SR = 44100
 # Per-stem fixtures for the mix: differing lengths force the pad path.
@@ -140,6 +144,7 @@ def _register_session(tmp_path: Path, session_id: str | None = None) -> str:
     _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[sid] = SessionData(
         session_id=sid,
+        owner_id=DEV_USER_ID,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path),
         original_filename=original_path.name,
@@ -211,7 +216,7 @@ class TestMixStatusTransitions:
         resp = client.post(f"/api/session/{session_id}/mix")
 
         assert resp.status_code == 500
-        assert "Mix failed" in resp.json()["detail"]
+        assert resp.json()["detail"] == public_error_detail()
         session = sessions[session_id]
         assert session.mix_status == "failed"
         # The last SUCCESSFUL mix survives verbatim (still on disk, still
@@ -228,7 +233,9 @@ class TestMixStatusTransitions:
     def test_rejected_request_does_not_touch_the_state(self, tmp_path):
         """A guard rejection (no audio) is not a failed mix."""
         session_id = str(uuid.uuid4())
-        sessions[session_id] = SessionData(session_id=session_id)
+        sessions[session_id] = SessionData(
+            session_id=session_id, owner_id=DEV_USER_ID
+        )
 
         resp = client.post(f"/api/session/{session_id}/mix")
 

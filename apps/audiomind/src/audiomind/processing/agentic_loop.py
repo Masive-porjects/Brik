@@ -457,7 +457,8 @@ def _analyze_original_audio(
     try:
         state.analysis = analyze_audio(args.file_path)
     except Exception as exc:  # noqa: BLE001 — el envelope absorbe el fallo
-        return ToolResult.fail("analyze_original_audio", f"análisis falló: {exc}")
+        log.warning("analyze_original_audio failed: %s", exc)
+        return ToolResult.fail("analyze_original_audio", "análisis falló")
 
     a = state.analysis
     return ToolResult(
@@ -499,8 +500,7 @@ def _trigger_stem_separation(
         # manifiesto no matchearía y la caché se perdería en silencio.
         return ToolResult.fail(
             "trigger_stem_separation",
-            "file_path debe ser el input de la sesión "
-            f"({state.input_path}), porque build_mix sólo separa ese archivo.",
+            "file_path debe ser el input de la sesión, porque build_mix sólo separa ese archivo.",
         )
 
     try:
@@ -509,7 +509,8 @@ def _trigger_stem_separation(
         elapsed = time.perf_counter() - started
         state.stems = {name: str(p) for name, p in result["stems"].items()}
     except Exception as exc:  # noqa: BLE001
-        return ToolResult.fail("trigger_stem_separation", f"separación falló: {exc}")
+        log.warning("trigger_stem_separation failed: %s", exc)
+        return ToolResult.fail("trigger_stem_separation", "separación falló")
 
     cache_hit = bool(result.get("cache_hit"))
     log.info(
@@ -528,10 +529,12 @@ def _trigger_stem_separation(
     return ToolResult(
         ok=True,
         tool="trigger_stem_separation",
-        detail=f"4 stems listos en {state.stems_dir} ({elapsed:.2f}s).",
+        detail=f"4 stems listos ({elapsed:.2f}s).",
         payload={
-            "stems": state.stems,
-            "stems_dir": str(state.stems_dir),
+            # Names only: the payload reaches the public job result and the
+            # model transcript. The absolute directory stays in state.stems/
+            # state.stems_dir, which is internal metadata.
+            "stems": sorted(state.stems),
             "seconds": round(elapsed, 2),
             "demucs_ran": not cache_hit,
         },
@@ -562,7 +565,8 @@ def _render_mix(state: AgentState, args: RenderMixArgs) -> ToolResult:
         )
         render_seconds = time.perf_counter() - started
     except Exception as exc:  # noqa: BLE001
-        return ToolResult.fail("render_mix", f"render falló: {exc}")
+        log.warning("render_mix failed: %s", exc)
+        return ToolResult.fail("render_mix", "render falló")
 
     state.pending_settings = None
     state.iteration += 1
@@ -664,7 +668,8 @@ def _search_knowledge(state: AgentState, args: SearchKnowledgeArgs) -> ToolResul
     try:
         chunks = state.rag(args.query, args.k)
     except Exception as exc:  # noqa: BLE001 — el RAG caído no corta el bucle
-        return ToolResult.fail("search_knowledge", f"consulta al RAG falló: {exc}")
+        log.warning("search_knowledge failed: %s", exc)
+        return ToolResult.fail("search_knowledge", "consulta al RAG falló")
 
     citations = [c.get("citation", "") for c in chunks if c.get("citation")]
     return ToolResult(
@@ -865,7 +870,7 @@ def _send_to_master(state: AgentState, args: SendToMasterArgs) -> ToolResult:
         return ToolResult.fail("send_to_master", "no hay audio fuente disponible.")
     if not Path(source_path).is_file():
         return ToolResult.fail(
-            "send_to_master", f"el audio fuente no existe: {source_path}"
+            "send_to_master", "el audio fuente no existe."
         )
 
     params = map_intent_to_mastering(state.intent)
@@ -897,7 +902,8 @@ def _send_to_master(state: AgentState, args: SendToMasterArgs) -> ToolResult:
         )
         elapsed = time.perf_counter() - started
     except Exception as exc:  # noqa: BLE001 — el envelope absorbe el fallo
-        return ToolResult.fail("send_to_master", f"mastering falló: {exc}")
+        log.warning("send_to_master failed: %s", exc)
+        return ToolResult.fail("send_to_master", "mastering falló")
 
     written = str(result.get("output_path") or output_path)
     crest = result.get("crest_factor_db")
@@ -912,8 +918,9 @@ def _send_to_master(state: AgentState, args: SendToMasterArgs) -> ToolResult:
 
     payload: dict[str, Any] = {
         "source": args.source,
-        "source_path": source_path,
-        "master_path": written,
+        # No ``source_path``/``master_path``: the payload reaches the public
+        # job result and the model transcript. The absolute locations stay in
+        # ``state.master_path``/``state.master_args``, which are internal.
         "attempt": attempt,
         "target_lufs_db": params.target_lufs_db,
         "output_bit_depth": result.get("output_bit_depth"),
@@ -936,21 +943,18 @@ def _send_to_master(state: AgentState, args: SendToMasterArgs) -> ToolResult:
     }
 
     state.master_runs = attempt
-    if reverted:
-        payload["active_master_path"] = (state.master_payload or {}).get("master_path")
-    else:
+    if not reverted:
         state.master_path = written
         state.master_payload = payload
         state.master_args = dumped
-        payload["active_master_path"] = written
 
     log.info("[TIMING] send_to_master %.2fs -> %s", elapsed, written)
 
-    detail = f"Master listo en {written} ({elapsed:.2f}s)."
+    detail = f"Master listo ({elapsed:.2f}s)."
     if reverted:
         detail = (
             f"Corrección revertida: {payload['revert_reason']}. "
-            f"El máster vigente sigue siendo {payload['active_master_path']}."
+            "El máster vigente sigue siendo el anterior."
         )
     elif squashed:
         detail += " El crest quedó aplastado respecto de la entrada."
@@ -1035,7 +1039,8 @@ def _dispatch(
     try:
         args = model.model_validate(raw_args)
     except Exception as exc:  # noqa: BLE001
-        return ToolResult.fail(tool, f"argumentos inválidos: {exc}")
+        log.warning("tool %s received invalid arguments: %s", tool, exc)
+        return ToolResult.fail(tool, "argumentos inválidos")
 
     return TOOL_IMPLS[tool](state, args)
 
@@ -1271,7 +1276,7 @@ def phase2_separate(
         {
             "role": "user",
             "text": (
-                f"Separación lista: {result.payload['stems_dir']}. "
+                f"Separación lista: {len(state.stems)} stems. "
                 "Ahora dirigí el bucle de mezcla."
             ),
         }

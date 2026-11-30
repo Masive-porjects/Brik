@@ -43,6 +43,7 @@ autosave path.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -51,6 +52,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from audiomind.api.auth import UserContext, get_user_context
+from audiomind.api.errors import job_creation_unavailable, public_error_detail
 from audiomind.models.project_document import ProjectDocument, default_document
 from audiomind.services import storage, supabase_client
 from audiomind.services.compile_project import (
@@ -58,6 +60,7 @@ from audiomind.services.compile_project import (
     compile,
     load_inputs,
 )
+from audiomind.services.job_store import JobCreateStatus
 from audiomind.services.project_jobs import (
     run_project_master_job,
     run_project_mix_job,
@@ -67,6 +70,8 @@ from audiomind.services.project_jobs import (
 from audiomind.services.separate_jobs import submit_separate_job
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+logger = logging.getLogger(__name__)
 
 AssetKind = Literal["original", "stem", "master"]
 
@@ -111,13 +116,13 @@ def _client_for(ctx: UserContext) -> Any:
     document, and there is nowhere to persist it without Supabase. Local dev
     and the test suite inject a fake through ``get_supabase_client``.
     """
-    client = supabase_client.get_supabase_client(ctx.token)
+    client = supabase_client.get_user_supabase_client(ctx.token)
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Supabase no está configurado; no se puede guardar el "
-                "proyecto. Configurá AUDIOMIND_SUPABASE_URL y la service key."
+                "No se pudo iniciar un cliente de Supabase con la "
+                "credencial del usuario. No se puede guardar el proyecto."
             ),
         )
     return client
@@ -325,9 +330,7 @@ def _asset_out(row: dict[str, Any]) -> AssetOut:
     )
 
 
-def _get_owned_project(
-    client: Any, project_id: str, user_id: str
-) -> dict[str, Any]:
+def _get_owned_project(client: Any, project_id: str, user_id: str) -> dict[str, Any]:
     """Fetch a project the caller owns, or 404.
 
     Filtering by ``user_id`` makes "not yours" and "does not exist" the same
@@ -431,12 +434,7 @@ async def list_projects(
 ) -> list[ProjectOut]:
     """List the caller's projects, most recently updated first."""
     client = _client_for(ctx)
-    resp = (
-        client.table("projects")
-        .select("*")
-        .eq("user_id", ctx.user_id)
-        .execute()
-    )
+    resp = client.table("projects").select("*").eq("user_id", ctx.user_id).execute()
     rows = _data(resp)
     rows.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
     return [_project_out(row) for row in rows]
@@ -509,9 +507,13 @@ async def presign_asset(
             expires_in=_PRESIGN_EXPIRES_SECONDS,
         )
     except storage.StorageError as exc:
+        # The storage error can carry the bucket, the endpoint and the
+        # provider's own text. Log it; tell the client only that the link
+        # could not be minted.
+        logger.warning("No se pudo firmar la subida de %s", r2_key, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"No se pudo generar el enlace de subida: {exc}",
+            detail="No se pudo generar el enlace de subida. Intenta de nuevo.",
         ) from exc
 
     return PresignOut(
@@ -627,9 +629,10 @@ async def download_asset(
     try:
         url = storage.presigned_url(r2_key, expires_in=_DOWNLOAD_EXPIRES_SECONDS)
     except storage.StorageError as exc:
+        logger.warning("No se pudo firmar la descarga de %s", r2_key, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"No se pudo generar el enlace de descarga: {exc}",
+            detail="No se pudo generar el enlace de descarga. Intenta de nuevo.",
         ) from exc
 
     return AssetDownloadOut(
@@ -685,8 +688,21 @@ async def separate_stems(
         model=payload.model,
         background_tasks=background_tasks,
     )
+    if not outcome.reused:
+        created = outcome.creation
+        # Fail close: only a durably confirmed creation is answered with a job
+        # id. WRITE_FAILED and WRITE_UNKNOWN never dispatched the worker, and
+        # CREATED_LOCAL is only process-local, so none of them may look like a
+        # job the client can poll.
+        if (
+            created is None
+            or created.status is not JobCreateStatus.WRITE_CONFIRMED
+            or created.record is None
+            or outcome.job_id is None
+        ):
+            raise job_creation_unavailable(created, kind="separate")
     return SeparateSubmitOut(
-        job_id=outcome.job_id,
+        job_id=outcome.job_id or "",
         project_id=project_id,
         asset_id=payload.asset_id,
         status=outcome.status,
@@ -748,9 +764,7 @@ async def upsert_state(
         "updated_at": _now_iso(),
     }
     resp = (
-        client.table("project_states")
-        .upsert(row, on_conflict="project_id")
-        .execute()
+        client.table("project_states").upsert(row, on_conflict="project_id").execute()
     )
     rows = _data(resp)
     if not rows:
@@ -837,8 +851,7 @@ async def put_document(
     conflict = HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=(
-            "El documento fue modificado en otro lugar; recarga y vuelve a "
-            "intentarlo."
+            "El documento fue modificado en otro lugar; recarga y vuelve a intentarlo."
         ),
     )
 
@@ -934,6 +947,7 @@ async def delete_document(
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+
 @router.post(
     "/{project_id}/jobs/mix",
     response_model=ProjectJobSubmitOut,
@@ -970,18 +984,31 @@ async def project_mix_job(
     plan = compile(doc, state)
     asset_id = payload.asset_id if payload else None
     try:
-        record = submit_project_mix_job(
+        created = submit_project_mix_job(
             project_id, ctx.user_id, asset_id, client, plan
         )
     except ValueError as exc:
+        logger.info("Project mix job rejected: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail=public_error_detail(),
         ) from exc
+    # Fail close: the worker may only be enqueued for a durably confirmed
+    # write. WRITE_FAILED/WRITE_UNKNOWN and the process-local CREATED_LOCAL
+    # never dispatched anything, so answering 202 with a job id would hand the
+    # client a promise the store cannot keep.
+    if created.status is not JobCreateStatus.WRITE_CONFIRMED or created.record is None:
+        raise job_creation_unavailable(created, kind="project_mix")
+    record = created.record
+    token = created.token
+    if token is None or token.job_id != record.job_id:
+        raise job_creation_unavailable(created, kind="project_mix")
     resolved_asset = (
         record.meta.get("asset_id") if isinstance(record.meta, dict) else None
     )
-    background_tasks.add_task(run_project_mix_job, record.job_id)
+    # Same authority chain as the other workers: the dispatcher hands the
+    # creation-issued token to the worker, which validates it with start_job.
+    background_tasks.add_task(run_project_mix_job, record.job_id, token=token)
     return ProjectJobSubmitOut(
         job_id=record.job_id,
         project_id=project_id,
@@ -1022,18 +1049,27 @@ async def project_master_job(
     plan = compile(doc, state)
     asset_id = payload.asset_id if payload else None
     try:
-        record = submit_project_master_job(
+        created = submit_project_master_job(
             project_id, ctx.user_id, asset_id, client, plan
         )
     except ValueError as exc:
+        logger.info("Project master job rejected: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail=public_error_detail(),
         ) from exc
+    # Same fail-close gate as the mix endpoint: no dispatch, no job id and no
+    # 202 unless the durable store confirmed the write.
+    if created.status is not JobCreateStatus.WRITE_CONFIRMED or created.record is None:
+        raise job_creation_unavailable(created, kind="project_master")
+    record = created.record
+    token = created.token
+    if token is None or token.job_id != record.job_id:
+        raise job_creation_unavailable(created, kind="project_master")
     resolved_asset = (
         record.meta.get("asset_id") if isinstance(record.meta, dict) else None
     )
-    background_tasks.add_task(run_project_master_job, record.job_id)
+    background_tasks.add_task(run_project_master_job, record.job_id, token=token)
     return ProjectJobSubmitOut(
         job_id=record.job_id,
         project_id=project_id,

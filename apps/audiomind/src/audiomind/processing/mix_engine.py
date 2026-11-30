@@ -557,6 +557,7 @@ def build_mix(
     character: str | None = None,
     character_seed: int | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run the per-stem routing pipeline for a session.
 
@@ -703,6 +704,9 @@ def build_mix(
             ``dimension``, ``dynamics``, ``emphasis``, ``bus``). The callback
             is best-effort UI feedback: it is never allowed to raise into the
             DSP, and ``None`` (default) keeps the exact previous behaviour.
+        output_dir: Optional per-run output root for stems, mixes, versions and
+            creative variants. ``None`` preserves the existing
+            ``settings.output_dir`` behavior.
 
     Returns:
         ``{
@@ -817,7 +821,13 @@ def build_mix(
             f"unknown character profile {character!r}; known: {CHARACTER_PROFILE!r}"
         )
 
-    stems_dir = settings.output_dir / session_id / "stems"
+    output_root = (
+        Path(output_dir).expanduser().resolve()
+        if output_dir is not None
+        else settings.output_dir
+    )
+    output_root.mkdir(parents=True, exist_ok=True)
+    stems_dir = output_root / session_id / "stems"
     split_result = split_audio(input_path, output_dir=stems_dir)
     stems = split_result["stems"]
 
@@ -1197,7 +1207,7 @@ def build_mix(
         bus, target_sr, pan_info=pan_report, budget=character_qc_budget
     )
 
-    mix_path = (settings.output_dir / f"{session_id}_mix.wav").resolve()
+    mix_path = (output_root / f"{session_id}_mix.wav").resolve()
     write_output(bus, mix_path, target_sr, bit_depth=24)
 
     _report(90, "bus")
@@ -1225,7 +1235,7 @@ def build_mix(
                     version_bus, target_sr, bpm_used, bus_profile
                 )
             version_path = (
-                settings.output_dir / f"{session_id}_mix_{version_name}.wav"
+                output_root / f"{session_id}_mix_{version_name}.wav"
             ).resolve()
             write_output(version_bus, version_path, target_sr, bit_depth=24)
             version_outputs[version_name] = {
@@ -1331,7 +1341,7 @@ def build_mix(
             index: int, attempt_seed: int, bus: np.ndarray,
         ) -> str:
             path = (
-                settings.output_dir / f"{session_id}_mix_creative_{index}.wav"
+                output_root / f"{session_id}_mix_creative_{index}.wav"
             ).resolve()
             write_output(bus, path, target_sr, bit_depth=24)
             return str(path)

@@ -4,7 +4,6 @@ import logging
 import shutil
 import time
 import urllib.parse
-import urllib.request
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +16,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from audiomind.api.errors import public_error_detail
 from audiomind.api.license import require_license
+from audiomind.api.ownership import require_anonymous_operation, require_session_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
@@ -42,6 +43,7 @@ from audiomind.models.audio import (
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.processing.validation import validate_master
 from audiomind.services import demo_guard, storage
+from audiomind.services.safe_fetch import UnsafeURLError, fetch_bytes
 from audiomind.session_store import save_sessions
 
 
@@ -184,10 +186,14 @@ def _prerender_single_preset(
                 pass
 
         entry["status"] = "completed"
-    except Exception as e:
+    except Exception:
         entry["status"] = "error"
-        entry["error"] = str(e)
+        # P0-3.4.8: the per-preset entry is session state surfaced through
+        # the API, so it carries the generic public detail. The full
+        # diagnostic goes to the internal log only.
+        entry["error"] = public_error_detail()
         entry["progress"] = 0.0
+        logger.exception("Mastering failed for session %s", session_id)
 
 
 def _prerender_all_presets(
@@ -471,8 +477,8 @@ async def _resolve_master_file(
             status_code=404,
             detail=(
                 f"The {label} of session {session.session_id} is not recoverable: "
-                f"its local file is missing and the R2 key {key!r} could not be "
-                f"downloaded ({exc}). Re-run POST /session/{{id}}/process."
+                "its local file is missing and the durable copy could not be "
+                "retrieved. Re-run POST /session/{id}/process."
             ),
         ) from exc
 
@@ -489,8 +495,8 @@ async def _resolve_master_file(
             status_code=404,
             detail=(
                 f"The {label} of session {session.session_id} is not recoverable: "
-                f"its local file is missing and the R2 key {key!r} holds an empty "
-                "object. Re-run POST /session/{id}/process."
+                "its local file is missing and the durable copy is empty. "
+                "Re-run POST /session/{id}/process."
             ),
         )
 
@@ -828,9 +834,10 @@ async def _process_preset_on_demand(
             # Request rejection, not a processing failure: the session
             # keeps its current state (mirrors the legacy path).
             raise HTTPException(status_code=422, detail=str(e)) from e
+        logger.exception("Mastering failed (preset %s) for session %s", preset_id, session_id)
         session.status = ProcessingStatus.ERROR
-        session.error = f"Processing failed: {str(e)}"
-        raise HTTPException(status_code=500, detail=session.error) from e
+        session.error = public_error_detail()
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     # The job ran in a worker thread, so the durable R2 pointer is written
     # here, from async context. The preset entry and ``mastered_path`` share
@@ -957,11 +964,14 @@ def _run_preset_job(
         from audiomind.processing.engine import InputQcError
 
         if not isinstance(e, InputQcError):
+            logger.exception(
+                "Mastering failed (preset %s) for session %s", preset_id, session_id
+            )
             entry.status = "error"
-            entry.error = str(e)
+            entry.error = public_error_detail()
             entry.progress = 0.0
             session.status = ProcessingStatus.ERROR
-            session.error = f"Processing failed: {str(e)}"
+            session.error = public_error_detail()
         raise
 
     demo_guard.touch(session_id)
@@ -986,6 +996,8 @@ async def process_session(
         ),
     ),
     _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_process")),
 ) -> SessionData:
     """Process a session with the given mastering parameters.
 
@@ -1049,9 +1061,10 @@ async def process_session(
                 _dsp_executor, analyze_audio, master_input.input_path
             )
         except Exception as e:
+            logger.exception("Analysis failed for session %s", session_id)
             session.status = ProcessingStatus.ERROR
-            session.error = f"Analysis failed: {str(e)}"
-            raise HTTPException(status_code=500, detail=session.error) from e
+            session.error = public_error_detail()
+            raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     output_path = settings.output_dir / f"{session_id}_mastered.wav"
     output_path = output_path.resolve()
@@ -1186,9 +1199,10 @@ async def process_session(
             )
             selected_analysis = session.analysis
         except Exception as e:
+            logger.exception("Analysis failed for session %s", session_id)
             session.status = ProcessingStatus.ERROR
-            session.error = f"Analysis failed: {str(e)}"
-            raise HTTPException(status_code=500, detail=session.error) from e
+            session.error = public_error_detail()
+            raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     # Process
     session.status = ProcessingStatus.PROCESSING
@@ -1268,9 +1282,10 @@ async def process_session(
             # the client gets a 422 with the strict-mode reason. The
             # generic 500 below stays for real DSP failures.
             raise HTTPException(status_code=422, detail=str(e)) from e
+        logger.exception("Processing failed for session %s", session_id)
         session.status = ProcessingStatus.ERROR
-        session.error = f"Processing failed: {str(e)}"
-        raise HTTPException(status_code=500, detail=session.error) from e
+        session.error = public_error_detail()
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     demo_guard.touch(session_id)
     save_sessions(sessions)
@@ -1285,7 +1300,12 @@ async def process_session(
 
 
 @router.post("/session/{session_id}/prerender")
-async def trigger_prerender(session_id: str, _: object = Depends(require_license)) -> dict[str, Any]:
+async def trigger_prerender(
+    session_id: str,
+    _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_prerender")),
+) -> dict[str, Any]:
     """Trigger background pre-rendering of all presets for this session.
 
     Launches 8 parallel DSP jobs (one per preset). Each preset's result
@@ -1321,7 +1341,8 @@ async def trigger_prerender(session_id: str, _: object = Depends(require_license
                 _dsp_executor, analyze_audio, session.original_path
             )
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}") from e
+            logger.exception("Analysis failed for session %s (prerender)", session_id)
+            raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     # Launch pre-render in background (non-blocking)
     _prerender_all_presets(
@@ -1340,7 +1361,10 @@ async def trigger_prerender(session_id: str, _: object = Depends(require_license
 
 
 @router.get("/session/{session_id}/prerender/status")
-async def prerender_status(session_id: str) -> dict[str, Any]:
+async def prerender_status(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> dict[str, Any]:
     """Check which presets have been pre-rendered for this session.
 
     Returns a dict mapping preset_id -> {status, progress, ...}.
@@ -1376,7 +1400,11 @@ async def prerender_status(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/prerender/{preset_id}")
-async def get_prerendered(session_id: str, preset_id: str) -> FileResponse:
+async def get_prerendered(
+    session_id: str,
+    preset_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> FileResponse:
     """Serve a pre-rendered master for instant playback.
 
     If the preset is cached, returns the mastered file immediately.
@@ -1413,6 +1441,8 @@ async def render_reference(
     session_id: str,
     preset_id: str,
     _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_reference")),
 ) -> ReferenceRenderResult:
     """Render the neutral Crudo reference for a fair loudness-matched A/B.
 
@@ -1454,7 +1484,8 @@ async def render_reference(
                 _dsp_executor, analyze_audio, session.original_path
             )
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}") from e
+            logger.exception("Analysis failed for session %s (reference render)", session_id)
+            raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     def _run_reference() -> None:
         """CPU-bound work executed in a thread so the event loop stays free."""
@@ -1468,7 +1499,8 @@ async def render_reference(
     try:
         await asyncio.get_running_loop().run_in_executor(_dsp_executor, _run_reference)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reference render failed: {str(e)}") from e
+        logger.exception("Reference render failed for session %s", session_id)
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     return ReferenceRenderResult(
         reference_path=str(output_path),
@@ -1482,7 +1514,11 @@ async def render_reference(
     response_model=SessionData,
     response_model_exclude={"original_r2_key"},
 )
-async def reset_session_master(session_id: str) -> SessionData:
+async def reset_session_master(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_reset")),
+) -> SessionData:
     """Revert the mastered state, leaving only the uploaded original.
 
     Clears every master pointer and per-preset output and returns the
@@ -1527,7 +1563,11 @@ async def reset_session_master(session_id: str) -> SessionData:
 
 
 @router.get("/session/{session_id}/audio/reference/{preset_id}")
-async def get_reference_audio(session_id: str, preset_id: str) -> FileResponse:
+async def get_reference_audio(
+    session_id: str,
+    preset_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> FileResponse:
     """Serve the rendered Crudo reference WAV for playback."""
     session = sessions.get(session_id)
     if not session:
@@ -1556,6 +1596,26 @@ async def get_reference_audio(session_id: str, preset_id: str) -> FileResponse:
 # registered before ``/audio/{audio_type}`` (literal beats parameter).
 
 
+_REFERENCE_SUFFIXES = (".wav", ".mp3")
+
+
+def _is_session_reference_file(path: Path, session_id: str) -> bool:
+    """Whether ``path`` is a reference file this route wrote for ``session_id``.
+
+    Only ``{upload_dir}/{session_id}_reference{.wav|.mp3}``, as a regular file
+    and not a symlink, qualifies. Anything else is never deleted on replace.
+    """
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        resolved = path.resolve()
+        upload_dir = settings.upload_dir.resolve()
+    except OSError:
+        return False
+    expected = {f"{session_id}_reference{suffix}" for suffix in _REFERENCE_SUFFIXES}
+    return resolved.parent == upload_dir and resolved.name in expected
+
+
 def _validate_reference_suffix(filename: str) -> str:
     """Validate the external reference file suffix.
 
@@ -1564,7 +1624,7 @@ def _validate_reference_suffix(filename: str) -> str:
     validate them.
     """
     suffix = Path(filename).suffix.lower()
-    if suffix not in (".wav", ".mp3"):
+    if suffix not in _REFERENCE_SUFFIXES:
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported format '{suffix}'. Only WAV and MP3 are supported.",
@@ -1580,6 +1640,8 @@ async def upload_reference_file(
     session_id: str,
     file: UploadFile = File(...),
     _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_reference_file")),
 ) -> ReferenceUploadResult:
     """Upload an external mastered reference file for this session.
 
@@ -1617,7 +1679,17 @@ async def upload_reference_file(
     # reference file when the suffix changed (e.g. .wav -> .mp3).
     previous = session.reference_path
     if previous and Path(previous).resolve() != reference_path:
-        Path(previous).unlink(missing_ok=True)
+        if _is_session_reference_file(Path(previous), session_id):
+            Path(previous).unlink(missing_ok=True)
+        else:
+            # ``reference_path`` is session metadata, not proof of what the file
+            # is. A value that does not name this route's own reference file
+            # (corrupt, legacy or pointing at the original) is left on disk.
+            logger.warning(
+                "reference replace kept previous file code=REFERENCE_PREVIOUS_KEPT "
+                "session=%s",
+                session_id,
+            )
     session.reference_path = str(reference_path)
     session.reference_filename = filename
     session.reference_comparison = None
@@ -1633,7 +1705,12 @@ async def upload_reference_file(
     "/session/{session_id}/compare-reference",
     response_model=ReferenceComparison,
 )
-async def compare_reference(session_id: str, _: object = Depends(require_license)) -> ReferenceComparison:
+async def compare_reference(
+    session_id: str,
+    _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mastering_compare_reference")),
+) -> ReferenceComparison:
     """Compare the mastered output against the uploaded external reference.
 
     Pure measurement (spectral diff + loudness/brightness profile); no
@@ -1676,8 +1753,9 @@ async def compare_reference(session_id: str, _: object = Depends(require_license
             _dsp_executor, compare_tracks, str(master_file), session.reference_path
         )
     except Exception as e:
+        logger.exception("Reference comparison failed for session %s", session_id)
         raise HTTPException(
-            status_code=500, detail=f"Reference comparison failed: {str(e)}"
+            status_code=500, detail=public_error_detail()
         ) from e
 
     # The stored path is session-scoped; the payload carries the ORIGINAL
@@ -1689,7 +1767,10 @@ async def compare_reference(session_id: str, _: object = Depends(require_license
 
 
 @router.get("/session/{session_id}/audio/reference-file")
-async def get_reference_file_audio(session_id: str) -> FileResponse:
+async def get_reference_file_audio(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> FileResponse:
     """Serve the uploaded external reference file for playback."""
     session = sessions.get(session_id)
     if not session:
@@ -1718,6 +1799,7 @@ async def get_audio(
     session_id: str,
     audio_type: str,
     preset_id: str | None = Query(default=None),
+    _owned: SessionData = Depends(require_session_owner),
 ) -> FileResponse:
     """Serve audio file for playback.
 
@@ -1755,7 +1837,10 @@ async def get_audio(
 
 
 @router.get("/session/{session_id}/metrics")
-async def get_session_metrics(session_id: str) -> dict[str, Any]:
+async def get_session_metrics(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> dict[str, Any]:
     """Full measurement bundle for the adaptive agent (metrics contract).
 
     Everything echoes the session's own measured values; nothing is
@@ -1834,7 +1919,10 @@ async def get_session_metrics(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/raw")
-async def get_raw_audio(session_id: str) -> dict[str, Any]:
+async def get_raw_audio(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> dict[str, Any]:
     """Return raw PCM audio data as JSON for Web Audio API.
 
     Returns:
@@ -1870,6 +1958,7 @@ async def get_raw_audio(session_id: str) -> dict[str, Any]:
 async def get_raw_mastered_audio(
     session_id: str,
     preset_id: str | None = Query(default=None),
+    _owned: SessionData = Depends(require_session_owner),
 ) -> dict[str, Any]:
     """Return raw PCM audio data of the mastered version.
 
@@ -1908,6 +1997,7 @@ async def download_audio(
     format: str,
     preset_id: str | None = Query(default=None),
     _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
 ) -> FileResponse:
     """Download mastered audio in specified format.
 
@@ -1964,7 +2054,12 @@ async def download_audio(
             timeout=60,
         )
         if result.returncode != 0:
-            raise HTTPException(status_code=500, detail=f"MP3 conversion failed: {result.stderr[-200:]}")
+            logger.error(
+                "MP3 conversion failed for session %s: %s",
+                session_id,
+                result.stderr[-200:],
+            )
+            raise HTTPException(status_code=500, detail=public_error_detail())
         
         return FileResponse(
             str(mp3_path),
@@ -1991,6 +2086,7 @@ async def download_audio(
 async def master_stateless(
     req: StatelessMasterRequest,
     _: object = Depends(require_license),
+    _anon: None = Depends(require_anonymous_operation("stateless_master")),
 ) -> dict[str, Any]:
     """Stateless one-shot mastering from a signed audio URL.
 
@@ -2003,45 +2099,25 @@ async def master_stateless(
     shares the same engine, analysis and metrics mapping but keeps zero
     in-memory state on the server.
     """
-    # Guard the URL scheme before touching the network.
+    # The shared safe-fetch boundary is the only network path for this URL.
     parsed = urllib.parse.urlparse(req.audio_url)
-    if parsed.scheme not in ("http", "https"):
-        raise HTTPException(
-            status_code=400, detail="audio_url must be an http(s) URL"
-        )
-
-    # Download to a fresh upload-dir file. The suffix follows the URL when
-    # recognizable (same pair as /api/upload); otherwise assume WAV.
     suffix = Path(parsed.path).suffix.lower()
-    if suffix not in (".wav", ".mp3"):
+    if suffix not in _REFERENCE_SUFFIXES:
         suffix = ".wav"
     input_path = (
         settings.upload_dir / f"stateless_{uuid.uuid4().hex}{suffix}"
     ).resolve()
     max_bytes = settings.max_file_size_mb * 1024 * 1024
     try:
-        with urllib.request.urlopen(req.audio_url, timeout=60) as resp, open(
-            input_path, "wb"
-        ) as out:
-            total = 0
-            while True:
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    input_path.unlink(missing_ok=True)
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Audio too large (>{settings.max_file_size_mb}MB)",
-                    )
-                out.write(chunk)
-    except HTTPException:
-        raise
+        input_path.write_bytes(fetch_bytes(req.audio_url, max_bytes=max_bytes))
+    except UnsafeURLError as exc:
+        input_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as e:
         input_path.unlink(missing_ok=True)
+        logger.warning("Failed to download audio_url: %s", e)
         raise HTTPException(
-            status_code=400, detail=f"Failed to download audio_url: {e}"
+            status_code=400, detail=public_error_detail()
         ) from e
 
     output_path = (
@@ -2083,7 +2159,8 @@ async def master_stateless(
             # Strict-mode input QC rejection: 422 (request rejection), not
             # the generic processing-failure 500 below.
             raise HTTPException(status_code=422, detail=str(e)) from e
-        raise HTTPException(status_code=500, detail=f"Mastering failed: {e}") from e
+        logger.exception("Stateless mastering pipeline failed")
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     return {
         "audio": result.get("output_path", str(output_path)),

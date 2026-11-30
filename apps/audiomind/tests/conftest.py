@@ -68,6 +68,33 @@ from audiomind.services.storage import StorageError
 
 _HARNESS_SESSIONS_DIR = Path(tempfile.mkdtemp(prefix="audiomind-test-sessions-"))
 
+# The local-filesystem counterpart of the network seals below. Every consumer in
+# ``src/audiomind`` reads ``settings.upload_dir`` / ``settings.output_dir`` /
+# ``settings.projects_dir`` at call time -- verified: no module captures them
+# into a constant, and ``_BACKEND_DIR`` never leaves ``config.py`` -- so a test
+# that reached an endpoint wrote straight into the developer's real ``uploads/``
+# and ``outputs/``. The former TTL cleanup also glob-deleted those paths; it now
+# preserves audio references and never deletes those directories, but this test
+# harness continues to isolate every writer against future regressions.
+#
+# ``samples_dir`` and ``prebuilt_dir`` are deliberately left alone: production
+# only READS them, and pointing them at an empty directory would change what the
+# DSP can load and what the pre-built lookup can find.
+_HARNESS_STORAGE_DIR = Path(tempfile.mkdtemp(prefix="audiomind-test-storage-"))
+
+# Settings field -> subdirectory name. Keeping the production names means a test
+# that prints a path still reads like a real one.
+_STORAGE_DIRS = {
+    "upload_dir": "uploads",
+    "output_dir": "outputs",
+    "projects_dir": "projects",
+    "scratch_dir": "scratch",
+}
+
+# Namespace inside ``tmp_path`` for the redirected directories. A test may want
+# ``tmp_path / "outputs"`` for itself, so the harness never claims that name.
+_STORAGE_ROOT_NAME = "_storage"
+
 
 def _no_real_supabase_client(token: str | None = None) -> None:
     """Stand-in for ``get_supabase_client`` that never opens a connection.
@@ -100,8 +127,23 @@ try:
     settings.session_store_backend = "file"
     # The suite has no Supabase backend (it is sealed below), so it explicitly
     # opts into the dev identity. Production must never set this flag; the
-    # security tests turn it off to prove auth fails closed there.
+    # security tests turn it off to prove auth fails closed there. P0-3.4.7:
+    # the suite also pins the environment to ``test`` so the durability policy
+    # (and the readiness mandatory set) resolve to their test semantics.
     settings.allow_dev_auth = True
+    settings.environment = "test"
+
+    # Collection-time net for the storage paths. Fixtures do not exist yet when
+    # a module-scope import runs, and a thread or executor started during
+    # collection can still write after the last test finished. ``config``
+    # creates its legacy data directories on import; scratch is lazy, but is
+    # pinned here too so collection-time jobs cannot use the developer cache.
+    # The writers themselves create any nested paths they need.
+    for _field, _subdir in _STORAGE_DIRS.items():
+        _redirected = _HARNESS_STORAGE_DIR / _subdir
+        _redirected.mkdir(parents=True, exist_ok=True)
+        setattr(settings, _field, _redirected)
+
     _session_backend.reset_session_backend()
     _session_backend._backend = _session_backend.FileSessionBackend(  # noqa: SLF001
         _HARNESS_SESSIONS_DIR / "sessions.json"
@@ -124,9 +166,10 @@ except Exception as _exc:  # pragma: no cover - import safety net
 
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_harness_sessions_dir() -> Iterator[None]:
-    """Remove the import-time scratch directory once the run finishes."""
+    """Remove the import-time scratch directories once the run finishes."""
     yield
     shutil.rmtree(_HARNESS_SESSIONS_DIR, ignore_errors=True)
+    shutil.rmtree(_HARNESS_STORAGE_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -213,6 +256,34 @@ def _sessions_never_leave_tmp_path(
         "_backend",
         session_backend_mod.FileSessionBackend(tmp_path / "sessions.json"),
     )
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _storage_stays_in_tmp_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[None]:
+    """Point every local-storage path at this test's ``tmp_path``.
+
+    This is the per-test half of the storage isolation. The module-level
+    redirect is only a net for collection-time and late-thread writes; it is a
+    single shared directory, so without this fixture two tests could still see
+    each other's ``uploads/`` contents or interfere with session-TTL assertions.
+    ``tmp_path`` is unique per test and pytest removes it, so nothing has to be
+    cleaned by hand.
+
+    The directories live under a private ``_storage`` subdirectory instead of
+    directly in ``tmp_path``: several tests build their own ``tmp_path /
+    "outputs"`` with a bare ``mkdir()``, and squatting on those names would turn
+    a working fixture into ``FileExistsError``.
+
+    ``monkeypatch`` restores the previous value afterwards, which keeps a test
+    that redirects a path itself from leaking that choice into the next one.
+    """
+    for field, subdir in _STORAGE_DIRS.items():
+        target = tmp_path / _STORAGE_ROOT_NAME / subdir
+        target.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(settings, field, target)
     yield
 
 

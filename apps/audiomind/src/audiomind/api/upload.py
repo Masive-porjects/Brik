@@ -4,14 +4,14 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from audiomind.api.auth import UserContext, get_optional_user_context
-from audiomind.api.ownership import require_owner
+from audiomind.api.ownership import require_anonymous_operation, require_owner
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, local_cleanup, storage
 from audiomind.services.audio_formats import (
     SUPPORTED_FORMATS_TEXT,
     AudioFormatError,
@@ -20,6 +20,7 @@ from audiomind.services.audio_formats import (
     needs_transcode,
     normalize_upload,
 )
+from audiomind.services.scratch import ScratchManager
 from audiomind.session_store import forget_session, load_sessions, save_sessions
 
 logger = logging.getLogger(__name__)
@@ -32,8 +33,9 @@ _EMPTY_UPLOAD_DETAIL = "The uploaded file is empty. Choose an audio file with co
 _R2_UPLOAD_FAILED_DETAIL = "The original could not be stored durably. Retry the upload."
 _PERSIST_FAILED_DETAIL = "The upload could not be registered durably. Retry the upload."
 
-# Session store — restored from disk so sessions survive restarts/redeploys
-# when a Railway volume is mounted at /app/uploads.
+# Session store — restored from the local mirror at startup; the in-process
+# dict is the read source and a write-behind digest persists to Postgres
+# (file fallback). Requires a single uvicorn process. No Railway volume.
 sessions: dict[str, SessionData] = load_sessions()
 
 # Strong references to background analysis tasks so they are never GC'd
@@ -48,6 +50,7 @@ _background_tasks: set[asyncio.Future[Any]] = set()
 async def upload_audio(
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
     file: UploadFile = File(...),
+    _anon: None = Depends(require_anonymous_operation("upload_session")),
 ) -> SessionData:
     """Upload an audio file for mastering analysis.
 
@@ -102,7 +105,16 @@ async def upload_audio(
         except AudioFormatError as exc:
             raw_path.unlink(missing_ok=True)
             file_path.unlink(missing_ok=True)
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            # P0-3.4.8: ``AudioFormatError`` is a controlled domain error.
+            # ``audio_formats`` builds its message from the refused format
+            # alone and logs ffmpeg's own text, so echoing it tells the client
+            # which format failed and why without leaking a driver message, an
+            # absolute path or a traceback.
+            logger.warning("Audio format rejected: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
 
     # The file the pipeline will consume must be complete BEFORE we claim
     # durability: uploading a truncated/empty file and recording it as the
@@ -197,6 +209,32 @@ async def upload_audio(
         # Keep BOTH artifacts: a surviving row may still reference them, and
         # deleting bytes whose ownership is ambiguous is not recoverable.
         raise HTTPException(status_code=503, detail=_PERSIST_FAILED_DETAIL)
+    else:
+        # After durable persistence (R2 upload + DB registration), the local
+        # file in uploads/ is considered temporary. Coordinate safe cleanup
+        # via the coordinator so that subsequent runs may clean the local copy
+        # without touching the proven R2 original or any deliverables.
+        #
+        # ``job()`` is a @contextmanager: it yields the ScratchExecution that
+        # carries ``mark_persisted``/``manager``. Using its return value as an
+        # object would fail before any cleanup decision is made.
+        try:
+            with ScratchManager.from_settings().job(session_id) as execution:
+                execution.mark_persisted()
+                local_cleanup.evaluate_and_clean(
+                    execution.manager,
+                    file_path,
+                    execution=execution,
+                )
+        except Exception:  # noqa: BLE001 — cleanup is best-effort here
+            # The upload IS durable: a scratch/quota failure must not turn it
+            # into a visible error. The real reason stays in the log.
+            logger.warning(
+                "Local cleanup deferred code=UPLOAD_LOCAL_CLEANUP_DEFERRED "
+                "session=%s",
+                session_id,
+                exc_info=True,
+            )
 
     # Auto-analyze the uploaded audio in the background so the upload
     # returns immediately and the event loop never blocks on librosa.
@@ -242,6 +280,7 @@ async def upload_audio(
 async def create_session(
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
     data: dict[str, Any] | None = None,
+    _anon: None = Depends(require_anonymous_operation("create_session")),
 ) -> dict[str, str]:
     """Create a new processing session (used by SongStarter tests).
 

@@ -6,21 +6,27 @@ GET  /api/session/{id}/stem/{stem} — serve individual stem WAV
 """
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
+from audiomind.api.errors import public_error_detail
 from audiomind.api.license import require_license
+from audiomind.api.ownership import require_anonymous_operation, require_session_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
+from audiomind.models.audio import SessionData
 from audiomind.processing.splitter import (
     STEM_NAMES,
     cancel_demucs_process,
     split_audio,
 )
 from audiomind.services import demo_guard
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -30,6 +36,8 @@ async def split_session(
     session_id: str,
     model: str = "htdemucs",
     _: object = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("stem_split")),
 ) -> dict[str, Any]:
     """Run stem isolation (Demucs source separation) on a session's audio.
 
@@ -81,20 +89,26 @@ async def split_session(
         # Timeout del proceso Demucs: el proceso ya fue muerto por
         # _split_audio_isolated. Reportar 504 (Gateway Timeout) en lugar de
         # 500, pues es un timeout de operación pesada, no un error de
-        # procesamiento.
+        # procesamiento. El cliente ve el detalle público; la causa queda en
+        # los logs internos.
+        logger.warning("Stem separation timed out: %s", e)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"Stem separation timed out: {e}",
+            detail=public_error_detail(),
         ) from e
     except Exception as e:
+        logger.exception("Stem separation failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Stem separation failed: {str(e)}"
+            detail=public_error_detail(),
         ) from e
 
 
 @router.get("/session/{session_id}/stems")
-async def list_stems(session_id: str) -> dict[str, Any]:
+async def list_stems(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> dict[str, Any]:
     """List available stems for a session."""
     session = sessions.get(session_id)
     if not session:
@@ -123,7 +137,10 @@ async def list_stems(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/stems-manifest")
-async def stems_manifest(session_id: str) -> dict[str, Any]:
+async def stems_manifest(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> dict[str, Any]:
     """Manifest of available stems for a session.
 
     Returns exactly which stems (vocals, drums, bass, other) exist on disk
@@ -162,7 +179,11 @@ async def stems_manifest(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/stem/{stem_name}")
-async def get_stem_audio(session_id: str, stem_name: str) -> FileResponse:
+async def get_stem_audio(
+    session_id: str,
+    stem_name: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> FileResponse:
     """Serve an individual stem WAV file."""
     if stem_name not in STEM_NAMES:
         raise HTTPException(

@@ -18,15 +18,31 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from job_store_fakes import ConfirmedWriteJobStore, UnconfirmedJobStore
 
 import audiomind.services.separate_jobs as separate_mod
 import audiomind.services.supabase_client as supabase_mod
+from audiomind.api.errors import PUBLIC_JOB_CREATION_DETAIL, public_error_detail
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.services import storage as storage_mod
-from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
+from audiomind.services.job_store import (
+    AuthorityToken,
+    InMemoryJobStore,
+    JobCreateStatus,
+    JobStatus,
+    set_job_store,
+)
 
 client = TestClient(app)
+
+
+def _token(store: Any, job_id: str) -> AuthorityToken:
+    """Build the test token from the newly created job record."""
+    record = store.get(job_id)
+    assert record is not None
+    return AuthorityToken.from_record(record)
+
 
 #: Bytes the fake R2 download produces; the worker hashes exactly these.
 _DOWNLOAD_BYTES = b"RIFF....WAVE-original-audio-payload"
@@ -76,9 +92,7 @@ class _FakeTable:
             row.setdefault("id", str(uuid.uuid4()))
             rows.append(row)
             return SimpleNamespace(data=[dict(row)])
-        matched = [
-            r for r in rows if all(r.get(c) == v for c, v in self._filters)
-        ]
+        matched = [r for r in rows if all(r.get(c) == v for c, v in self._filters)]
         if self._op == "update":
             for row in matched:
                 row.update(self._patch or {})
@@ -116,19 +130,20 @@ class _BackgroundTasks:
     """Stand-in that captures enqueued work instead of running it."""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[Any, tuple[Any, ...]]] = []
+        self.calls: list[tuple[Any, tuple[Any, ...], dict[str, Any]]] = []
 
-    def add_task(self, fn: Any, *args: Any) -> None:
-        self.calls.append((fn, args))
+    def add_task(self, fn: Any, *args: Any, **kwargs: Any) -> None:
+        """Capture enqueued work, including keyword-only authority tokens."""
+        self.calls.append((fn, args, kwargs))
 
 
 # ── Fixtures ───────────────────────────────────────────────────────────────
 
 
 @pytest.fixture
-def store() -> InMemoryJobStore:
-    """A fresh in-memory job store, isolated from other tests."""
-    fresh = InMemoryJobStore()
+def store() -> ConfirmedWriteJobStore:
+    """A fresh confirmed-write job store, isolated from other tests."""
+    fresh = ConfirmedWriteJobStore()
     set_job_store(fresh)
     yield fresh
     set_job_store(None)
@@ -137,9 +152,7 @@ def store() -> InMemoryJobStore:
 @pytest.fixture
 def fake_db(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
     fake = _FakeClient()
-    monkeypatch.setattr(
-        supabase_mod, "get_supabase_client", lambda *_a, **_k: fake
-    )
+    monkeypatch.setattr(supabase_mod, "get_supabase_client", lambda *_a, **_k: fake)
     monkeypatch.setattr(settings, "license_key", "")
     return fake
 
@@ -175,7 +188,9 @@ def dsp(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     monkeypatch.setattr(storage_mod, "download_to", _download)
     monkeypatch.setattr(storage_mod, "upload_file", _upload)
-    monkeypatch.setattr(storage_mod, "presigned_url", lambda key, **kw: f"https://r2.example/{key}")
+    monkeypatch.setattr(
+        storage_mod, "presigned_url", lambda key, **kw: f"https://r2.example/{key}"
+    )
     monkeypatch.setattr(separate_mod, "split_audio", _split)
     return calls
 
@@ -236,17 +251,25 @@ class TestSubmitIdempotency:
         pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
 
         first = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(first.job_id)  # actually separates
+        separate_mod.run_separate_job(
+            first.job_id, token=_token(store, first.job_id)
+        )  # actually separates
         assert dsp["splits"] == 1
         assert store.get(first.job_id).status == JobStatus.COMPLETED
 
         # Same bytes again: reuse, no new job, no second Demucs run.
         second = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
         assert second.reused is True
         assert second.status == "completed"
@@ -260,19 +283,27 @@ class TestSubmitIdempotency:
         """The same bytes in a DIFFERENT project must separate again."""
         pid_a, aid_a = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         first = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid_a, asset_id=aid_a,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid_a,
+            asset_id=aid_a,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(first.job_id)
+        separate_mod.run_separate_job(first.job_id, token=_token(store, first.job_id))
 
         pid_b, aid_b = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         second = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid_b, asset_id=aid_b,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid_b,
+            asset_id=aid_b,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
         assert second.reused is False
         assert second.job_id != first.job_id
-        separate_mod.run_separate_job(second.job_id)  # a real second run
+        separate_mod.run_separate_job(
+            second.job_id, token=_token(store, second.job_id)
+        )  # a real second run
         assert dsp["splits"] == 2  # a second Demucs run happened
 
     def test_reuse_is_scoped_to_one_user(
@@ -281,18 +312,26 @@ class TestSubmitIdempotency:
         """A different user with the same bytes must separate again."""
         pid, aid = _seed(fake_db, user_id="user-a", media_hash=_DOWNLOAD_HASH)
         first = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(first.job_id)
+        separate_mod.run_separate_job(first.job_id, token=_token(store, first.job_id))
 
         # Same project id but a different owner (defence-in-depth path).
         other = separate_mod.submit_separate_job(
-            user_id="user-b", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-b",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
         assert other.reused is False
-        separate_mod.run_separate_job(other.job_id)  # a real second run
+        separate_mod.run_separate_job(
+            other.job_id, token=_token(store, other.job_id)
+        )  # a real second run
         assert dsp["splits"] == 2
 
 
@@ -305,10 +344,15 @@ class TestWorker:
     ) -> None:
         pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         outcome = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(outcome.job_id)
+        separate_mod.run_separate_job(
+            outcome.job_id, token=_token(store, outcome.job_id)
+        )
 
         record = store.get(outcome.job_id)
         assert record.status == JobStatus.COMPLETED
@@ -330,47 +374,63 @@ class TestWorker:
         """When the browser did not report a hash, the worker computes it."""
         pid, aid = _seed(fake_db, media_hash=None)  # no hash yet
         outcome = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=None, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=None,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(outcome.job_id)
+        separate_mod.run_separate_job(
+            outcome.job_id, token=_token(store, outcome.job_id)
+        )
 
         # Computed hash is recorded on the job AND backfilled onto the asset.
         record = store.get(outcome.job_id)
         assert record.meta["media_hash"] == _DOWNLOAD_HASH
         assert record.result["media_hash"] == _DOWNLOAD_HASH
-        original = next(
-            a for a in fake_db.tables["audio_assets"] if a["id"] == aid
-        )
+        original = next(a for a in fake_db.tables["audio_assets"] if a["id"] == aid)
         assert original["media_hash"] == _DOWNLOAD_HASH
 
         # Now the NEXT submit can probe without re-downloading: it reuses.
         again = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=original["media_hash"], background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=original["media_hash"],
+            background_tasks=_BackgroundTasks(),
         )
         assert again.reused is True
         assert dsp["splits"] == 1
 
     def test_worker_failure_marks_the_job_error(
-        self, store: InMemoryJobStore, fake_db: _FakeClient,
-        dsp: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+        self,
+        store: InMemoryJobStore,
+        fake_db: _FakeClient,
+        dsp: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         outcome = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
 
         def _boom(*_a: Any, **_k: Any) -> dict:
             raise RuntimeError("Demucs exploded")
 
         monkeypatch.setattr(separate_mod, "split_audio", _boom)
-        separate_mod.run_separate_job(outcome.job_id)
+        separate_mod.run_separate_job(
+            outcome.job_id, token=_token(store, outcome.job_id)
+        )
 
         record = store.get(outcome.job_id)
         assert record.status == JobStatus.ERROR
-        assert "Demucs exploded" in (record.error or "")
+        # P0-3.4.8: the poller reads the generic detail; the driver text
+        # ("Demucs exploded") is logged, never echoed to the client.
+        assert record.error == public_error_detail()
 
 
 # ── HTTP endpoints ─────────────────────────────────────────────────────────
@@ -420,6 +480,46 @@ class TestSeparateEndpoint:
         )
         assert resp.status_code == 404
 
+    # ── Creation status gate (P0-3.4.5) ───────────────────────────────────
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            JobCreateStatus.WRITE_FAILED,
+            JobCreateStatus.WRITE_UNKNOWN,
+            JobCreateStatus.CREATED_LOCAL,
+        ],
+    )
+    def test_unconfirmed_creation_is_503_without_dispatching(
+        self,
+        status: JobCreateStatus,
+        fake_db: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        queued: list[str] = []
+        monkeypatch.setattr(
+            separate_mod, "run_separate_job", lambda *a, **k: queued.append("separate")
+        )
+        set_job_store(
+            InMemoryJobStore()
+            if status is JobCreateStatus.CREATED_LOCAL
+            else UnconfirmedJobStore(status)
+        )
+        pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
+
+        resp = client.post(
+            f"/api/projects/{pid}/separate",
+            json={"asset_id": aid},
+            headers=_auth(),
+        )
+
+        assert resp.status_code == 503, resp.text
+        assert "job_id" not in resp.json()
+        # S1: the separation submit is authenticated, and still says nothing.
+        assert resp.json()["detail"] == PUBLIC_JOB_CREATION_DETAIL
+        assert "insert rejected" not in resp.text
+        assert queued == []
+
     def test_missing_token_is_401(
         self, store: InMemoryJobStore, fake_db: _FakeClient
     ) -> None:
@@ -433,12 +533,18 @@ class TestSeparatePoll:
     ) -> None:
         pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         outcome = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        separate_mod.run_separate_job(outcome.job_id)
+        separate_mod.run_separate_job(
+            outcome.job_id, token=_token(store, outcome.job_id)
+        )
 
-        resp = client.get(f"/api/jobs/separate/{outcome.job_id}")
+        # Job ids are not credentials: poll as the owner (D2).
+        resp = client.get(f"/api/jobs/separate/{outcome.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"
@@ -453,9 +559,13 @@ class TestSeparatePoll:
     ) -> None:
         pid, aid = _seed(fake_db, media_hash=_DOWNLOAD_HASH)
         outcome = separate_mod.submit_separate_job(
-            user_id="user-a", project_id=pid, asset_id=aid,
-            media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
+            user_id="user-a",
+            project_id=pid,
+            asset_id=aid,
+            media_hash=_DOWNLOAD_HASH,
+            background_tasks=_BackgroundTasks(),
         )
-        resp = client.get(f"/api/jobs/separate/{outcome.job_id}")
+        # Job ids are not credentials: poll as the owner (D2).
+        resp = client.get(f"/api/jobs/separate/{outcome.job_id}", headers=_auth())
         assert resp.status_code == 200
         assert resp.json()["status"] == "processing"

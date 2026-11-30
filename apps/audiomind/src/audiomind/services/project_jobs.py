@@ -24,19 +24,31 @@ died.
 from __future__ import annotations
 
 import logging
-import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from audiomind.config import settings
+from audiomind.api.errors import public_error_detail
 from audiomind.models.audio import MasteringParameters
 from audiomind.processing.engine import process_audio
 from audiomind.processing.mix_engine import build_mix
 from audiomind.services import demo_guard, storage
 from audiomind.services.compile_project import MixPlan
 from audiomind.services.dsp_worker import PLATFORM_DELIVERY_TARGETS
-from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
+from audiomind.services.job_store import (
+    AuthorityToken,
+    JobCreateResult,
+    JobStatus,
+    JobWriteRejectedError,
+    ensure_accepted,
+    finish_job,
+    get_job_store,
+    keep_lease,
+    start_job,
+)
+from audiomind.services.local_cleanup import evaluate_and_clean
+from audiomind.services.scratch import ScratchManager
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +57,34 @@ logger = logging.getLogger(__name__)
 #: honesty contract as the separation, mix and mastering jobs.
 _RUNNING_PROGRESS = 0
 _DONE_PROGRESS = 100
+
+
+def _authority_guard(
+    store: Any,
+    job_id: str,
+    token: AuthorityToken,
+    authority_lost: threading.Event,
+) -> Callable[[], None]:
+    """Fail closed before publishing when the run no longer owns the job.
+
+    The event is set when a fenced heartbeat is rejected. The extra fenced
+    update closes the gap between the last heartbeat and publication: if the
+    token is no longer current, the write is rejected and no R2 upload or DB
+    registration may follow.
+    """
+
+    def guard() -> None:
+        if authority_lost.is_set():
+            raise JobWriteRejectedError(
+                f"Job {job_id} lost authority before publication"
+            )
+        ensure_accepted(
+            store.update(job_id, token=token),
+            job_id,
+            "publication authority",
+        )
+
+    return guard
 
 
 def _plan_payload(plan: MixPlan) -> dict[str, Any]:
@@ -69,8 +109,8 @@ def submit_project_mix_job(
     asset_id: str | None,
     client: Any,
     plan: MixPlan,
-) -> JobRecord:
-    """Register a project mix job and return it in ``processing`` state.
+) -> JobCreateResult:
+    """Register a project mix job and return its typed creation outcome.
 
     Resolves the source original asset — the given ``asset_id`` when present,
     otherwise the project's most recent ``kind='original'`` — and pins the
@@ -79,14 +119,16 @@ def submit_project_mix_job(
     changed while the job was queued.
 
     ``ValueError`` is raised for a missing/unowned source so the endpoint can
-    answer 422 before anything is queued.
+    answer 422 before anything is queued. The caller must gate on
+    ``WRITE_CONFIRMED`` before enqueuing the worker: this function never
+    dispatches.
     """
     asset = _resolve_original_asset(client, project_id, user_id, asset_id)
     r2_key = str(asset.get("r2_key") or "")
     if not r2_key:
         raise ValueError(f"original asset {asset.get('id', '')} has no R2 key")
     store = get_job_store()
-    record = store.create(
+    created = store.create(
         "mix",
         meta={
             "user_id": user_id,
@@ -96,13 +138,15 @@ def submit_project_mix_job(
             "plan": _plan_payload(plan),
         },
     )
-    logger.info(
-        "Project mix job %s queued for project %s asset %s",
-        record.job_id,
-        project_id,
-        asset.get("id"),
-    )
-    return record
+    if created.record is not None:
+        logger.info(
+            "Project mix job %s queued for project %s asset %s (%s)",
+            created.record.job_id,
+            project_id,
+            asset.get("id"),
+            created.status.value,
+        )
+    return created
 
 
 def submit_project_master_job(
@@ -111,19 +155,20 @@ def submit_project_master_job(
     asset_id: str | None,
     client: Any,
     plan: MixPlan,
-) -> JobRecord:
-    """Register a project mastering job and return it in ``processing`` state.
+) -> JobCreateResult:
+    """Register a project mastering job and return its typed creation outcome.
 
     Same contract as :func:`submit_project_mix_job`: the original asset is
     resolved and pinned into ``meta``, and the plan carries the mastering
-    intent the worker will turn into DSP parameters.
+    intent the worker will turn into DSP parameters. Only a
+    ``WRITE_CONFIRMED`` outcome may be enqueued by the caller.
     """
     asset = _resolve_original_asset(client, project_id, user_id, asset_id)
     r2_key = str(asset.get("r2_key") or "")
     if not r2_key:
         raise ValueError(f"original asset {asset.get('id', '')} has no R2 key")
     store = get_job_store()
-    record = store.create(
+    created = store.create(
         "master",
         meta={
             "user_id": user_id,
@@ -133,86 +178,164 @@ def submit_project_master_job(
             "plan": _plan_payload(plan),
         },
     )
-    logger.info(
-        "Project master job %s queued for project %s asset %s",
-        record.job_id,
-        project_id,
-        asset.get("id"),
-    )
-    return record
+    if created.record is not None:
+        logger.info(
+            "Project master job %s queued for project %s asset %s (%s)",
+            created.record.job_id,
+            project_id,
+            asset.get("id"),
+            created.status.value,
+        )
+    return created
 
 
-def run_project_mix_job(job_id: str) -> None:
-    """Execute a submitted project mix job. Runs as the background task."""
+def run_project_mix_job(job_id: str, *, token: AuthorityToken) -> None:
+    """Execute a submitted project mix job. Runs as the background task.
+
+    ``token`` is the authority issued at creation; it is never recovered from
+    a later read. Every protected write in this run uses the token retained
+    from the successful acquisition.
+    """
     store = get_job_store()
+    started = start_job(
+        store,
+        job_id,
+        token=token,
+        progress=_RUNNING_PROGRESS,
+        stage="download",
+    )
+    if not started.succeeded or started.token is None:
+        return
+    run_token = started.token
+    authority_lost = threading.Event()
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage="download")
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop),
+        kwargs={"token": run_token, "authority_lost": authority_lost},
+        daemon=True,
     )
     heartbeat.start()
+    assert_authority = _authority_guard(store, job_id, run_token, authority_lost)
     try:
-        result = _execute_mix(job_id)
-        store.update(
+        result = _execute_mix(
+            job_id, token=run_token, assert_authority=assert_authority
+        )
+        final = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             result=result,
         )
+        ensure_accepted(final, job_id, "completion")
         logger.info("Project mix job %s completed", job_id)
-    except Exception as exc:
+    except Exception:
         logger.exception("Project mix job %s failed", job_id)
-        store.update(
+        error_outcome = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
+        if not error_outcome.succeeded:
+            logger.error(
+                "Project mix job %s failure not recorded (%s): %s",
+                job_id,
+                error_outcome.status.value,
+                error_outcome.reason,
+            )
     finally:
         stop.set()
 
 
-def run_project_master_job(job_id: str) -> None:
-    """Execute a submitted project mastering job. Runs as the background task."""
+def run_project_master_job(job_id: str, *, token: AuthorityToken) -> None:
+    """Execute a submitted project mastering job. Runs as the background task.
+
+    Same authority chain as :func:`run_project_mix_job`: creation token in,
+    acquisition result retained, fenced writes out.
+    """
     store = get_job_store()
+    started = start_job(
+        store,
+        job_id,
+        token=token,
+        progress=_RUNNING_PROGRESS,
+        stage="download",
+    )
+    if not started.succeeded or started.token is None:
+        return
+    run_token = started.token
+    authority_lost = threading.Event()
     stop = threading.Event()
-    store.update(job_id, progress=_RUNNING_PROGRESS, stage="download")
     heartbeat = threading.Thread(
-        target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
+        target=_heartbeat_loop,
+        args=(store, job_id, stop),
+        kwargs={"token": run_token, "authority_lost": authority_lost},
+        daemon=True,
     )
     heartbeat.start()
+    assert_authority = _authority_guard(store, job_id, run_token, authority_lost)
     try:
-        result = _execute_master(job_id)
-        store.update(
+        result = _execute_master(
+            job_id, token=run_token, assert_authority=assert_authority
+        )
+        final = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.COMPLETED,
             progress=_DONE_PROGRESS,
             result=result,
         )
+        ensure_accepted(final, job_id, "completion")
         logger.info("Project master job %s completed", job_id)
-    except Exception as exc:
+    except Exception:
         logger.exception("Project master job %s failed", job_id)
-        store.update(
+        error_outcome = finish_job(
+            store,
             job_id,
+            token=run_token,
             status=JobStatus.ERROR,
-            error=str(exc) or exc.__class__.__name__,
+            error=public_error_detail(),
         )
+        if not error_outcome.succeeded:
+            logger.error(
+                "Project master job %s failure not recorded (%s): %s",
+                job_id,
+                error_outcome.status.value,
+                error_outcome.reason,
+            )
     finally:
         stop.set()
 
 
-def _heartbeat_loop(store: Any, job_id: str, stop: threading.Event) -> None:
+def _heartbeat_loop(
+    store: Any,
+    job_id: str,
+    stop: threading.Event,
+    *,
+    token: AuthorityToken,
+    authority_lost: threading.Event | None = None,
+) -> None:
     """Refresh the job lease until the job finishes.
 
     The lease is what lets a reader tell "still running" from "the worker
     died"; without it an OOM kill looks identical to a slow run and the
-    client polls forever.
+    client polls forever. Stops once the store rejects the heartbeat; a
+    rejection also signals the worker thread to abort before publication.
     """
-    interval = max(5, settings.job_lease_seconds // 3)
-    while not stop.wait(interval):
-        store.heartbeat(job_id)
+    keep_lease(store, job_id, stop, token=token, authority_lost=authority_lost)
 
 
-def _execute_mix(job_id: str) -> dict[str, Any]:
+def _execute_mix(
+    job_id: str,
+    *,
+    token: AuthorityToken,
+    assert_authority: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Download the original, run the mix engine, upload + register the mix.
 
     Returns the deliverable payload that goes on the completed job row.
@@ -224,31 +347,65 @@ def _execute_mix(job_id: str) -> dict[str, Any]:
     meta = record.meta if isinstance(record.meta, dict) else {}
     user_id, project_id, r2_key, plan = _worker_context(meta, job_id)
 
-    with tempfile.TemporaryDirectory(prefix="project_mix_") as tmp:
-        source = Path(tmp) / f"original{Path(r2_key).suffix or '.wav'}"
-        storage.download_to(r2_key, str(source))
+    with ScratchManager.from_settings().job(job_id) as scratch:
+        source = scratch.path / f"original{Path(r2_key).suffix or '.wav'}"
+        try:
+            storage.download_to(r2_key, str(source))
+            scratch.check_quota()
+        except Exception:
+            scratch.mark_discardable()
+            raise
 
-        store.update(job_id, stage="mix", progress=_RUNNING_PROGRESS)
+        try:
+            ensure_accepted(
+                store.update(
+                    job_id,
+                    token=token,
+                    stage="mix",
+                    progress=_RUNNING_PROGRESS,
+                ),
+                job_id,
+                "stage",
+            )
+        except Exception:
+            scratch.mark_discardable()
+            raise
         # dimension_profiles={} disables the dimension stage (neutral bypass);
         # None keeps the engine default. Same contract as services/mix_jobs.
-        dimension_profiles = None if plan.get("dimension_enabled", True) else {}
-        with demo_guard.gate():
-            result = build_mix(
-                session_id=job_id,
-                input_path=str(source),
-                dimension_profiles=dimension_profiles,
-                auto_balance=bool(plan.get("auto_balance", False)),
-                stem_trims=plan.get("stem_trims"),
-                character=plan.get("character"),
-            )
+        dimension_profiles: dict[str, Any] | None = (
+            None if plan.get("dimension_enabled", True) else {}
+        )
+        try:
+            with demo_guard.gate():
+                result = build_mix(
+                    session_id=job_id,
+                    input_path=str(source),
+                    dimension_profiles=dimension_profiles,
+                    auto_balance=bool(plan.get("auto_balance", False)),
+                    stem_trims=plan.get("stem_trims"),
+                    character=plan.get("character"),
+                    output_dir=scratch.path / "mix-output",
+                )
+        except BaseException:
+            # build_mix waits for its separator child before returning/raising;
+            # the R2 source can regenerate any invalid partial output.
+            scratch.mark_discardable()
+            raise
         if not result or not isinstance(result, dict):
+            scratch.mark_discardable()
             raise RuntimeError("Mix engine produced no result")
         local_path = result.get("mix_path")
         if not local_path or not Path(local_path).exists():
+            scratch.mark_discardable()
             raise RuntimeError("Mix engine produced no output file")
+        scratch.check_quota()
 
         key = storage.build_key("projects", project_id, "masters", f"{job_id}.wav")
+        if assert_authority is not None:
+            assert_authority()
         storage.upload_file(str(local_path), key, content_type="audio/wav")
+        if assert_authority is not None:
+            assert_authority()
         asset = _register_master_asset(
             client=_service_client(),
             project_id=project_id,
@@ -260,6 +417,25 @@ def _execute_mix(job_id: str) -> dict[str, Any]:
             asset_format="wav",
             size_bytes=Path(local_path).stat().st_size,
         )
+        scratch.mark_persisted()
+
+        # Coordinate safe cleanup of the local mix copy.
+        # After durable persistence (R2 upload + DB registration), the local
+        # file is considered temporary. Pass the execution object directly
+        # so evaluate_and_clean can perform _remove_owned_directory without
+        # relying on get_execution (which the real ScratchManager does not
+        # implement).
+        evaluate_and_clean(
+            scratch.manager,
+            Path(local_path),
+            execution=scratch,
+        )
+        # The execution object's cleanup_authorized flag was already set
+        # by mark_persisted(). The coordinator's 9 conditions are evaluated;
+        # if authorized, the coordinator invokes scratch.manager._remove_owned_directory
+        # to physically remove the owned temp directory. If any condition fails,
+        # the file is conservatively protected (no deletion occurs).
+
         return {
             "r2_key": key,
             "asset_id": asset.get("id"),
@@ -270,7 +446,12 @@ def _execute_mix(job_id: str) -> dict[str, Any]:
         }
 
 
-def _execute_master(job_id: str) -> dict[str, Any]:
+def _execute_master(
+    job_id: str,
+    *,
+    token: AuthorityToken,
+    assert_authority: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Download the original, run the mastering chain, upload + register it.
 
     Returns the deliverable payload that goes on the completed job row.
@@ -284,25 +465,57 @@ def _execute_master(job_id: str) -> dict[str, Any]:
     params = _build_plan_parameters(plan)
     client = _service_client()
 
-    with tempfile.TemporaryDirectory(prefix="project_master_") as tmp:
-        source = Path(tmp) / f"original{Path(r2_key).suffix or '.wav'}"
-        storage.download_to(r2_key, str(source))
-        output = Path(tmp) / "master.wav"
+    with ScratchManager.from_settings().job(job_id) as scratch:
+        source = scratch.path / f"original{Path(r2_key).suffix or '.wav'}"
+        try:
+            storage.download_to(r2_key, str(source))
+            scratch.check_quota()
+        except Exception:
+            # The input is durable in R2, so a failed local download is safe to
+            # discard without touching any user-owned source.
+            scratch.mark_discardable()
+            raise
+        output = scratch.path / "master.wav"
 
-        store.update(job_id, stage="master", progress=_RUNNING_PROGRESS)
-        with demo_guard.gate():
-            engine_result = process_audio(
-                input_path=source,
-                output_path=output,
-                params=params,
+        try:
+            ensure_accepted(
+                store.update(
+                    job_id,
+                    token=token,
+                    stage="master",
+                    progress=_RUNNING_PROGRESS,
+                ),
+                job_id,
+                "stage",
             )
+        except Exception:
+            scratch.mark_discardable()
+            raise
+        try:
+            with demo_guard.gate():
+                engine_result = process_audio(
+                    input_path=source,
+                    output_path=output,
+                    params=params,
+                )
+        except BaseException:
+            # The synchronous DSP call has returned/raised; an invalid partial
+            # master is reproducible from the durable original.
+            scratch.mark_discardable()
+            raise
         if not output.exists():
+            scratch.mark_discardable()
             raise RuntimeError("Mastering pipeline produced no output file")
         if not isinstance(engine_result, dict):
             engine_result = {}
+        scratch.check_quota()
 
         key = storage.build_key("projects", project_id, "masters", f"{job_id}.wav")
+        if assert_authority is not None:
+            assert_authority()
         storage.upload_file(str(output), key, content_type="audio/wav")
+        if assert_authority is not None:
+            assert_authority()
         asset = _register_master_asset(
             client=client,
             project_id=project_id,
@@ -314,6 +527,20 @@ def _execute_master(job_id: str) -> dict[str, Any]:
             asset_format=plan.get("format") or "wav",
             size_bytes=output.stat().st_size,
         )
+        scratch.mark_persisted()
+
+        # Coordinate safe cleanup of the local master copy.
+        # After durable persistence (R2 upload + DB registration), the local
+        # file is considered temporary. Pass the execution object directly
+        # so evaluate_and_clean can perform _remove_owned_directory without
+        # relying on get_execution (which the real ScratchManager does not
+        # implement).
+        evaluate_and_clean(
+            scratch.manager,
+            Path(output),
+            execution=scratch,
+        )
+
         return {
             "r2_key": key,
             "asset_id": asset.get("id"),
@@ -404,9 +631,7 @@ def _resolve_original_asset(
         )
         rows = _data(resp)
         if not rows:
-            raise ValueError(
-                f"no original asset {asset_id} in project {project_id}"
-            )
+            raise ValueError(f"no original asset {asset_id} in project {project_id}")
         return rows[0]
 
     resp = (
@@ -480,11 +705,9 @@ def _service_client() -> Any:
     """
     from audiomind.services import supabase_client
 
-    client = supabase_client.get_supabase_client()
+    client = supabase_client.get_admin_supabase_client()
     if client is None:
-        raise RuntimeError(
-            "Supabase is not configured; project jobs cannot run."
-        )
+        raise RuntimeError("Supabase is not configured; project jobs cannot run.")
     return client
 
 

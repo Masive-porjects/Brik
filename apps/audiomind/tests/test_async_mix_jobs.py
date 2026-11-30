@@ -20,10 +20,13 @@ import numpy as np
 import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
+from job_store_fakes import ConfirmedWriteJobStore
 
 import audiomind.api.jobs as jobs_mod
 import audiomind.api.upload as upload_mod
 import audiomind.session_store as session_store_mod
+from audiomind.api.auth import DEV_USER_ID
+from audiomind.api.errors import public_error_detail
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
@@ -31,6 +34,7 @@ from audiomind.services import job_store as job_store_mod
 from audiomind.services import mix_jobs, storage
 from audiomind.services import supabase_client as supabase_client_mod
 from audiomind.services.job_store import (
+    AuthorityToken,
     InMemoryJobStore,
     JobRecord,
     JobStatus,
@@ -41,6 +45,24 @@ from audiomind.services.job_store import (
 )
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _phase1_auth(monkeypatch):
+    """Job submission is an authenticated mutation after Phase 1."""
+
+    class _Auth:
+        def get_user(self, token):
+            return SimpleNamespace(user=SimpleNamespace(id=DEV_USER_ID))
+
+    fake = SimpleNamespace(auth=_Auth())
+    monkeypatch.setattr(
+        supabase_client_mod, "get_supabase_client", lambda *a, **k: fake
+    )
+    client.headers["Authorization"] = "Bearer phase1-test"
+    yield
+    client.headers.pop("Authorization", None)
+
 
 _SR = 44100
 
@@ -70,6 +92,7 @@ def _register_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
     session = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         original_path=str(audio),
         original_filename="orig.wav",
         analysis=AnalysisResult(
@@ -110,7 +133,9 @@ def _fake_build_mix(*args, **kwargs):
 class TestJobStore:
     def test_new_job_starts_processing_with_a_lease(self):
         store = InMemoryJobStore()
-        record = store.create("mix", session_id="s1")
+        result = store.create("mix", session_id="s1")
+        record = result.record
+        assert record is not None
 
         assert record.status is JobStatus.PROCESSING
         assert record.progress == 0
@@ -122,9 +147,12 @@ class TestJobStore:
 
     def test_completed_job_reports_a_download_payload(self):
         store = InMemoryJobStore()
-        record = store.create("mix", session_id="s1")
+        result = store.create("mix", session_id="s1")
+        record = result.record
+        assert record is not None
         store.update(
             record.job_id,
+            token=AuthorityToken.from_record(record),
             status=JobStatus.COMPLETED,
             progress=100,
             result={"r2_key": "mixes/s1/s1_mix.wav", "download_url": "https://x/y"},
@@ -141,16 +169,29 @@ class TestJobStore:
         """A finished job has nothing left to keep alive, so holding a lease
         would make a completed job look abandoned once it aged out."""
         store = InMemoryJobStore()
-        record = store.create("mix")
-        store.update(record.job_id, status=JobStatus.COMPLETED)
+        result = store.create("mix")
+        record = result.record
+        assert record is not None
+        store.update(
+            record.job_id,
+            token=AuthorityToken.from_record(record),
+            status=JobStatus.COMPLETED,
+        )
 
         assert store.get(record.job_id).lease_expires_at is None
         assert not is_stale(store.get(record.job_id))
 
     def test_error_records_the_reason(self):
         store = InMemoryJobStore()
-        record = store.create("mix")
-        store.update(record.job_id, status=JobStatus.ERROR, error="boom")
+        result = store.create("mix")
+        record = result.record
+        assert record is not None
+        store.update(
+            record.job_id,
+            token=AuthorityToken.from_record(record),
+            status=JobStatus.ERROR,
+            error="boom",
+        )
 
         stored = store.get(record.job_id)
         assert stored.status is JobStatus.ERROR
@@ -158,23 +199,42 @@ class TestJobStore:
 
     def test_progress_is_clamped(self):
         store = InMemoryJobStore()
-        record = store.create("mix")
-        store.update(record.job_id, progress=140)
+        result = store.create("mix")
+        record = result.record
+        assert record is not None
+        store.update(
+            record.job_id, token=AuthorityToken.from_record(record), progress=140
+        )
         assert store.get(record.job_id).progress == 100
-        store.update(record.job_id, progress=-5)
+        store.update(
+            record.job_id, token=AuthorityToken.from_record(record), progress=-5
+        )
         assert store.get(record.job_id).progress == 0
 
     def test_update_merges_result_instead_of_replacing_it(self):
         store = InMemoryJobStore()
-        record = store.create("mix")
-        store.update(record.job_id, result={"a": 1})
-        store.update(record.job_id, result={"b": 2})
+        result = store.create("mix")
+        record = result.record
+        assert record is not None
+        store.update(
+            record.job_id, token=AuthorityToken.from_record(record), result={"a": 1}
+        )
+        store.update(
+            record.job_id, token=AuthorityToken.from_record(record), result={"b": 2}
+        )
 
         assert store.get(record.job_id).result == {"a": 1, "b": 2}
 
     def test_unknown_job_update_is_a_no_op(self):
         store = InMemoryJobStore()
-        assert store.update("nope", status=JobStatus.COMPLETED) is None
+        outcome = store.update(
+            "nope",
+            token=AuthorityToken("nope", 1, "00000000-0000-0000-0000-000000000000"),
+            status=JobStatus.COMPLETED,
+        )
+        assert outcome.status == "rejected"
+        assert outcome.record is None
+        assert store.get("nope") is None
 
 
 class TestStoreSelection:
@@ -266,17 +326,28 @@ class TestStaleJobs:
         )
         assert not is_stale(record)
 
-    def test_heartbeat_resurrects_a_stale_job(self):
-        """A live worker refreshing its lease must not be reported dead."""
+    def test_heartbeat_does_not_resurrect_a_stale_job(self):
+        """Once readers report a job stale, a late heartbeat must not revive it.
+
+        This used to pin the opposite (resurrection). Block 2 / E1 reversed it:
+        a reader had already told the client "error", and a revived lease made
+        the same job flip back to processing. A live worker is kept fresh by
+        heartbeating at a third of the lease, long before it expires.
+        """
         store = InMemoryJobStore()
-        record = store.create("mix")
+        result = store.create("mix")
+        record = result.record
+        assert record is not None
         store._jobs[record.job_id].lease_expires_at = datetime.now(UTC) - timedelta(
             seconds=5
         )
         assert is_stale(store.get(record.job_id))
 
-        store.heartbeat(record.job_id)
-        assert not is_stale(store.get(record.job_id))
+        outcome = store.heartbeat(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
+        assert outcome.status == "rejected"
+        assert is_stale(store.get(record.job_id))
 
     def test_stale_terminal_job_is_never_stale(self):
         record = JobRecord(
@@ -355,8 +426,8 @@ class TestStorageKeys:
 class TestMixJobEndpoints:
     @pytest.fixture(autouse=True)
     def _store(self, monkeypatch):
-        """Force the in-memory store so tests never touch a real database."""
-        store = InMemoryJobStore()
+        """Force a confirmed-write store so tests never touch a real database."""
+        store = ConfirmedWriteJobStore()
         monkeypatch.setattr(job_store_mod, "_store", store)
         yield store
         monkeypatch.setattr(job_store_mod, "_store", None)
@@ -413,7 +484,7 @@ class TestMixJobEndpoints:
         session_id = _register_session(tmp_path, monkeypatch)
         captured = {}
 
-        def _capture(job_id, sid, options):
+        def _capture(job_id, sid, options, **kwargs):
             captured["dimension"] = options.dimension_enabled
             captured["auto"] = options.auto_balance
             captured["trims"] = options.stem_trims
@@ -439,7 +510,7 @@ class TestMixJobEndpoints:
         session_id = _register_session(tmp_path, monkeypatch)
         captured = {}
 
-        def _capture(job_id, sid, options):
+        def _capture(job_id, sid, options, **kwargs):
             captured["character"] = options.character
             captured["seed"] = options.character_seed
 
@@ -478,6 +549,7 @@ class TestMixJobEndpoints:
         key = f"mixes/{session_id}/{session_id}_mix.wav"
         _active_store().update(
             job_id,
+            token=AuthorityToken.from_record(_active_store().get(job_id)),
             status=JobStatus.COMPLETED,
             progress=100,
             result={"r2_key": key, "download_url": "https://expired.example/x"},
@@ -500,7 +572,11 @@ class TestMixJobEndpoints:
 
         key = f"mixes/{session_id}/{session_id}_mix.wav"
         _active_store().update(
-            job_id, status=JobStatus.COMPLETED, progress=100, result={"r2_key": key}
+            job_id,
+            token=AuthorityToken.from_record(_active_store().get(job_id)),
+            status=JobStatus.COMPLETED,
+            progress=100,
+            result={"r2_key": key},
         )
         monkeypatch.setattr(
             settings, "r2_public_url", "https://pub.example", raising=False
@@ -518,6 +594,7 @@ class TestMixJobEndpoints:
 
         _active_store().update(
             job_id,
+            token=AuthorityToken.from_record(_active_store().get(job_id)),
             status=JobStatus.COMPLETED,
             progress=100,
             result={"r2_key": f"mixes/{session_id}/x.wav"},
@@ -541,6 +618,7 @@ class TestMixJobEndpoints:
 
         _active_store().update(
             job_id,
+            token=AuthorityToken.from_record(_active_store().get(job_id)),
             status=JobStatus.COMPLETED,
             progress=100,
             result={"download_url": "https://r2.example/mix.wav"},
@@ -575,7 +653,7 @@ class TestMixJobExecution:
 
     @pytest.fixture(autouse=True)
     def _store(self, monkeypatch):
-        store = InMemoryJobStore()
+        store = ConfirmedWriteJobStore()
         monkeypatch.setattr(job_store_mod, "_store", store)
         yield store
         monkeypatch.setattr(job_store_mod, "_store", None)
@@ -590,10 +668,17 @@ class TestMixJobExecution:
             mix_jobs.storage, "presigned_url", lambda *a, **k: "https://r2/x.wav"
         )
 
-        job = mix_jobs.submit_mix_job(
+        created = mix_jobs.submit_mix_job(
             session_id, mix_jobs.MixJobOptions(), original_path="unused"
         )
-        mix_jobs.run_mix_job(job.job_id, session_id, mix_jobs.MixJobOptions())
+        assert created.record is not None
+        job = created.record
+        mix_jobs.run_mix_job(
+            job.job_id,
+            session_id,
+            mix_jobs.MixJobOptions(),
+            token=AuthorityToken.from_record(job),
+        )
 
         stored = _active_store().get(job.job_id)
         assert stored.status is JobStatus.COMPLETED
@@ -601,9 +686,7 @@ class TestMixJobExecution:
         assert stored.result["download_url"] == "https://r2/x.wav"
         assert stored.result["r2_key"] == f"mixes/{session_id}/{session_id}_mix.wav"
 
-    def test_intermediate_progress_reaches_the_job_record(
-        self, tmp_path, monkeypatch
-    ):
+    def test_intermediate_progress_reaches_the_job_record(self, tmp_path, monkeypatch):
         """Every ``(percent, stage)`` the engine reports must reach the poller.
 
         The UI ring reads ``progress``/``stage`` from the job record, so a
@@ -627,9 +710,7 @@ class TestMixJobExecution:
                 seen.append((kwargs["progress"], kwargs.get("stage")))
             return original_update(self, job_id, **kwargs)
 
-        monkeypatch.setattr(
-            job_store_mod.InMemoryJobStore, "update", _capture_update
-        )
+        monkeypatch.setattr(job_store_mod.InMemoryJobStore, "update", _capture_update)
         monkeypatch.setattr(mix_jobs, "build_mix", _build_with_progress)
         monkeypatch.setattr(
             mix_jobs.storage, "upload_file", lambda *a, **k: "mixes/x.wav"
@@ -638,10 +719,17 @@ class TestMixJobExecution:
             mix_jobs.storage, "presigned_url", lambda *a, **k: "https://r2/x.wav"
         )
 
-        job = mix_jobs.submit_mix_job(
+        created = mix_jobs.submit_mix_job(
             session_id, mix_jobs.MixJobOptions(), original_path="unused"
         )
-        mix_jobs.run_mix_job(job.job_id, session_id, mix_jobs.MixJobOptions())
+        assert created.record is not None
+        job = created.record
+        mix_jobs.run_mix_job(
+            job.job_id,
+            session_id,
+            mix_jobs.MixJobOptions(),
+            token=AuthorityToken.from_record(job),
+        )
 
         assert (0, "split") in seen
         assert (25, "split") in seen
@@ -660,14 +748,21 @@ class TestMixJobExecution:
 
         monkeypatch.setattr(mix_jobs, "build_mix", _boom)
 
-        job = mix_jobs.submit_mix_job(
+        created = mix_jobs.submit_mix_job(
             session_id, mix_jobs.MixJobOptions(), original_path="unused"
         )
-        mix_jobs.run_mix_job(job.job_id, session_id, mix_jobs.MixJobOptions())
+        assert created.record is not None
+        job = created.record
+        mix_jobs.run_mix_job(
+            job.job_id,
+            session_id,
+            mix_jobs.MixJobOptions(),
+            token=AuthorityToken.from_record(job),
+        )
 
         stored = _active_store().get(job.job_id)
         assert stored.status is JobStatus.ERROR
-        assert "dsp exploded" in stored.error
+        assert stored.error == public_error_detail()
 
     def test_r2_failure_marks_the_job_failed(self, tmp_path, monkeypatch):
         """A mix that "succeeded" but whose bytes were never stored must not
@@ -680,14 +775,21 @@ class TestMixJobExecution:
 
         monkeypatch.setattr(mix_jobs.storage, "upload_file", _upload_fail)
 
-        job = mix_jobs.submit_mix_job(
+        created = mix_jobs.submit_mix_job(
             session_id, mix_jobs.MixJobOptions(), original_path="unused"
         )
-        mix_jobs.run_mix_job(job.job_id, session_id, mix_jobs.MixJobOptions())
+        assert created.record is not None
+        job = created.record
+        mix_jobs.run_mix_job(
+            job.job_id,
+            session_id,
+            mix_jobs.MixJobOptions(),
+            token=AuthorityToken.from_record(job),
+        )
 
         stored = _active_store().get(job.job_id)
         assert stored.status is JobStatus.ERROR
-        assert "R2 upload failed" in stored.error
+        assert stored.error == public_error_detail()
 
 
 class TestMixJobRegistersTheSession:
@@ -701,7 +803,7 @@ class TestMixJobRegistersTheSession:
 
     @pytest.fixture(autouse=True)
     def _store(self, monkeypatch):
-        store = InMemoryJobStore()
+        store = ConfirmedWriteJobStore()
         monkeypatch.setattr(job_store_mod, "_store", store)
         yield store
         monkeypatch.setattr(job_store_mod, "_store", None)
@@ -718,10 +820,17 @@ class TestMixJobRegistersTheSession:
         )
 
     def _run(self, session_id: str) -> JobRecord:
-        job = mix_jobs.submit_mix_job(
+        created = mix_jobs.submit_mix_job(
             session_id, mix_jobs.MixJobOptions(), original_path="unused"
         )
-        mix_jobs.run_mix_job(job.job_id, session_id, mix_jobs.MixJobOptions())
+        assert created.record is not None
+        job = created.record
+        mix_jobs.run_mix_job(
+            job.job_id,
+            session_id,
+            mix_jobs.MixJobOptions(),
+            token=AuthorityToken.from_record(job),
+        )
         return _active_store().get(job.job_id)
 
     def test_success_publishes_the_mix_onto_the_session(
@@ -751,9 +860,7 @@ class TestMixJobRegistersTheSession:
         on_disk = session_store_mod.load_sessions()
         reloaded = on_disk[session_id]
         assert reloaded.mix_status == "completed"
-        assert reloaded.mix_r2_key == (
-            f"mixes/{session_id}/{session_id}_mix.wav"
-        )
+        assert reloaded.mix_r2_key == (f"mixes/{session_id}/{session_id}_mix.wav")
         assert reloaded.mix_analysis["mix_status"] == "completed"
 
     def test_r2_key_outlives_the_local_file(self, tmp_path, monkeypatch, delivered):
@@ -781,8 +888,10 @@ class TestMixJobRegistersTheSession:
 
         def _vanished(path, *args, **kwargs):
             # The mix file disappears the instant the worker registers it.
-            return False if str(path).endswith("_mix.wav") else real_exists(
-                path, *args, **kwargs
+            return (
+                False
+                if str(path).endswith("_mix.wav")
+                else real_exists(path, *args, **kwargs)
             )
 
         monkeypatch.setattr(mix_jobs.Path, "exists", _vanished)
@@ -854,8 +963,10 @@ class TestMixJobRegistersTheSession:
         real_exists = Path.exists
 
         def _vanished(path, *args, **kwargs):
-            return False if str(path).endswith("_mix.wav") else real_exists(
-                path, *args, **kwargs
+            return (
+                False
+                if str(path).endswith("_mix.wav")
+                else real_exists(path, *args, **kwargs)
             )
 
         monkeypatch.setattr(mix_jobs.Path, "exists", _vanished)

@@ -2,8 +2,9 @@
 
 The suite drives ``submit_project_mix_job`` / ``run_project_mix_job`` and the
 mastering twins directly for the DSP + store mechanics, and the HTTP endpoints
-for the ownership and status contracts, with the real ``InMemoryJobStore`` in
-play — the same seam the separation suite uses.
+for the ownership and status contracts. The store is the ``InMemoryJobStore``
+reporting a durably confirmed write: dispatch now requires ``WRITE_CONFIRMED``,
+and the plain in-memory store answers ``CREATED_LOCAL`` on purpose.
 """
 
 from __future__ import annotations
@@ -15,16 +16,26 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from job_store_fakes import ConfirmedWriteJobStore, UnconfirmedJobStore
 
 import audiomind.api.projects as projects_mod
 import audiomind.services.project_jobs as jobs_mod
 import audiomind.services.supabase_client as supabase_mod
+from audiomind.api.errors import PUBLIC_JOB_CREATION_DETAIL, public_error_detail
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import MasteringParameters
 from audiomind.services import storage as storage_mod
 from audiomind.services.compile_project import MixPlan, StateProjection, compile
-from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
+from audiomind.services.job_store import (
+    AuthorityToken,
+    InMemoryJobStore,
+    JobCreateResult,
+    JobCreateStatus,
+    JobRecord,
+    JobStatus,
+    set_job_store,
+)
 
 client = TestClient(app)
 
@@ -72,9 +83,7 @@ class _FakeTable:
             row.setdefault("id", str(uuid.uuid4()))
             rows.append(row)
             return SimpleNamespace(data=[dict(row)])
-        matched = [
-            r for r in rows if all(r.get(c) == v for c, v in self._filters)
-        ]
+        matched = [r for r in rows if all(r.get(c) == v for c, v in self._filters)]
         if self._op == "update":
             for row in matched:
                 row.update(self._patch or {})
@@ -114,20 +123,25 @@ class _FakeClient:
 
 
 @pytest.fixture
-def store() -> InMemoryJobStore:
-    """A fresh in-memory job store, isolated from other tests."""
-    fresh = InMemoryJobStore()
+def store() -> ConfirmedWriteJobStore:
+    """A fresh confirmed-write job store, isolated from other tests."""
+    fresh = ConfirmedWriteJobStore()
     set_job_store(fresh)
     yield fresh
     set_job_store(None)
 
 
+def _unwrap(created: JobCreateResult) -> JobRecord:
+    """The record of a submit the test expects to be durably confirmed."""
+    assert created.status is JobCreateStatus.WRITE_CONFIRMED
+    assert created.record is not None
+    return created.record
+
+
 @pytest.fixture
 def fake_db(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
     fake = _FakeClient()
-    monkeypatch.setattr(
-        supabase_mod, "get_supabase_client", lambda *_a, **_k: fake
-    )
+    monkeypatch.setattr(supabase_mod, "get_supabase_client", lambda *_a, **_k: fake)
     monkeypatch.setattr(settings, "license_key", "")
     return fake
 
@@ -135,7 +149,12 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
 @pytest.fixture
 def dsp_mix(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Stub the R2 transfers and the mix engine for mix worker tests."""
-    calls: dict[str, Any] = {"uploads": [], "mix_kwargs": []}
+    calls: dict[str, Any] = {
+        "uploads": [],
+        "mix_kwargs": [],
+        "mix_output_dirs": [],
+        "mix_paths": [],
+    }
 
     def _download(key: str, local_path: str) -> str:
         Path(local_path).write_bytes(_DOWNLOAD_BYTES)
@@ -147,8 +166,12 @@ def dsp_mix(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     def _engine(session_id: str, input_path: str, **kw: Any) -> dict[str, Any]:
         calls["mix_kwargs"].append(kw)
-        out = Path(input_path).parent / "mixed.wav"
+        output_dir = Path(kw["output_dir"])
+        output_dir.mkdir(parents=True, exist_ok=True)
+        calls["mix_output_dirs"].append(output_dir)
+        out = output_dir / "mixed.wav"
         out.write_bytes(b"RIFF....mix")
+        calls["mix_paths"].append(out)
         return {"mix_path": str(out), "sample_rate": 44100, "duration_seconds": 3.5}
 
     monkeypatch.setattr(storage_mod, "download_to", _download)
@@ -174,7 +197,10 @@ def dsp_master(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return key
 
     def _engine(
-        input_path: str | Path, output_path: str | Path, params: MasteringParameters, **_kw: Any
+        input_path: str | Path,
+        output_path: str | Path,
+        params: MasteringParameters,
+        **_kw: Any,
     ) -> dict[str, Any]:
         calls["params"] = params
         Path(output_path).write_bytes(b"RIFF....master")
@@ -229,7 +255,8 @@ class TestSubmit:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
         assert record.kind == "mix"
         assert record.meta["asset_id"] == aid
         assert record.meta["r2_key"] == f"projects/{pid}/original/{aid}.wav"
@@ -242,7 +269,8 @@ class TestSubmit:
         pid, newer = _seed(fake_db, created_at="2026-10-09T00:00:00+00:00")
         assert newer != older
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", None, fake_db, plan)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", None, fake_db, plan)
+        record = _unwrap(created)
         assert record.meta["asset_id"] == newer
 
     def test_master_submit_pins_asset_and_plan(
@@ -255,7 +283,8 @@ class TestSubmit:
             output_bit_depth=24,
             parameters=MasteringParameters(target_lufs_db=-16.0),
         )
-        record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        created = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
         assert record.kind == "master"
         assert record.meta["asset_id"] == aid
         assert record.meta["plan"]["preset_id"] == "universal"
@@ -285,13 +314,71 @@ class TestSubmit:
 
 
 class TestMixWorker:
+    def test_mix_uses_owned_scratch_and_cleans_after_registration(
+        self, store: InMemoryJobStore, fake_db: _FakeClient, dsp_mix: dict[str, Any]
+    ) -> None:
+        pid, aid = _seed(fake_db)
+        plan = compile(None, StateProjection())
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
+
+        output_dir = dsp_mix["mix_output_dirs"][0]
+        assert output_dir.is_relative_to(settings.scratch_dir.resolve())
+        assert not output_dir.exists()
+        assert store.get(record.job_id).status == JobStatus.COMPLETED
+        assert dsp_mix["uploads"] == [store.get(record.job_id).result["r2_key"]]
+
+    def test_mix_quota_admission_failure_marks_job_error(
+        self,
+        store: InMemoryJobStore,
+        fake_db: _FakeClient,
+        dsp_mix: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from contextlib import contextmanager
+
+        from audiomind.services.scratch import ScratchQuotaExceededError
+
+        class RejectingManager:
+            @contextmanager
+            def job(self, _job_id: str):
+                raise ScratchQuotaExceededError("SCRATCH_QUOTA_EXCEEDED")
+                yield
+
+        monkeypatch.setattr(
+            jobs_mod.ScratchManager,
+            "from_settings",
+            classmethod(lambda _cls: RejectingManager()),
+        )
+        pid, aid = _seed(fake_db)
+        created = jobs_mod.submit_project_mix_job(
+            pid, "user-a", aid, fake_db, compile(None, StateProjection())
+        )
+        record = _unwrap(created)
+
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
+
+        assert store.get(record.job_id).status == JobStatus.ERROR
+        # P0-3.4.8: quota internals stay in the log, never in the job record.
+        assert store.get(record.job_id).error == public_error_detail()
+        assert dsp_mix["uploads"] == []
+
     def test_mix_completes_and_registers_the_master(
         self, store: InMemoryJobStore, fake_db: _FakeClient, dsp_mix: dict[str, Any]
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_mix_job(record.job_id)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         done = store.get(record.job_id)
         assert done.status == JobStatus.COMPLETED
@@ -315,8 +402,11 @@ class TestMixWorker:
             auto_balance=True,
             stem_trims={"drums_db": -1.0},
         )
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_mix_job(record.job_id)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         assert store.get(record.job_id).status == JobStatus.COMPLETED
         kwargs = dsp_mix["mix_kwargs"][0]
@@ -329,8 +419,11 @@ class TestMixWorker:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = MixPlan(character="commercial_alt_pop")
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_mix_job(record.job_id)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         assert store.get(record.job_id).status == JobStatus.COMPLETED
         kwargs = dsp_mix["mix_kwargs"][0]
@@ -341,8 +434,11 @@ class TestMixWorker:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_mix_job(record.job_id)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         assert store.get(record.job_id).status == JobStatus.COMPLETED
         kwargs = dsp_mix["mix_kwargs"][0]
@@ -357,17 +453,22 @@ class TestMixWorker:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
 
         def _boom(*_a: Any, **_k: Any) -> dict[str, Any]:
             raise RuntimeError("Mix engine exploded")
 
         monkeypatch.setattr(jobs_mod, "build_mix", _boom)
-        jobs_mod.run_project_mix_job(record.job_id)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         done = store.get(record.job_id)
         assert done.status == JobStatus.ERROR
-        assert "Mix engine exploded" in (done.error or "")
+        # P0-3.4.8: the exception text is logged, the poller sees the generic
+        # detail. A DSP traceback in the job record was a leak.
+        assert done.error == public_error_detail()
 
 
 # ── Master worker mechanics ─────────────────────────────────────────────────
@@ -387,8 +488,11 @@ class TestMasterWorker:
             output_bit_depth=24,
             parameters=MasteringParameters(target_lufs_db=-16.0),
         )
-        record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_master_job(record.job_id)
+        created = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_master_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         done = store.get(record.job_id)
         assert done.status == JobStatus.COMPLETED
@@ -413,8 +517,11 @@ class TestMasterWorker:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())  # no preset, no intent
-        record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_master_job(record.job_id)
+        created = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_master_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         assert store.get(record.job_id).status == JobStatus.COMPLETED
         params = dsp_master["params"]
@@ -434,17 +541,21 @@ class TestMasterWorker:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        created = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
 
         def _boom(*_a: Any, **_k: Any) -> dict[str, Any]:
             raise RuntimeError("Mastering chain exploded")
 
         monkeypatch.setattr(jobs_mod, "process_audio", _boom)
-        jobs_mod.run_project_master_job(record.job_id)
+        jobs_mod.run_project_master_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
         done = store.get(record.job_id)
         assert done.status == JobStatus.ERROR
-        assert "Mastering chain exploded" in (done.error or "")
+        # P0-3.4.8: the mastering exception is logged, not published.
+        assert done.error == public_error_detail()
 
 
 # ── HTTP endpoints ──────────────────────────────────────────────────────────
@@ -514,9 +625,7 @@ class TestProjectJobEndpoints:
     ) -> None:
         pid, _ = _seed(fake_db)
         fake_db.tables["audio_assets"].clear()
-        resp = client.post(
-            f"/api/projects/{pid}/jobs/master", json={}, headers=_auth()
-        )
+        resp = client.post(f"/api/projects/{pid}/jobs/master", json={}, headers=_auth())
         assert resp.status_code == 422, resp.text
 
     def test_missing_token_is_401(
@@ -524,6 +633,82 @@ class TestProjectJobEndpoints:
     ) -> None:
         resp = client.post(f"/api/projects/{uuid.uuid4()}/jobs/mix", json={})
         assert resp.status_code == 401
+
+    # ── Creation status gate (P0-3.4.5) ───────────────────────────────────
+    #
+    # Only ``WRITE_CONFIRMED`` may answer 202 and enqueue the project worker.
+    # The unconfirmed stores keep nothing, so a dispatched worker would be
+    # operating on a row no poll can ever serve.
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            JobCreateStatus.WRITE_FAILED,
+            JobCreateStatus.WRITE_UNKNOWN,
+            JobCreateStatus.CREATED_LOCAL,
+        ],
+    )
+    def test_mix_unconfirmed_creation_is_503_without_dispatching(
+        self,
+        status: JobCreateStatus,
+        fake_db: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        queued: list[str] = []
+        monkeypatch.setattr(
+            projects_mod, "run_project_mix_job", lambda *a, **k: queued.append("mix")
+        )
+        set_job_store(
+            InMemoryJobStore()
+            if status is JobCreateStatus.CREATED_LOCAL
+            else UnconfirmedJobStore(status)
+        )
+        pid, aid = _seed(fake_db)
+
+        resp = client.post(
+            f"/api/projects/{pid}/jobs/mix",
+            json={"asset_id": aid},
+            headers=_auth(),
+        )
+
+        assert resp.status_code == 503, resp.text
+        assert "job_id" not in resp.json()
+        # S1: authenticated or not, the store's own error is not client copy.
+        assert resp.json()["detail"] == PUBLIC_JOB_CREATION_DETAIL
+        assert "insert rejected" not in resp.text
+        assert queued == []
+
+    @pytest.mark.parametrize(
+        "status",
+        [JobCreateStatus.WRITE_FAILED, JobCreateStatus.WRITE_UNKNOWN],
+    )
+    def test_master_unconfirmed_creation_is_503_without_dispatching(
+        self,
+        status: JobCreateStatus,
+        fake_db: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        queued: list[str] = []
+        monkeypatch.setattr(
+            projects_mod,
+            "run_project_master_job",
+            lambda *a, **k: queued.append("master"),
+        )
+        set_job_store(UnconfirmedJobStore(status))
+        pid, aid = _seed(fake_db)
+
+        resp = client.post(
+            f"/api/projects/{pid}/jobs/master",
+            json={"asset_id": aid},
+            headers=_auth(),
+        )
+
+        assert resp.status_code == 503, resp.text
+        assert "job_id" not in resp.json()
+        # S1: authenticated or not, the store's own error is not client copy.
+        assert resp.json()["detail"] == PUBLIC_JOB_CREATION_DETAIL
+        assert "insert rejected" not in resp.text
+        assert queued == []
 
 
 # ── Shared poll endpoints (reused, not duplicated) ──────────────────────────
@@ -535,10 +720,14 @@ class TestProjectPoll:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_mix_job(record.job_id)
+        created = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_mix_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
-        resp = client.get(f"/api/jobs/mix/{record.job_id}")
+        # Job ids are not credentials: poll as the owner (D2).
+        resp = client.get(f"/api/jobs/mix/{record.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"
@@ -553,10 +742,14 @@ class TestProjectPoll:
     ) -> None:
         pid, aid = _seed(fake_db)
         plan = compile(None, StateProjection())
-        record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
-        jobs_mod.run_project_master_job(record.job_id)
+        created = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
+        record = _unwrap(created)
+        jobs_mod.run_project_master_job(
+            record.job_id, token=AuthorityToken.from_record(record)
+        )
 
-        resp = client.get(f"/api/jobs/master/{record.job_id}")
+        # Job ids are not credentials: poll as the owner (D2).
+        resp = client.get(f"/api/jobs/master/{record.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"

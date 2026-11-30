@@ -38,6 +38,7 @@ escapes. ``list_beats`` skips symlinks and ``delete_beat`` rejects them.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import uuid
@@ -50,10 +51,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from audiomind.api.auth import UserContext, get_user_context
+from audiomind.api.errors import public_error_detail
 from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import BeatData, SessionData
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -168,9 +172,10 @@ def _read_beat_metadata(beat_dir: Path, beat_id: str) -> dict[str, Any]:
     try:
         data = json.loads(beat_json.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as e:
+        logger.warning("Failed to read beat metadata: %s", e)
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to read beat metadata: {e}",
+            detail=public_error_detail(),
         ) from e
     if not isinstance(data, dict):
         raise HTTPException(status_code=500, detail="Invalid beat metadata.")
@@ -250,8 +255,9 @@ async def generate_beat(
             output_dir=output_dir,
         )
     except Exception as e:
+        logger.warning("Beat generation failed: %s", e)
         raise HTTPException(
-            status_code=500, detail=f"Beat generation failed: {e}",
+            status_code=500, detail=public_error_detail(),
         ) from e
 
     return BeatData(
@@ -370,9 +376,10 @@ async def save_beat(
     except OSError as e:
         # Clean up partial copy if metadata write fails
         shutil.rmtree(str(dest_dir))
+        logger.warning("Failed to write beat metadata: %s", e)
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to write beat metadata: {e}",
+            detail=public_error_detail(),
         ) from e
 
     return {"message": "Beat saved successfully", "beat_id": beat_id}

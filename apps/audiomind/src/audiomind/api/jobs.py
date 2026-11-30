@@ -6,11 +6,10 @@ that read from and write to Supabase Cloud Storage and PostgreSQL.
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
 import time
-import traceback
-import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,14 +23,24 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.errors import job_creation_unavailable, public_error_detail
 from audiomind.api.license import require_license
+from audiomind.api.ownership import (
+    JobOwnerGuard,
+    owner_meta,
+    require_anonymous_operation,
+    require_owner,
+    require_session_owner,
+)
 from audiomind.config import settings
+from audiomind.models.audio import SessionData
 from audiomind.processing.agentic_loop import (
     Decision,
     TransportUnavailableError,
 )
 from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, storage, supabase_client
 from audiomind.services.agent_jobs import (
     ensure_transport_available,
     run_agent_job,
@@ -42,15 +51,124 @@ from audiomind.services.agent_jobs import (
 from audiomind.services.dsp_worker import (
     MasterJobPayload,
     execute_master_job,
+    finalize_master_job,
     get_job_status,
     run_async_master_job,
 )
-from audiomind.services.job_store import get_job_store, is_stale, public_view
+from audiomind.services.job_store import (
+    JobCreateStatus,
+    get_job_store,
+    is_stale,
+    public_view,
+)
 from audiomind.services.mix_jobs import MixJobOptions, run_mix_job, submit_mix_job
+from audiomind.services.safe_fetch import UnsafeURLError, validate_safe_url
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+_TRACK_NOT_FOUND = "Track not found"
+
+
+def _master_owner_unverifiable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=public_error_detail(),
+    )
+
+
+def _has_control_char(value: str) -> bool:
+    """Whether ``value`` holds a C0 control character or DEL."""
+    return any(ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+
+
+def _authorize_master_payload(
+    payload: MasterJobPayload, ctx: UserContext | None
+) -> None:
+    """Scope a stateless master job to the verified caller (D2).
+
+    The worker reads ``tracks`` and Storage with the server Supabase client,
+    so nothing downstream checks ownership: ``user_id``, ``track_id`` and
+    ``input_storage_path`` in the body are client input.
+
+    * ``user_id`` is replaced by the verified identity (``None`` when
+      anonymous); the body value is never trusted.
+    * ``input_storage_path`` must sit under the caller's own ``{user_id}/``
+      prefix. An anonymous caller owns no prefix.
+    * The track's recorded owner goes through :func:`require_owner`, the same
+      rule as a session: owned tracks only for their owner, an unknown track
+      only for an anonymous caller (whose job persists nothing to any account).
+    * A lookup that fails is an unknown owner and fails closed (503).
+    """
+    payload.user_id = ctx.user_id if ctx is not None else None
+
+    # The worker downloads ``input_audio_url or input_storage_path`` and reads
+    # any non-http source as a path in the originals bucket, so a non-http
+    # "URL" would skip the prefix check below. Its http check is exact
+    # (case-sensitive, no strip): validate the raw string it will read, never
+    # a normalized copy.
+    url = payload.input_audio_url or ""
+    if url:
+        if _has_control_char(url) or not url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND)
+        try:
+            validate_safe_url(url)
+        except UnsafeURLError as exc:
+            logger.warning("Rejected unsafe master input URL: %s", exc)
+            raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND) from exc
+
+    path = payload.input_storage_path or ""
+    if path:
+        # Only the exact relative form is read verbatim: storage3 parses a
+        # leading '//' as a URL host and drops it, and whitespace is kept.
+        # URL parsers delete tab/newline/CR, so ".	." would become "..".
+        if path != path.strip() or path.startswith("/") or _has_control_char(path):
+            raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND)
+        # The download strips everything before the first ':' and the storage
+        # server may decode '%' or treat '\\' as a separator: the path checked
+        # here must be the path that is read.
+        if any(char in path for char in (":", "%", "\\")):
+            raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND)
+        segments = path.split("/")
+        if len(segments) < 2 or any(seg in ("", ".", "..") for seg in segments):
+            raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND)
+        require_owner(segments[0], ctx, _TRACK_NOT_FOUND)
+
+    client = supabase_client.get_admin_supabase_client()
+    if client is None:
+        # No tables to read. Neither can the worker: it persists nothing
+        # without a client. Only an anonymous caller or the explicit dev
+        # identity (no real token) may proceed; a real token whose owner
+        # cannot be checked fails closed.
+        if ctx is None or ctx.token is None:
+            return
+        raise _master_owner_unverifiable()
+    try:
+        res = (
+            client.table("tracks")
+            .select("user_id")
+            .eq("id", payload.track_id)
+            .maybe_single()
+            .execute()
+        )
+    except Exception as exc:  # noqa: BLE001 -- an unknown owner fails closed
+        logger.warning(
+            "Track ownership lookup failed code=MASTER_OWNER_UNVERIFIABLE track=%s",
+            payload.track_id,
+        )
+        raise _master_owner_unverifiable() from exc
+    data = getattr(res, "data", None) if res is not None else None
+    if data is None:
+        require_owner(None, ctx, _TRACK_NOT_FOUND)
+        return
+    if not isinstance(data, dict):
+        raise _master_owner_unverifiable()
+    owner = data.get("user_id")
+    if owner is None or not str(owner):
+        # A track row always has an owner; one without is unreadable.
+        raise HTTPException(status_code=404, detail=_TRACK_NOT_FOUND)
+    require_owner(str(owner), ctx, _TRACK_NOT_FOUND)
 
 
 @router.post(
@@ -62,6 +180,8 @@ async def submit_master_job(
     payload: MasterJobPayload,
     background_tasks: BackgroundTasks,
     _: object = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),
+    _anon: None = Depends(require_anonymous_operation("stateless_master_job")),
 ) -> Any:
     """Submit a stateless DSP mastering job.
 
@@ -77,16 +197,41 @@ async def submit_master_job(
     task is queued. The client polls as soon as it gets the response, so
     queueing first would leave a window where a fast poll 404s on a job that
     exists but has not been registered yet.
+
+    Ownership is checked before anything is created or executed: the body's
+    ``user_id`` is replaced by the verified identity, and the track and
+    storage path must belong to the caller (see ``_authorize_master_payload``).
+    The job records its owner so only that caller can poll it.
     """
+    _authorize_master_payload(payload, ctx)
     if payload.is_async:
         store = get_job_store()
-        record = store.create("master", meta={"track_id": payload.track_id})
+        creation = store.create(
+            "master", meta={"track_id": payload.track_id, **owner_meta(ctx)}
+        )
+        if (
+            creation.status is not JobCreateStatus.WRITE_CONFIRMED
+            or creation.record is None
+        ):
+            # Fail close: a creation that was not durably confirmed must never
+            # be dispatched, and the client must never receive a job_id that is
+            # not backed by a confirmed write. The store's diagnostics stay in
+            # the server log: they can carry PostgREST text and internal URLs.
+            raise job_creation_unavailable(creation, kind="master")
+        record = creation.record
+        token = creation.token
+        if token is None or token.job_id != record.job_id:
+            raise job_creation_unavailable(creation, kind="master")
         logger.info(
             "Mastering job %s queued for track %s",
             record.job_id,
             payload.track_id,
         )
-        background_tasks.add_task(run_async_master_job, payload, record.job_id)
+        # The worker receives the exact authority issued by this confirmed
+        # creation; it must never recover authority from a later read.
+        background_tasks.add_task(
+            run_async_master_job, payload, record.job_id, token=token
+        )
         return {
             "job_id": record.job_id,
             "track_id": payload.track_id,
@@ -94,38 +239,57 @@ async def submit_master_job(
             "message": "Mastering job queued in background",
         }
 
-    # Synchronous execution
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    # Synchronous execution. It still needs a confirmed Job Store record:
+    # without one there is no accepted final write to observe before a master
+    # may be published.
+    store = get_job_store()
+    creation = store.create(
+        "master", meta={"track_id": payload.track_id, **owner_meta(ctx)}
+    )
+    if (
+        creation.status is not JobCreateStatus.WRITE_CONFIRMED
+        or creation.record is None
+    ):
+        raise job_creation_unavailable(creation, kind="master")
+    job_id = creation.record.job_id
+    token = creation.token
+    if token is None or token.job_id != job_id:
+        raise job_creation_unavailable(creation, kind="master")
     try:
-        result = execute_master_job(payload, job_id=job_id)
+        result = execute_master_job(payload, job_id=job_id, token=token)
+        result = finalize_master_job(payload, result, job_id, token=token)
     except Exception as exc:  # noqa: BLE001 -- the HTTP error is the report
-        # Railway only shows the access log line ("500 Internal Server Error")
-        # unless the handler prints the traceback itself. This app configures no
-        # logging handlers, so `print` is the one sink guaranteed to be visible.
-        print(
-            f"--- ERROR EN /api/jobs/master (job={job_id}, "
-            f"track={payload.track_id}) ---"
+        # The traceback and the inputs stay in the log for the operator. Never
+        # print them: stdout is the public access log, and the payload carries
+        # a presigned ``input_audio_url``.
+        logger.exception(
+            "Mastering job failed code=MASTER_JOB_FAILED job=%s track=%s",
+            job_id,
+            payload.track_id,
         )
-        traceback.print_exc()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc) or exc.__class__.__name__,
+            detail=public_error_detail(),
         ) from exc
 
     if not result.success:
         reason = result.error or "Mastering pipeline failed"
         # A pipeline that reports `success=False` raised nothing, so there is no
-        # traceback: the reason plus the exact inputs it resolved ARE the
-        # diagnosis. Printing them is what makes the next 500 readable.
-        print(
-            f"--- ERROR EN /api/jobs/master (job={job_id}, "
-            f"track={payload.track_id}, "
-            f"input_audio_url={payload.input_audio_url!r}, "
-            f"input_storage_path={payload.input_storage_path!r}) --- {reason}"
+        # traceback: the reason plus the fact that inputs were resolved ARE the
+        # diagnosis. The values themselves are not logged (signed URL, storage
+        # path); the client only ever sees the generic public detail.
+        logger.error(
+            "Mastering job reported failure code=MASTER_JOB_UNSUCCESSFUL job=%s "
+            "track=%s has_audio_url=%s has_storage_path=%s reason=%s",
+            job_id,
+            payload.track_id,
+            bool(payload.input_audio_url),
+            bool(payload.input_storage_path),
+            reason,
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=reason,
+            detail=public_error_detail(),
         )
     return result
 
@@ -134,7 +298,10 @@ async def submit_master_job(
     "/master/{job_id}",
     summary="Query status and result of a mastering job",
 )
-async def get_master_job(job_id: str) -> dict[str, Any]:
+async def get_master_job(
+    job_id: str,
+    _owner: None = Depends(JobOwnerGuard("Mastering job '{job_id}' not found")),
+) -> dict[str, Any]:
     """Retrieve the status and results of an asynchronous mastering job."""
     status_info = get_job_status(job_id)
     if not status_info:
@@ -221,6 +388,9 @@ async def submit_mix(
     background_tasks: BackgroundTasks,
     payload: MixJobRequest | None = None,
     _: object = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mix_job")),
 ) -> dict[str, Any]:
     """Queue the Mix Engine for a session and return a job id at once.
 
@@ -247,9 +417,7 @@ async def submit_mix(
     ):
         raise HTTPException(
             status_code=422,
-            detail=demo_guard.demo_duration_message(
-                settings.demo_max_duration_seconds
-            ),
+            detail=demo_guard.demo_duration_message(settings.demo_max_duration_seconds),
         )
 
     request = payload or MixJobRequest()
@@ -260,15 +428,27 @@ async def submit_mix(
         character=request.character if request else None,
         character_seed=request.character_seed if request else None,
     )
-    record = submit_mix_job(
-        session_id, options, original_path=str(session.original_path)
+    result = submit_mix_job(
+        session_id,
+        options,
+        original_path=str(session.original_path),
+        owner_user_id=ctx.user_id if ctx is not None else None,
     )
+    if result.status is not JobCreateStatus.WRITE_CONFIRMED or result.record is None:
+        # Fail close: only a durably confirmed creation may flip the session
+        # to processing and dispatch the mix. Public detail stays generic.
+        raise job_creation_unavailable(result, kind="mix")
+    record = result.record
+    token = result.token
+    if token is None:
+        raise job_creation_unavailable(result, kind="mix")
 
     # Mark the session as mixing BEFORE the task starts so a concurrent
     # GET /session/{id} never reports a running mix as absent.
     session.mix_status = "processing"
-
-    background_tasks.add_task(run_mix_job, record.job_id, session_id, options)
+    background_tasks.add_task(
+        run_mix_job, record.job_id, session_id, options, token=token
+    )
     return {
         "job_id": record.job_id,
         "session_id": session_id,
@@ -281,7 +461,10 @@ async def submit_mix(
     "/mix/{job_id}",
     summary="Query status and result of a mix job",
 )
-async def get_mix_job(job_id: str) -> dict[str, Any]:
+async def get_mix_job(
+    job_id: str,
+    _owner: None = Depends(JobOwnerGuard("Mix job '{job_id}' not found")),
+) -> dict[str, Any]:
     """Report the state of a submitted mix job.
 
     A job whose worker died mid-mix is reported as ``error``: the worker is
@@ -358,7 +541,10 @@ _STALE_SEPARATE_ERROR = (
     "/separate/{job_id}",
     summary="Query status and result of a stem-separation job",
 )
-async def get_separate_job(job_id: str) -> dict[str, Any]:
+async def get_separate_job(
+    job_id: str,
+    _owner: None = Depends(JobOwnerGuard("Separate job '{job_id}' not found")),
+) -> dict[str, Any]:
     """Report the state of a submitted separation job.
 
     A job whose worker died is reported as ``error`` via the lease, exactly
@@ -425,9 +611,7 @@ def _fresh_stem_urls(record: Any) -> dict[str, Any]:
 
 #: Reported when an agent job outlived its lease. Same reason as the mix job: a
 #: worker killed mid-run cannot write the reason itself.
-_STALE_AGENT_ERROR = (
-    "The job was interrupted (the worker stopped before it finished)"
-)
+_STALE_AGENT_ERROR = "The job was interrupted (the worker stopped before it finished)"
 
 
 class AgentRunRequest(BaseModel):
@@ -465,6 +649,9 @@ async def submit_agent(
     background_tasks: BackgroundTasks,
     payload: AgentRunRequest | None = None,
     _: object = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("agent_job")),
 ) -> dict[str, Any]:
     """Queue the Productor IA for a session and return a job id at once.
 
@@ -490,32 +677,43 @@ async def submit_agent(
     ):
         raise HTTPException(
             status_code=422,
-            detail=demo_guard.demo_duration_message(
-                settings.demo_max_duration_seconds
-            ),
+            detail=demo_guard.demo_duration_message(settings.demo_max_duration_seconds),
         )
 
     try:
         ensure_transport_available()
     except TransportUnavailableError as exc:
+        logger.error("Agent transport unavailable: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=public_error_detail(),
         ) from exc
 
     request = payload or AgentRunRequest()
-    record = submit_agent_job(session_id, prompt=request.prompt)
+    result = submit_agent_job(
+        session_id,
+        prompt=request.prompt,
+        owner_user_id=ctx.user_id if ctx is not None else None,
+    )
+    if result.status is not JobCreateStatus.WRITE_CONFIRMED or result.record is None:
+        # Fail close: only a durably confirmed creation may dispatch the agent.
+        raise job_creation_unavailable(result, kind="agent")
+    token = result.token
+    if token is None:
+        raise job_creation_unavailable(result, kind="agent")
     background_tasks.add_task(
         run_agent_job,
-        record.job_id,
+        result.record.job_id,
         session_id,
         request.prompt,
         request.decision,
+        token=token,
     )
     return {
-        "job_id": record.job_id,
+        "job_id": result.record.job_id,
         "session_id": session_id,
-        "status": record.status.value,
-        "poll_url": f"/api/jobs/agent/{record.job_id}",
+        "status": result.record.status.value,
+        "poll_url": f"/api/jobs/agent/{result.record.job_id}",
     }
 
 
@@ -528,6 +726,9 @@ async def submit_agent_analyze(
     session_id: str,
     background_tasks: BackgroundTasks,
     _: object = Depends(require_license),
+    ctx: UserContext | None = Depends(get_optional_user_context),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("agent_analyze_job")),
 ) -> dict[str, Any]:
     """The FIRST breakpoint: measure, judge, and ask the user which route to run.
 
@@ -558,17 +759,30 @@ async def submit_agent_analyze(
     try:
         ensure_transport_available()
     except TransportUnavailableError as exc:
+        logger.error("Agent analyze transport unavailable: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=public_error_detail(),
         ) from exc
 
-    record = submit_analyze_job(session_id)
-    background_tasks.add_task(run_analyze_job, record.job_id, session_id)
+    result = submit_analyze_job(
+        session_id, owner_user_id=ctx.user_id if ctx is not None else None
+    )
+    if result.status is not JobCreateStatus.WRITE_CONFIRMED or result.record is None:
+        # Fail close: only a durably confirmed creation may dispatch the
+        # analysis job.
+        raise job_creation_unavailable(result, kind="agent_analyze")
+    token = result.token
+    if token is None:
+        raise job_creation_unavailable(result, kind="agent_analyze")
+    background_tasks.add_task(
+        run_analyze_job, result.record.job_id, session_id, token=token
+    )
     return {
-        "job_id": record.job_id,
+        "job_id": result.record.job_id,
         "session_id": session_id,
-        "status": record.status.value,
-        "poll_url": f"/api/jobs/agent/{record.job_id}",
+        "status": result.record.status.value,
+        "poll_url": f"/api/jobs/agent/{result.record.job_id}",
     }
 
 
@@ -576,7 +790,10 @@ async def submit_agent_analyze(
     "/agent/{job_id}",
     summary="Query status and result of an agentic mix+master job",
 )
-async def get_agent_job(job_id: str) -> dict[str, Any]:
+async def get_agent_job(
+    job_id: str,
+    _owner: None = Depends(JobOwnerGuard("Agent job '{job_id}' not found")),
+) -> dict[str, Any]:
     """Report the state of a submitted agent job.
 
     A job whose worker died mid-run is reported as ``error`` via the lease,
@@ -607,7 +824,10 @@ async def get_agent_job(job_id: str) -> dict[str, Any]:
     "/agent/{job_id}/events",
     summary="Stream agent job state and completed stems as server-sent events",
 )
-def stream_agent_job(job_id: str) -> StreamingResponse:
+def stream_agent_job(
+    job_id: str,
+    _owner: None = Depends(JobOwnerGuard("Agent job '{job_id}' not found")),
+) -> StreamingResponse:
     """Stream durable job snapshots until the agent run reaches a terminal state.
 
     The job store remains the source of truth. This endpoint only adapts its
@@ -621,7 +841,7 @@ def stream_agent_job(job_id: str) -> StreamingResponse:
             detail=f"Agent job '{job_id}' not found",
         )
 
-    def events():
+    def events() -> Iterator[str]:
         last_payload: str | None = None
         last_heartbeat = time.monotonic()
         while True:
@@ -698,4 +918,3 @@ def _agent_url(key: str) -> str | None:
     except storage.StorageError:
         logger.warning("Could not re-sign agent url for %s", key, exc_info=True)
         return None
-

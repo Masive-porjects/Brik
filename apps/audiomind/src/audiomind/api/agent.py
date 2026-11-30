@@ -37,11 +37,14 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from audiomind.api.auth import UserContext, get_optional_user_context, require_user
+from audiomind.api.errors import public_error_detail
+from audiomind.api.ownership import get_owned_session, require_anonymous_operation
 from audiomind.intelligence.rag.chunk import Chunk
 from audiomind.intelligence.rag.embed import EmbeddingUnavailableError, OllamaEmbedder
 from audiomind.intelligence.rag.index import RagIndex, SearchMode
@@ -227,16 +230,19 @@ def get_index() -> RagIndex:
 
         index_dir = _config().index_dir
         if not Path(index_dir).exists():
-            _index_error = (
-                "El índice del RAG no está construido. "
-                "Correr: python -m audiomind.intelligence.rag build"
-            )
+            # Public detail is intentionally generic: build commands and index
+            # paths are diagnostics, never part of the HTTP contract.
+            log.warning("RAG index is missing at %s", index_dir)
+            _index_error = public_error_detail()
             raise HTTPException(status_code=503, detail=_index_error)
 
         try:
             _index = RagIndex.load(Path(index_dir))
         except Exception as exc:  # noqa: BLE001
-            _index_error = f"No se pudo cargar el índice del RAG: {exc}"
+            # The exception names the index path and whichever dependency
+            # failed to load: useful in the log, never in the response.
+            log.warning("No se pudo cargar el índice del RAG", exc_info=True)
+            _index_error = "La búsqueda no está disponible ahora mismo."
             raise HTTPException(status_code=503, detail=_index_error) from exc
 
         log.info(
@@ -306,11 +312,19 @@ def _effective_mode(
 
 
 @router.post("/agent/rag/search", response_model=RagSearchResponse)
-def rag_search(payload: RagSearchRequest) -> RagSearchResponse:
+def rag_search(
+    payload: RagSearchRequest,
+    _user_id: Annotated[str, Depends(require_user)],
+) -> RagSearchResponse:
     """Busca evidencia en los manuales de mezcla y devuelve fragmentos citables.
 
-    Es el puente que hoy no existe: el RAG vive en Python como CLI y el agente
-    que decide no lo puede consultar.
+    Requiere un usuario autenticado: la búsqueda es de solo lectura, pero el
+    acceso anónimo quedó cerrado para no exponer el corpus ni su disponibilidad.
+
+    Nota de contrato: este endpoint acepta ``k`` en 1..20 (``MAX_K``) por
+    compatibilidad HTTP, mientras que el adaptador ``knowledge.py`` fija 4..6
+    (``AGENT_MIN_K``/``AGENT_MAX_K``) para el agente. No son el mismo contrato;
+    no se debe alinear uno al otro sin una decisión explícita.
     """
     index = get_index()
     config = _config()
@@ -617,7 +631,11 @@ def _append_to_transcript(
 
 
 @router.post("/agent/chat", response_model=ChatResponse)
-def chat_with_brik(payload: ChatRequest) -> ChatResponse:
+def chat_with_brik(
+    payload: ChatRequest,
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
+    _anon: None = Depends(require_anonymous_operation("agent_chat")),
+) -> ChatResponse:
     """
     Endpoint ligero de chat con Brik.
 
@@ -633,11 +651,16 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
        - NO llama al LLM: el job hará su propio razonamiento.
        - Anexa el turno al transcript con `escalated=True`.
     """
-    # Cargar sesión completa para acceder al transcript persistido
+    # Cargar sesión completa para acceder al transcript persistido. La
+    # propiedad se comprueba ANTES de leer el snapshot, llamar al LLM o
+    # escribir el transcript: una sesión ajena o inexistente es el mismo 404.
     sessions = load_sessions()
-    session = sessions.get(payload.session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Sesión '{payload.session_id}' no encontrada.")
+    session = get_owned_session(
+        payload.session_id,
+        ctx,
+        f"Sesión '{payload.session_id}' no encontrada.",
+        store=sessions,
+    )
 
     snapshot = _build_session_snapshot(payload.session_id)
     decision = should_escalate_to_job(payload.message, snapshot)

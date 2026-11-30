@@ -15,18 +15,22 @@ Read-only and opt-in by design:
 import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from audiomind.analysis.mir import analyze_music
+from audiomind.api.ownership import require_session_owner
 from audiomind.api.upload import sessions
-from audiomind.models.audio import MusicInfo
+from audiomind.models.audio import MusicInfo, SessionData
 from audiomind.services import demo_guard
 
 router = APIRouter()
 
 
 @router.get("/session/{session_id}/music-info", response_model=MusicInfo)
-async def get_music_info(session_id: str) -> MusicInfo:
+async def get_music_info(
+    session_id: str,
+    _owned: SessionData = Depends(require_session_owner),
+) -> MusicInfo:
     """Return key, chords and sections for a session's original audio.
 
     Args:

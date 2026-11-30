@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -21,7 +22,9 @@ from audiomind.api.splitter import router as splitter_router
 from audiomind.api.upload import router as upload_router
 from audiomind.config import settings
 from audiomind.middleware.body_limit import BodySizeLimitMiddleware
-from audiomind.services import demo_guard
+from audiomind.services import demo_guard, job_store
+
+logger = logging.getLogger(__name__)
 
 
 def _ttl_janitor_loop() -> None:
@@ -38,6 +41,27 @@ def _ttl_janitor_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Start the session TTL janitor when demo TTL is configured."""
+    # P0-3.4.6/3.4.7: announce the durability policy once, WITHOUT selecting a
+    # store. Selection probes Supabase, and boot must never depend on that: a
+    # transient network failure at startup would otherwise take down routes
+    # that have nothing to do with jobs. The policy decides readiness and the
+    # fail-close 503s; it deliberately does not stop the process.
+    logger.info(
+        "Job store durability policy: environment=%s required=%s "
+        "(backend resolves on first use; see /api/health/ready)",
+        settings.environment,
+        job_store.durability_required(),
+    )
+    if settings.environment == "production" and settings.allow_dev_auth:
+        # P0-3.4.7 environment/auth conflict: the dev identity switch must not
+        # coexist with a production durability policy. The policy still holds
+        # (fail closed); this is a loud operational warning, not a policy change.
+        logger.warning(
+            "Environment conflict: AUDIOMIND_ENVIRONMENT=production with "
+            "AUDIOMIND_ALLOW_DEV_AUTH=true. The auth flag is a dev-only identity "
+            "switch; job-store durability policy follows the environment and "
+            "still requires a durable job store.",
+        )
     if settings.session_ttl_minutes > 0:
         threading.Thread(
             target=_ttl_janitor_loop, daemon=True, name="session-ttl-janitor"
@@ -45,11 +69,27 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     yield
 
 
+def _api_docs_urls() -> tuple[str | None, str | None, str | None]:
+    """Expose API docs only in non-production environments.
+
+    ``settings.environment`` defaults to ``production`` and is a validated
+    literal, so an unset or invalid environment fails safe.
+    """
+    if settings.environment == "production":
+        return None, None, None
+    return "/docs", "/redoc", "/openapi.json"
+
+
+_docs_url, _redoc_url, _openapi_url = _api_docs_urls()
+
 app = FastAPI(
     title=settings.app_name,
     description="AI-powered audio mastering studio",
     version="0.1.0",
     lifespan=lifespan,
+    docs_url=_docs_url,
+    redoc_url=_redoc_url,
+    openapi_url=_openapi_url,
 )
 
 # Reject oversized upload bodies before FastAPI buffers the whole multipart

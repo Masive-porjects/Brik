@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
 from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.errors import public_error_detail
 from audiomind.api.license import require_license
-from audiomind.api.ownership import require_owner
+from audiomind.api.ownership import (
+    get_owned_session,
+    require_anonymous_operation,
+    require_owner,
+    require_session_owner,
+)
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import SessionData
@@ -33,10 +40,13 @@ from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.mix_preview import write_preview_source
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, local_cleanup, storage
+from audiomind.services.scratch import ScratchManager
 from audiomind.session_store import save_sessions
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 #: Claves de fader manual aceptadas por POST /mix — el mismo contrato del
 #: mesh creativo (T1) y de los trims del bus (T2): ``{stem}_db``.
@@ -158,6 +168,8 @@ async def mix_session(
     session_id: str,
     request: MixRequest | None = None,
     _: None = Depends(require_license),
+    _owned: SessionData = Depends(require_session_owner),
+    _anon: None = Depends(require_anonymous_operation("mix")),
 ) -> FileResponse:
     """Split a session's audio into stems and serve the mix.
 
@@ -259,10 +271,13 @@ async def mix_session(
     except Exception as e:
         # The mix failed: the live state must say so (the previous
         # ``mix_path`` / ``mix_analysis``, if any, stay untouched — they
-        # describe the last SUCCESSFUL mix and remain downloadable).
+        # describe the last SUCCESSFUL mix and remain downloadable). The
+        # client only ever sees the generic public detail (P0-3.4.8); the
+        # full diagnostic goes to the internal log.
+        logger.exception("Mix failed for session %s", session_id)
         session.mix_status = "failed"
         save_sessions(sessions)
-        raise HTTPException(status_code=500, detail=f"Mix failed: {str(e)}") from e
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     # GENERATED → UPLOADING → UPLOADED: the mix bytes are generated and the
     # durable upload is confirmed (``storage.upload_file`` verifies via
@@ -271,9 +286,10 @@ async def mix_session(
     try:
         storage.upload_file(mix_path, key, content_type="audio/wav")
     except Exception as e:
+        logger.exception("Mix upload failed for session %s", session_id)
         session.mix_status = "failed"
         save_sessions(sessions)
-        raise HTTPException(status_code=500, detail=f"Mix upload failed: {str(e)}") from e
+        raise HTTPException(status_code=500, detail=public_error_detail()) from e
 
     # UPLOADED → COMMITTED: persist the durable pointer and only then deliver.
     # The session payload mirrors the header: analysis + full-mix fields +
@@ -304,6 +320,31 @@ async def mix_session(
                 "confirmed on the session. Retry the mix."
             ),
         )
+    else:
+        # After durable persistence (R2 upload + DB registration), the local
+        # file in outputs/ is considered temporary. Coordinate safe cleanup
+        # via the coordinator so that subsequent runs may clean the local copy
+        # without touching the proven R2 original or any deliverables.
+        #
+        # ``job()`` is a @contextmanager: it yields the ScratchExecution that
+        # carries ``mark_persisted``/``manager``.
+        try:
+            with ScratchManager.from_settings().job(session_id) as execution:
+                execution.mark_persisted()
+                local_cleanup.evaluate_and_clean(
+                    execution.manager,
+                    Path(session.mix_path),
+                    execution=execution,
+                )
+        except Exception:  # noqa: BLE001 — cleanup is best-effort here
+            # The mix IS durable: a scratch/quota failure must not turn it into
+            # a visible error. The real reason stays in the log.
+            logger.warning(
+                "Local cleanup deferred code=MIX_LOCAL_CLEANUP_DEFERRED "
+                "session=%s",
+                session_id,
+                exc_info=True,
+            )
 
     return FileResponse(
         mix_path,
@@ -377,11 +418,7 @@ def _get_owned_session(
     session_id: str, ctx: UserContext | None
 ) -> SessionData:
     """Resolve and authorize a session before touching its files."""
-    session = sessions.get(session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Session not found")
-    require_owner(session.owner_id, ctx, "Session not found")
-    return session
+    return get_owned_session(session_id, ctx, store=sessions)
 
 
 @router.post(
@@ -392,6 +429,7 @@ async def preview_mix(
     request: MixRequest | None = None,
     _: None = Depends(require_license),
     ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
+    _anon: None = Depends(require_anonymous_operation("mix_preview")),
 ) -> MixPreviewResult:
     """Render the densest ~20 s window through the mix pipeline (S1).
 
@@ -452,10 +490,11 @@ async def preview_mix(
             demo_guard.DSP_THREAD_POOL, _run_preview
         )
     except Exception as e:
+        logger.exception("Mix preview failed for session %s", session_id)
         session.mix_preview_status = "failed"
         save_sessions(sessions)
         raise HTTPException(
-            status_code=500, detail=f"Mix preview failed: {str(e)}"
+            status_code=500, detail=public_error_detail()
         ) from e
 
     window = outcome["window"]

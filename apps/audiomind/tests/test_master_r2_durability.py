@@ -33,6 +33,7 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 import audiomind.api.mastering as mastering_mod
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
@@ -44,7 +45,9 @@ from audiomind.models.audio import (
 )
 from audiomind.services import storage
 
-client = TestClient(app)
+# Mastering mutations are authenticated after Phase 1; this module tests R2
+# durability, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _SR = 44100
 # A real preset id (used by test_demo_mode.py too), so the on-demand path runs
@@ -169,6 +172,7 @@ def _register_session(tmp_path: Path, session_id: str | None = None) -> str:
     original.write_bytes(_wav_bytes())
     sessions[sid] = SessionData(
         session_id=sid,
+        owner_id=DEV_USER_ID,
         original_path=str(original.resolve()),
         original_filename="mi_tema.wav",
     )
@@ -312,7 +316,7 @@ class TestRehydrationOnRead:
 
 
 class TestUnrecoverableMasters:
-    def test_failed_download_is_404_naming_the_key(self, tmp_path, _r2):
+    def test_failed_download_is_404_not_recoverable(self, tmp_path, _r2):
         """A R2 outage must never be answered with a wrong or empty file."""
         sid = _register_session(tmp_path)
         key = _redeploy_preset(sid)
@@ -323,8 +327,9 @@ class TestUnrecoverableMasters:
         assert resp.status_code == 404
         detail = resp.json()["detail"]
         assert "not recoverable" in detail
-        assert key in detail, "the message must name the key that was tried"
-        assert "stubbed outage" in detail, "the message must carry the reason"
+        # The public message must not leak the storage key or the driver text.
+        assert key not in detail, "the message must not name the storage key"
+        assert "stubbed outage" not in detail, "the message must not carry the driver reason"
         # NO wrong file served: JSON error, and the dead pointer untouched.
         assert resp.headers["content-type"].startswith("application/json")
         assert sessions[sid].preset_masters[_PRESET].r2_key == key

@@ -32,6 +32,7 @@ import pytest
 import soundfile as sf
 from fastapi.testclient import TestClient
 
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
@@ -42,7 +43,9 @@ from audiomind.processing.album import (
     negotiate_targets,
 )
 
-client = TestClient(app)
+# Album mutations are authenticated after Phase 1; this module tests DSP and
+# durability, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 SR = 44100
 
@@ -428,7 +431,7 @@ class TestProcessAlbum:
         assert persisted.exists()
         import audiomind.api.batch as batch_mod
 
-        assert batch_mod._ALBUMS[data["album_id"]]["owner_id"] is None
+        assert batch_mod._ALBUMS[data["album_id"]]["owner_id"] == DEV_USER_ID
 
     def test_failing_track_is_marked_and_album_continues(self, monkeypatch):
         good_id = _make_session(_dynamic_program())
@@ -448,7 +451,7 @@ class TestProcessAlbum:
         assert bad_track["output_lufs_db"] is None
         assert bad_track["lufs_deviation_db"] is None
         assert bad_track["within_tolerance"] is False
-        assert any("RuntimeError: boom" in w for w in bad_track["warnings"])
+        assert bad_track["warnings"] == ["the track could not be processed"]
 
         # The failing session is NOT mutated; the good one is.
         assert sessions[bad_id].mastered_path is None
@@ -591,7 +594,7 @@ class TestAlbumProcessRouting:
         raw, dense = resp.json()["tracks"]
         assert raw["route"] == "mix_then_master"
         assert raw["within_tolerance"] is False
-        assert any("demucs exploded" in w for w in raw["warnings"])
+        assert raw["warnings"] == ["the track could not be processed"]
         assert dense["route"] == "master_only"
         assert dense["output_lufs_db"] is not None
 
