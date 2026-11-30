@@ -17,15 +17,30 @@
  */
 
 let identityEpoch = 0;
+type IdentityEpochListener = () => void;
+const identityEpochListeners = new Set<IdentityEpochListener>();
 
 /** The epoch a media fetch must still match before publishing its blob. */
 export function currentMediaIdentityEpoch(): number {
   return identityEpoch;
 }
 
+/** Observe identity purges without creating a second identity source. */
+export function subscribeMediaIdentityEpoch(
+  listener: IdentityEpochListener,
+): () => void {
+  identityEpochListeners.add(listener);
+  return () => {
+    identityEpochListeners.delete(listener);
+  };
+}
+
 /** Invalidate every media fetch that started under the previous identity. */
 export function bumpMediaIdentityEpoch(): number {
   identityEpoch += 1;
+  for (const listener of [...identityEpochListeners]) {
+    listener();
+  }
   return identityEpoch;
 }
 

@@ -14,6 +14,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  currentMediaIdentityEpoch,
+  subscribeMediaIdentityEpoch,
+} from "@/adapters/api/mediaSession";
+
+import {
   getAgentJobStatus,
   getAudioUrl,
   getMixAudioUrl,
@@ -97,6 +102,14 @@ interface AgentPanelProps {
   onPhaseChange?: (phase: DecisionPhase) => void;
 }
 
+export function clearAgentIdentityDrafts(
+  setComposerInput: (value: string) => void,
+  setSelectedRoute: (route: "auto" | "mix_then_master" | "master_only") => void,
+): void {
+  setComposerInput("");
+  setSelectedRoute("auto");
+}
+
 type Message = AgentChatMessage;
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -145,24 +158,68 @@ export default function AgentPanel({
 
   const abortRef = useRef<AbortController | null>(null);
   const pollAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const watchdogOwnerRef = useRef<number | null>(null);
+  const jobRunRef = useRef(0);
   const timedOutRef = useRef(false);
+  const mountedRef = useRef(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [identityEpoch, setIdentityEpoch] = useState(() =>
+    currentMediaIdentityEpoch(),
+  );
+  const identityEpochRef = useRef(identityEpoch);
 
   useEffect(() => {
     void hydrateAgentStudioStore();
   }, []);
 
   useEffect(() => {
+    const syncEpoch = () => setIdentityEpoch(currentMediaIdentityEpoch());
+    syncEpoch();
+    return subscribeMediaIdentityEpoch(syncEpoch);
+  }, []);
+
+  useEffect(() => {
     return () => {
+      mountedRef.current = false;
       if (watchdogRef.current) {
         clearTimeout(watchdogRef.current);
         watchdogRef.current = null;
       }
+      watchdogOwnerRef.current = null;
       abortRef.current?.abort();
       pollAbortRef.current?.abort();
+      chatAbortRef.current?.abort();
     };
   }, []);
+
+  const clearIdentityScopedUi = useCallback(() => {
+    if (watchdogRef.current) {
+      clearTimeout(watchdogRef.current);
+      watchdogRef.current = null;
+    }
+    watchdogOwnerRef.current = null;
+    abortRef.current?.abort();
+    pollAbortRef.current?.abort();
+    chatAbortRef.current?.abort();
+    clearAgentIdentityDrafts(setComposerInput, setSelectedRoute);
+    setPhase("idle");
+    setVerdict(null);
+    setAnalysisError(null);
+    setResult(null);
+    setError(null);
+    setConnectionRetrying(false);
+    setCancelled(false);
+    setIsSending(false);
+    setEscalateNotice(false);
+  }, []);
+
+  useEffect(() => {
+    if (identityEpochRef.current === identityEpoch) return;
+    identityEpochRef.current = identityEpoch;
+    clearIdentityScopedUi();
+  }, [identityEpoch, clearIdentityScopedUi]);
 
   // El rail pinta el estado del motor sin ser dueño del flujo de decisión.
   useEffect(() => {
@@ -179,7 +236,16 @@ export default function AgentPanel({
       clearTimeout(watchdogRef.current);
       watchdogRef.current = null;
     }
+    watchdogOwnerRef.current = null;
   }, []);
+
+  const clearOwnedWatchdog = useCallback(
+    (owner: number) => {
+      if (watchdogOwnerRef.current !== owner) return;
+      clearWatchdog();
+    },
+    [clearWatchdog],
+  );
 
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((resolve, reject) => {
@@ -211,6 +277,13 @@ export default function AgentPanel({
       decision: "auto" | "mix_then_master" | "master_only",
     ) => {
       if (!sessionId) return;
+      const generation = currentMediaIdentityEpoch();
+      const jobRunId = ++jobRunRef.current;
+      const isCurrentGeneration = () =>
+        mountedRef.current && currentMediaIdentityEpoch() === generation;
+      const isCurrentOperation = () =>
+        isCurrentGeneration() && jobRunRef.current === jobRunId;
+      if (!isCurrentOperation()) return;
 
       if (decision !== "master_only") clearStems();
       abortRef.current?.abort();
@@ -219,14 +292,22 @@ export default function AgentPanel({
       abortRef.current = controller;
       const pollController = new AbortController();
       pollAbortRef.current = pollController;
+      const invalidateStaleOperation = () => {
+        if (isCurrentOperation()) return false;
+        controller.abort();
+        pollController.abort();
+        return true;
+      };
 
       timedOutRef.current = false;
       clearWatchdog();
       watchdogRef.current = setTimeout(() => {
+        if (!isCurrentOperation()) return;
         timedOutRef.current = true;
         controller.abort();
         pollController.abort();
       }, AGENT_TIMEOUT_MS);
+      watchdogOwnerRef.current = jobRunId;
 
       setPhase("producing");
       setError(null);
@@ -241,11 +322,13 @@ export default function AgentPanel({
           decision,
           controller.signal,
         );
+        if (invalidateStaleOperation()) return;
         if (decision !== "master_only") {
           beginStemJob(sessionId, accepted.job_id);
         }
 
         const handleSnapshot = (state: Awaited<ReturnType<typeof getAgentJobStatus>>) => {
+          if (invalidateStaleOperation()) return false;
           if (state.result?.stem_names?.length) {
             setCompletedStems(
               accepted.job_id,
@@ -255,14 +338,14 @@ export default function AgentPanel({
             );
           }
           if (state.status === "completed") {
-            clearWatchdog();
+            clearOwnedWatchdog(jobRunId);
             if (state.result) setResult(state.result as AgentRunResult);
             else setError(t("productor.emptyResult"));
             setPhase("completed");
             return true;
           }
           if (state.status === "error") {
-            clearWatchdog();
+            clearOwnedWatchdog(jobRunId);
             setError(state.error ?? t("productor.interrupted"));
             setPhase("error");
             return true;
@@ -289,20 +372,26 @@ export default function AgentPanel({
         }
 
         while (!terminal) {
+          if (invalidateStaleOperation()) return;
           await sleep(AGENT_POLL_MS, pollController.signal);
+          if (invalidateStaleOperation()) return;
           // Reads are idempotent, so transient gateway/CORS failures are retried
           // with backoff. The submit POST is deliberately NOT retried (duplicate jobs).
           const state = await withBackoff(
             () => getAgentJobStatus(accepted.job_id, pollController.signal),
             {
               signal: pollController.signal,
-              onRetry: () => setConnectionRetrying(true),
+              onRetry: () => {
+                if (isCurrentOperation()) setConnectionRetrying(true);
+              },
             },
           );
+          if (invalidateStaleOperation()) return;
           setConnectionRetrying(false);
           terminal = handleSnapshot(state);
         }
       } catch (e) {
+        if (invalidateStaleOperation()) return;
         const isAbort = (e as { name?: string })?.name === "AbortError";
         if (isAbort && timedOutRef.current) {
           setError(t("productor.timeout"));
@@ -316,18 +405,34 @@ export default function AgentPanel({
         }
         setPhase("error");
       } finally {
-        clearWatchdog();
-        setConnectionRetrying(false);
+        clearOwnedWatchdog(jobRunId);
+        if (isCurrentOperation()) setConnectionRetrying(false);
         if (abortRef.current === controller) abortRef.current = null;
         if (pollAbortRef.current === pollController) pollAbortRef.current = null;
       }
     },
-    [sessionId, clearStems, beginStemJob, setCompletedStems, clearWatchdog, t],
+    [
+      sessionId,
+      clearStems,
+      beginStemJob,
+      setCompletedStems,
+      clearWatchdog,
+      clearOwnedWatchdog,
+      t,
+    ],
   );
 
   /** Chat flow: send message to /agent/chat and handle response. */
   const handleSendMessage = useCallback(async () => {
     if (!sessionId || !composerInput.trim() || isSending) return;
+    const generation = currentMediaIdentityEpoch();
+    const isCurrentGeneration = () =>
+      mountedRef.current && currentMediaIdentityEpoch() === generation;
+    if (!isCurrentGeneration()) return;
+
+    chatAbortRef.current?.abort();
+    const chatController = new AbortController();
+    chatAbortRef.current = chatController;
 
     const userMessage = composerInput.trim();
     setComposerInput("");
@@ -343,7 +448,13 @@ export default function AgentPanel({
 
     try {
       const { chatWithBrik } = await import("@/lib/api");
-      const response = await chatWithBrik(sessionId, userMessage, messages);
+      const response = await chatWithBrik(
+        sessionId,
+        userMessage,
+        messages,
+        chatController.signal,
+      );
+      if (!isCurrentGeneration()) return;
 
       // Add assistant response
       const assistantMsg: Message = {
@@ -360,7 +471,9 @@ export default function AgentPanel({
         const { job_kind, job_payload } = response.escalation;
         if (job_kind) {
           setEscalateNotice(true);
-          setTimeout(() => setEscalateNotice(false), 4000);
+          setTimeout(() => {
+            if (isCurrentGeneration()) setEscalateNotice(false);
+          }, 4000);
 
           // El job se sigue hasta el estado terminal: la escalada ya no es
           // fire-and-forget.
@@ -374,6 +487,8 @@ export default function AgentPanel({
       // If intent updates, we already show the pill via the message flag
       // The actual intent merge happens when user confirms via verdict card
     } catch (e) {
+      if (!isCurrentGeneration()) return;
+      if ((e as { name?: string })?.name === "AbortError") return;
       const errorMsg = t("productor.chat.error");
       appendMessage(sessionId, {
         role: "assistant",
@@ -381,7 +496,10 @@ export default function AgentPanel({
         ts: Date.now(),
       });
     } finally {
-      setIsSending(false);
+      if (chatAbortRef.current === chatController) chatAbortRef.current = null;
+      if (!chatController.signal.aborted && isCurrentGeneration()) {
+        setIsSending(false);
+      }
     }
   }, [sessionId, composerInput, isSending, messages, appendMessage, t, runAgentJob]);
 
