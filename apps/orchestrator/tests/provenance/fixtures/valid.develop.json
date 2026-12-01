@@ -1,0 +1,52 @@
+{
+  "schema_version": "brikmaster.provenance/v1",
+  "record_type": "release_provenance",
+  "release_id": "rel-develop-2026-11-30-f6a7c32",
+  "status": "finalized",
+  "source": {
+    "repository": "github.com/brikpaul569-cmd/BrikMaster2027",
+    "commit_sha": "f6a7c32c8c1339191d66531f6ae40d0f4b45115b",
+    "commit_timestamp_utc": "2026-12-01T01:44:20Z",
+    "ref": "refs/heads/develop",
+    "dirty_worktree": false
+  },
+  "build": {
+    "build_id": "build-001",
+    "build_timestamp_utc": "2026-12-01T01:45:00Z",
+    "builder": "github-actions",
+    "workflow": ".github/workflows/orchestrator-release.yml",
+    "identity": "oidc:github-actions:repo:brikpaul569-cmd/BrikMaster2027:ref:refs/heads/develop"
+  },
+  "target": {
+    "environment": "develop",
+    "worker_name": "waveai-orchestrator-develop",
+    "container_app_name": "waveai-orchestrator-develop-dspcontainer"
+  },
+  "artifacts": {
+    "worker": {
+      "version_id": "6bbf8b59-b254-4e6f-a4be-f117bd9cf0a5",
+      "deployment_id": "21f65d45-b06d-48da-aafd-e22e7e742e4e",
+      "deployment_timestamp_utc": "2026-11-29T00:40:28.755901Z",
+      "script_etag": "17318d33b3178d2402b433ff529c83481ca29e998221fb4f7a812fcd03b67aba",
+      "observed_by": "wrangler versions/deployments metadata",
+      "release_id": "rel-develop-2026-11-30-f6a7c32",
+      "source_commit_sha": "f6a7c32c8c1339191d66531f6ae40d0f4b45115b",
+      "environment": "develop"
+    },
+    "container": {
+      "image_digest_sha256": "sha256:239d5ab3d2653529b3917e2b6f71506a8ef67e7c1b2b3e349db6a33228d1ce4f",
+      "build_id": "build-001",
+      "build_timestamp_utc": "2026-12-01T01:44:50Z",
+      "image_ref": "registry.cloudflare.com/redacted/waveai-orchestrator-develop-dspcontainer@sha256:239d5ab3d2653529b3917e2b6f71506a8ef67e7c1b2b3e349db6a33228d1ce4f",
+      "release_id": "rel-develop-2026-11-30-f6a7c32",
+      "source_commit_sha": "f6a7c32c8c1339191d66531f6ae40d0f4b45115b",
+      "environment": "develop"
+    }
+  },
+  "integrity": {
+    "manifest_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "attestation_type": "unsigned-dev-fixture",
+    "attestation_uri": "file://local/fixture",
+    "signature": "UNSIGNED_FIXTURE"
+  }
+}

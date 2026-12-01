@@ -1,0 +1,47 @@
+{
+  "schema_version": "brikmaster.provenance/v1",
+  "record_type": "release_provenance",
+  "release_id": "rel-production-2026-11-18-e7d41d2",
+  "status": "finalized",
+  "source": {
+    "repository": "github.com/brikpaul569-cmd/BrikMaster2027",
+    "commit_sha": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
+    "commit_timestamp_utc": "2026-11-18T15:00:00Z",
+    "ref": "refs/heads/develop",
+    "dirty_worktree": false
+  },
+  "build": {
+    "build_id": "build-prod-001",
+    "build_timestamp_utc": "2026-11-18T15:30:00Z",
+    "builder": "github-actions",
+    "workflow": ".github/workflows/orchestrator-release.yml",
+    "identity": "oidc:github-actions:repo:brikpaul569-cmd/BrikMaster2027:ref:refs/heads/develop"
+  },
+  "target": {
+    "environment": "production",
+    "worker_name": "waveai-orchestrator",
+    "container_app_name": "waveai-orchestrator-dspcontainer"
+  },
+  "artifacts": {
+    "worker": {
+      "version_id": "e7d41d28-5bb3-49ea-9c4a-3ed356cbb5ae",
+      "deployment_id": "6684c06c-9005-45e6-b659-7e34608b639b",
+      "deployment_timestamp_utc": "2026-11-18T15:41:34.993647Z",
+      "release_id": "rel-production-2026-11-18-e7d41d2",
+      "source_commit_sha": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
+      "environment": "production"
+    },
+    "container": {
+      "image_digest_sha256": "sha256:a5cebc7a543fa9d07bf9c6866990ec862e984b77c5ba5a9650da173ee58bada9",
+      "build_id": "build-prod-001",
+      "build_timestamp_utc": "2026-11-18T15:35:00Z",
+      "release_id": "rel-production-2026-11-18-e7d41d2",
+      "source_commit_sha": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
+      "environment": "production"
+    }
+  },
+  "integrity": {
+    "manifest_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "attestation_type": "unsigned-dev-fixture"
+  }
+}

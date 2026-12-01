@@ -10,6 +10,8 @@
   "devDependencies": {
     "@cloudflare/containers": "^0.1.0",
     "@cloudflare/workers-types": "^4",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^2.1.1",
     "typescript": "^5.9.0",
     "wrangler": "^4"
   }

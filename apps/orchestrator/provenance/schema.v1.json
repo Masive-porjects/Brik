@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "brikmaster.provenance/v1",
+  "title": "BrikMaster Release Provenance Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "release_id",
+    "status",
+    "source",
+    "build",
+    "target",
+    "artifacts",
+    "integrity"
+  ],
+  "$defs": {
+    "utcTimestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    }
+  },
+  "properties": {
+    "schema_version": { "const": "brikmaster.provenance/v1" },
+    "record_type": { "const": "release_provenance" },
+    "release_id": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["draft", "finalized"] },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "commit_sha", "commit_timestamp_utc", "ref", "dirty_worktree"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "commit_timestamp_utc": { "$ref": "#/$defs/utcTimestamp" },
+        "ref": { "type": "string", "minLength": 1 },
+        "dirty_worktree": { "const": false }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build_id", "build_timestamp_utc", "builder", "workflow", "identity"],
+      "properties": {
+        "build_id": { "type": "string", "minLength": 1 },
+        "build_timestamp_utc": { "$ref": "#/$defs/utcTimestamp" },
+        "builder": { "type": "string", "minLength": 1 },
+        "workflow": { "type": "string", "minLength": 1 },
+        "identity": { "type": "string", "minLength": 1 }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "worker_name", "container_app_name"],
+      "properties": {
+        "environment": { "type": "string", "enum": ["develop", "production"] },
+        "worker_name": { "type": "string", "minLength": 1 },
+        "container_app_name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["worker", "container"],
+      "properties": {
+        "worker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version_id",
+            "deployment_id",
+            "deployment_timestamp_utc",
+            "release_id",
+            "source_commit_sha",
+            "environment"
+          ],
+          "properties": {
+            "version_id": { "type": "string", "minLength": 1 },
+            "deployment_id": { "type": "string", "minLength": 1 },
+            "deployment_timestamp_utc": { "$ref": "#/$defs/utcTimestamp" },
+            "script_etag": { "type": "string", "minLength": 1 },
+            "observed_by": { "type": "string", "minLength": 1 },
+            "release_id": {
+              "type": "string",
+              "minLength": 1,
+              "const": { "$data": "3/release_id" }
+            },
+            "source_commit_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "const": { "$data": "3/source/commit_sha" }
+            },
+            "environment": {
+              "type": "string",
+              "enum": ["develop", "production"],
+              "const": { "$data": "3/target/environment" }
+            }
+          }
+        },
+        "container": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image_digest_sha256",
+            "build_id",
+            "build_timestamp_utc",
+            "release_id",
+            "source_commit_sha",
+            "environment"
+          ],
+          "properties": {
+            "image_digest_sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+            "build_id": { "type": "string", "minLength": 1 },
+            "build_timestamp_utc": { "$ref": "#/$defs/utcTimestamp" },
+            "image_ref": { "type": "string", "minLength": 1 },
+            "release_id": {
+              "type": "string",
+              "minLength": 1,
+              "const": { "$data": "3/release_id" }
+            },
+            "source_commit_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "const": { "$data": "3/source/commit_sha" }
+            },
+            "environment": {
+              "type": "string",
+              "enum": ["develop", "production"],
+              "const": { "$data": "3/target/environment" }
+            }
+          }
+        }
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest_sha256", "attestation_type"],
+      "properties": {
+        "manifest_sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "attestation_type": { "type": "string", "minLength": 1 },
+        "attestation_uri": { "type": "string", "minLength": 1 },
+        "signature": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
