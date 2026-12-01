@@ -22,6 +22,65 @@ this Worker owns routing into the 4 vCPU / 12 GiB DSP containers.
    `POST /api/session/{id}/process` against the same preview URL;
    expect `completed` with `progress=1.0`.
 
+## DEVELOP-only environment
+
+The `develop` Wrangler environment deploys `waveai-orchestrator-develop`, with
+its own container app and SQLite-backed Durable Object namespace. The root
+configuration still deploys `waveai-orchestrator`; never use a bare deploy for
+DEVELOP.
+
+The Python `AUDIOMIND_ENVIRONMENT` stays `production` here. The Wrangler
+environment name is `develop`, but the runtime security mode must keep API docs
+hidden and authentication fail-closed.
+
+### Local validation
+
+```bash
+cd apps/orchestrator
+npx tsc --noEmit
+npx wrangler deploy --dry-run
+npx wrangler deploy --dry-run --env develop
+```
+
+### One-time DEVELOP secrets
+
+Run from `apps/orchestrator`. Each command prompts for the value; do not put
+values in shell history, source files, or chat. Use the DEVELOP Supabase URL
+`https://cugltenppujxjuesrqim.supabase.co` for `AUDIOMIND_SUPABASE_URL`. Use the
+service-role key that belongs only to that project. The publishable/anon key
+below is public, but it is set through the same prompted path so no value is
+committed to tracked configuration.
+
+```bash
+npx wrangler secret put AUDIOMIND_SUPABASE_URL --env develop --name waveai-orchestrator-develop
+npx wrangler secret put AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY --env develop --name waveai-orchestrator-develop
+npx wrangler secret put AUDIOMIND_SUPABASE_ANON_KEY --env develop --name waveai-orchestrator-develop
+npx wrangler secret put AUDIOMIND_R2_ENDPOINT --env develop --name waveai-orchestrator-develop
+npx wrangler secret put AUDIOMIND_R2_ACCESS_KEY_ID --env develop --name waveai-orchestrator-develop
+npx wrangler secret put AUDIOMIND_R2_SECRET_ACCESS_KEY --env develop --name waveai-orchestrator-develop
+```
+
+Optional, only when the DEVELOP container needs the LLM panel:
+
+```bash
+npx wrangler secret put GEMINI_API_KEY --env develop --name waveai-orchestrator-develop
+```
+
+`AUDIOMIND_R2_BUCKET=brikmaster-develop` is a non-secret var in `wrangler.jsonc`;
+do not also set it as a secret. `AUDIOMIND_SESSION_STORE_BACKEND=supabase` is a
+non-secret var and is explicitly forwarded to the Python container.
+
+### Deploy and recycle
+
+```bash
+cd apps/orchestrator
+npx wrangler deploy --env develop
+```
+
+After changing Worker secrets or vars, stop the DEVELOP `dsp-smoke` container
+instance or wait for the configured 10-minute idle recycle. The Python process
+reads forwarded environment values only at container start.
+
 ## What deploys
 
 | Component | File | Role |

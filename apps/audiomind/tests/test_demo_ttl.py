@@ -215,6 +215,36 @@ class TestDemoTTLDurableReferences:
         assert "meta-sid" not in pruned
         assert "meta-sid" in sessions
 
+    def test_bare_path_key_in_mix_versions_keeps_session(self):
+        """A version file pointer is a reference even with no mix_path/mix_r2_key."""
+        sessions["versions-sid"] = SessionData(
+            session_id="versions-sid",
+            status=ProcessingStatus.UPLOADED,
+            mix_analysis={"versions": {"alt": {"path": "referencia/de/una/version.wav"}}},
+        )
+        assert sessions["versions-sid"].mix_path is None
+        assert sessions["versions-sid"].mix_r2_key is None
+        _expire("versions-sid")
+
+        pruned = demo_guard.prune_expired_sessions(now=100000)
+
+        assert "versions-sid" not in pruned
+        assert "versions-sid" in sessions
+
+    def test_key_merely_containing_path_is_not_a_reference(self):
+        """Only the exact key "path" is added; "xpath" is not a file pointer."""
+        sessions["xpath-sid"] = SessionData(
+            session_id="xpath-sid",
+            status=ProcessingStatus.UPLOADED,
+            mix_analysis={"xpath": "/root/node"},
+        )
+        _expire("xpath-sid")
+
+        pruned = demo_guard.prune_expired_sessions(now=100000)
+
+        assert pruned == ["xpath-sid"]
+        assert "xpath-sid" not in sessions
+
 
 class TestDemoTTLFailClosed:
     """An uninspectable session is kept, never treated as reference-free."""

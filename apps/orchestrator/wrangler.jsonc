@@ -21,7 +21,10 @@
     "AUDIOMIND_DEMO_MAX_DURATION_SECONDS": "240",
     "AUDIOMIND_MAX_FILE_SIZE_MB": "100",
     "AUDIOMIND_SESSION_TTL_MINUTES": "60",
-    "AUDIOMIND_DEBUG": "false"
+    "AUDIOMIND_DEBUG": "false",
+    // Environment contract (P0-3.4.7): drives job-store durability policy and
+    // the readiness mandatory set inside the FastAPI container.
+    "AUDIOMIND_ENVIRONMENT": "production"
   },
   "containers": [
     {
@@ -44,5 +47,52 @@
       // rejects the migration on deploy, switch to "new_classes".
       "new_sqlite_classes": ["DSPContainer"]
     }
-  ]
+  ],
+  // DEVELOP is a separate Worker, container app and SQLite-backed DO namespace.
+  // Named environments do not inherit vars/bindings/containers, so every value
+  // required by the Worker and the Python container is declared here.
+  "env": {
+    "develop": {
+      "name": "waveai-orchestrator-develop",
+      // Non-secret values only. Supabase keys and R2 credentials are set as
+      // Worker secrets with `wrangler secret put ... --env develop`.
+      "vars": {
+        "AUDIOMIND_PRERENDER_MODE": "on_demand",
+        "AUDIOMIND_MAX_CONCURRENT_DSP": "1",
+        "AUDIOMIND_DEMO_MAX_DURATION_SECONDS": "240",
+        "AUDIOMIND_MAX_FILE_SIZE_MB": "100",
+        "AUDIOMIND_SESSION_TTL_MINUTES": "60",
+        "AUDIOMIND_DEBUG": "false",
+        // Python security/durability mode, deliberately not the Wrangler
+        // environment name: production hides /docs and keeps auth fail-closed.
+        "AUDIOMIND_ENVIRONMENT": "production",
+        "AUDIOMIND_SESSION_STORE_BACKEND": "supabase",
+        // DEVELOP R2 target. Credentials stay in Worker secrets.
+        "AUDIOMIND_R2_BUCKET": "brikmaster-develop"
+      },
+      "containers": [
+        {
+          // Explicit app name keeps DEVELOP containers separate from the
+          // production `waveai-orchestrator-dspcontainer` application.
+          "name": "waveai-orchestrator-develop-dspcontainer",
+          "class_name": "DSPContainer",
+          "image": "../audiomind/Dockerfile",
+          "instance_type": "standard-4"
+        }
+      ],
+      // DO bindings are not inherited. The binding name stays `DSP` because
+      // src/index.ts reads env.DSP; the namespace belongs to the DEVELOP Worker.
+      "durable_objects": {
+        "bindings": [{ "name": "DSP", "class_name": "DSPContainer" }]
+      },
+      // Migration tag is DEVELOP-specific; this creates the SQLite DO namespace
+      // on the separate Worker and never reuses the production migration state.
+      "migrations": [
+        {
+          "tag": "v1-develop",
+          "new_sqlite_classes": ["DSPContainer"]
+        }
+      ]
+    }
+  }
 }

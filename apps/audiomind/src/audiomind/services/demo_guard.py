@@ -280,6 +280,9 @@ _REFERENCE_FIELDS = (
 #: Any key ending like this, at any depth, is treated as an artifact reference.
 _REFERENCE_SUFFIXES = ("_path", "r2_key")
 
+#: Keys matched exactly (e.g. ``mix_analysis["versions"][name]["path"]``).
+_REFERENCE_KEYS = frozenset({"path"})
+
 #: Nesting beyond this cannot be inspected with certainty, so it protects.
 _MAX_REFERENCE_DEPTH = 32
 
@@ -331,7 +334,7 @@ def _contains_reference(value: Any, depth: int) -> bool:
         for key, item in value.items():
             if (
                 isinstance(key, str)
-                and key.endswith(_REFERENCE_SUFFIXES)
+                and (key in _REFERENCE_KEYS or key.endswith(_REFERENCE_SUFFIXES))
                 and item not in (None, "", [], {})
             ):
                 return True
