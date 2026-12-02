@@ -40,6 +40,9 @@ export interface BlobUrlCache {
   revokeAll: () => void;
 }
 
+/** Caches with live object URLs, tracked so an identity switch can revoke all of them. */
+const activeCaches = new Set<BlobUrlCache>();
+
 export function createBlobUrlCache(): BlobUrlCache {
   let generation = 0;
   const cache = new Map<string, CacheEntry>();
@@ -62,7 +65,7 @@ export function createBlobUrlCache(): BlobUrlCache {
     }
   };
 
-  return {
+  const api: BlobUrlCache = {
     get: async (audioKey, fetchBlob) => {
       const entry = cache.get(audioKey);
       if (entry && entry.gen === generation) {
@@ -115,6 +118,17 @@ export function createBlobUrlCache(): BlobUrlCache {
       cache.clear();
       inFlight.clear();
       generation = 0;
+      activeCaches.delete(api);
     },
   };
+
+  activeCaches.add(api);
+  return api;
+}
+
+/** Revoke every object URL still held by the app (sign-out / user switch). */
+export function revokeAllBlobCaches(): void {
+  for (const cache of [...activeCaches]) {
+    cache.revokeAll();
+  }
 }

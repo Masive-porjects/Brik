@@ -11,7 +11,11 @@
  *  - `revokeAll` libera todo y reinicia la generación.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { createBlobUrlCache, type BlobUrlCache } from "@/adapters/api/blobCache";
+import {
+  createBlobUrlCache,
+  revokeAllBlobCaches,
+  type BlobUrlCache,
+} from "@/adapters/api/blobCache";
 
 // jsdom puede no implementar URL.createObjectURL / revokeObjectURL; las
 // stubeamos globalmente para poder observar y controlar las llamadas.
@@ -114,5 +118,19 @@ describe("createBlobUrlCache", () => {
     // Tras revokeAll se puede seguir usando la caché.
     const url = await cache.get("kick", fetchBlob);
     expect(url).toContain("blob:mock-");
+  });
+});
+
+describe("revokeAllBlobCaches", () => {
+  it("revoca las URLs de todas las cachés vivas sin tocar las ya liberadas", async () => {
+    const first = createBlobUrlCache();
+    const second = createBlobUrlCache();
+    const fetchBlob = vi.fn().mockResolvedValue(new Blob(["audio"]));
+    await first.get("kick", fetchBlob);
+    await second.get("mix", fetchBlob);
+    expect(createObjectURLMock).toHaveBeenCalledTimes(2);
+
+    revokeAllBlobCaches();
+    expect(revokeObjectURLMock).toHaveBeenCalledTimes(2);
   });
 });

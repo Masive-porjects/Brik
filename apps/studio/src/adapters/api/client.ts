@@ -4,6 +4,7 @@ export type { IntentProfile };
 
 import { API_BASE } from "./config";
 import { createClient } from "@/lib/supabase/client";
+import { purgeUserScopedState } from "@/lib/purgeUserState";
 
 /** Thrown when an API call fails. Carries the HTTP status code. */
 export class ApiError extends Error {
@@ -170,7 +171,15 @@ export async function uploadAudio(
   file: File,
   onProgress?: (pct: number) => void,
 ): Promise<SessionData> {
-  const accessToken = await getAccessTokenWithFallback();
+  const accessToken = await getVerifiedAccessToken();
+  if (!accessToken) {
+    // Fail closed: getSession could not verify an identity. Never send an
+    // anonymous upload or a token read from browser storage.
+    throw new ApiError(
+      "No se pudo verificar tu sesión. Inicia sesión nuevamente para continuar.",
+      401,
+    );
+  }
 
   const formData = new FormData();
   formData.append("file", file);
@@ -237,10 +246,32 @@ export async function uploadAudio(
   });
 }
 
-export async function getSession(sessionId: string): Promise<SessionData> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}`, {
-    headers: { ...(await authHeaders()) },
-  });
+/**
+ * Who a session read acts for. `authenticated` (the default) uses the strict
+ * path and never degrades to anonymous. `anonymous-demo` must be requested
+ * explicitly by a caller that is in the guest flow; a token failure never
+ * selects it.
+ */
+export type SessionIdentity = "authenticated" | "anonymous-demo";
+
+/** One GET /session/{id} request with the identity the caller selected. */
+function sessionStatusRequest(
+  sessionId: string,
+  identity: SessionIdentity,
+): Promise<Response> {
+  const url = `${API_BASE}/session/${sessionId}`;
+  if (identity === "anonymous-demo") {
+    // License-only by explicit choice: no token lookup happens here.
+    return fetch(url, { headers: { ...licenseHeaders() } });
+  }
+  return strictAuthFetch(url, { headers: { ...licenseHeaders() } });
+}
+
+export async function getSession(
+  sessionId: string,
+  identity: SessionIdentity = "authenticated",
+): Promise<SessionData> {
+  const res = await sessionStatusRequest(sessionId, identity);
   if (!res.ok) throw new ApiError("Session not found", res.status);
   return res.json();
 }
@@ -252,10 +283,11 @@ export interface ProcessingProgress {
   error: string | null;
 }
 
-export async function getProcessingProgress(sessionId: string): Promise<ProcessingProgress> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}`, {
-    headers: { ...(await authHeaders()) },
-  });
+export async function getProcessingProgress(
+  sessionId: string,
+  identity: SessionIdentity = "authenticated",
+): Promise<ProcessingProgress> {
+  const res = await sessionStatusRequest(sessionId, identity);
   if (!res.ok) throw new ApiError(`Progress fetch failed: ${res.status}`, res.status);
   const data = (await res.json()) as SessionData;
   return {
@@ -282,9 +314,9 @@ export async function processAudio(
   if (source) {
     url.searchParams.set("source", source);
   }
-  const res = await fetch(url, {
+  const res = await authorizedFetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(parameters),
     signal,
   });
@@ -322,9 +354,9 @@ export async function resetSession(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<SessionData> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/reset`, {
+  const res = await authorizedFetch(`${API_BASE}/session/${sessionId}/reset`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     signal,
   });
   if (!res.ok) throw new Error("Reset failed");
@@ -373,9 +405,9 @@ export async function renderReference(
   sessionId: string,
   presetId: string,
 ): Promise<ReferenceResult> {
-  const res = await fetch(
+  const res = await authorizedFetch(
     `${API_BASE}/session/${sessionId}/reference/${encodeURIComponent(presetId)}`,
-    { method: "POST", headers: { ...licenseHeaders() } },
+    { method: "POST" },
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Reference render failed" }));
@@ -470,6 +502,11 @@ async function signOutAndRedirectToLogin(): Promise<void> {
   } catch {
     // Continue to login even when Supabase cannot clear the local session.
   }
+  try {
+    await purgeUserScopedState();
+  } catch {
+    // Continue to login even if a browser sink is unavailable.
+  }
   if (typeof window !== "undefined") {
     window.location.href = "/login";
   }
@@ -486,6 +523,16 @@ export async function strictAuthFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
 ): Promise<Response> {
+  // Refresh budget for the WHOLE operation: one refresh in total, whether it
+  // happens before the first request (no usable token) or after a 401. Once
+  // spent, a second 401 is final, so no refresh loop is possible.
+  let refreshBudget = 1;
+  const refreshWithinBudget = async (): Promise<string | null> => {
+    if (refreshBudget <= 0) return null;
+    refreshBudget -= 1;
+    return refreshAccessToken();
+  };
+
   let accessToken: string | null = null;
   try {
     const {
@@ -497,7 +544,7 @@ export async function strictAuthFetch(
   }
 
   if (!accessToken) {
-    accessToken = await refreshAccessToken();
+    accessToken = await refreshWithinBudget();
     if (!accessToken) {
       await signOutAndRedirectToLogin();
       throw new ApiError(
@@ -517,7 +564,7 @@ export async function strictAuthFetch(
 
   let response = await fetch(input, withToken(accessToken));
   if (response.status === 401) {
-    const refreshedToken = await refreshAccessToken();
+    const refreshedToken = await refreshWithinBudget();
     if (refreshedToken) {
       response = await fetch(input, withToken(refreshedToken));
     }
@@ -535,55 +582,26 @@ export async function strictAuthFetch(
 }
 
 /**
- * Obtiene el access_token de Supabase con fallback a localStorage.
+ * Return the access token from the current Supabase session only.
  *
- * 1. Intenta `getSession()` (flujo normal).
- * 2. Si devuelve null o lanza, intenta leer directamente de localStorage
- *    usando la clave `sb-*-auth-token` que Supabase usa con `persistSession`.
- * 3. Registra en consola qué token se está adjuntando (para diagnóstico).
+ * `getSession()` is the single identity source: a token left in browser
+ * storage by a previous user is never read. When no identity can be verified,
+ * the existing recovery runs and the caller aborts without sending the
+ * request. No refresh is attempted here, so no retry loop is introduced.
  */
-async function getAccessTokenWithFallback(): Promise<string | null> {
-  // Flujo 1: getSession() — el camino normal.
+async function getVerifiedAccessToken(): Promise<string | null> {
   try {
     const {
       data: { session },
     } = await createClient().auth.getSession();
     if (session?.access_token) {
-      console.log(
-        "[uploadAudio] Token obtenido vía getSession(). Longitud:",
-        session.access_token.length,
-      );
       return session.access_token;
     }
   } catch {
-    // getSession falló (env missing, cliente no inicializado, etc.)
+    // No browser client or getSession failed: no verified identity exists.
   }
 
-  // Flujo 2: fallback a localStorage — lee la clave sb-*-auth-token directamente.
-  if (typeof window !== "undefined") {
-    try {
-      const key = Object.keys(localStorage).find((k) =>
-        k.startsWith("sb-") && k.endsWith("-auth-token"),
-      );
-      if (key) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw) as { access_token?: string };
-          if (parsed?.access_token) {
-            console.log(
-              "[uploadAudio] Token obtenido vía localStorage fallback. Clave:",
-              key,
-            );
-            return parsed.access_token;
-          }
-        }
-      }
-    } catch {
-      // localStorage ilegible o JSON corrupto.
-    }
-  }
-
-  console.warn("[uploadAudio] No se pudo obtener ningún token de Supabase.");
+  await signOutAndRedirectToLogin();
   return null;
 }
 
@@ -607,6 +625,69 @@ export async function handleUnauthorized(): Promise<void> {
 }
 
 /**
+ * Low-level authorized fetch for every session-, job- and media-scoped
+ * backend call (the backend answers those only to the session's owner).
+ *
+ * - Merges {@link authHeaders} into `init.headers`: `Authorization: Bearer
+ *   <token>` when the user is signed in, license headers only when anonymous.
+ * - A 401 on a request that carried a bearer refreshes once and retries; a
+ *   persistent 401 runs {@link handleUnauthorized} and throws `ApiError(401)`.
+ * - An anonymous request never triggers the refresh/login path: its response,
+ *   401 included, is returned as-is, exactly as a plain `fetch` would.
+ * - Other non-OK responses (e.g. 404 for a missing or foreign session) are
+ *   returned so callers keep their own error parsing.
+ */
+export async function authorizedFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  return fetchWithAuthHeaders(input, init, false);
+}
+
+/**
+ * Shared body of {@link authorizedFetch} and {@link apiRequest}: one header
+ * builder ({@link authHeaders}) and one refresh-and-retry path.
+ * `refreshAnonymous` keeps apiRequest's historic behaviour of also trying a
+ * refresh after a 401 on a request sent without a bearer.
+ */
+async function fetchWithAuthHeaders(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  refreshAnonymous: boolean,
+): Promise<Response> {
+  const buildInit = async (): Promise<{ init: RequestInit; hasBearer: boolean }> => {
+    const auth = await authHeaders();
+    return {
+      init: {
+        ...init,
+        headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          ...auth,
+        },
+      } as RequestInit,
+      hasBearer: Boolean(auth.Authorization),
+    };
+  };
+
+  const first = await buildInit();
+  let res = await fetch(input, first.init);
+  if (res.status !== 401 || (!first.hasBearer && !refreshAnonymous)) return res;
+
+  // En 401, intentar refresh + retry una sola vez antes de rendirse.
+  if (await tryRefreshSession()) {
+    res = await fetch(input, (await buildInit()).init);
+  }
+
+  if (res.status === 401) {
+    // Refresh falló (o reintento volvió 401): cerrar sesión y redirigir.
+    void handleUnauthorized();
+    throw new ApiError("Sesión expirada o inválida", 401, true);
+  }
+
+  return res;
+}
+
+/**
  * Wrapper centralizado de fetch para llamadas al backend.
  *
  * - Adjunta automáticamente `Authorization: Bearer <token>` vía `authHeaders()`
@@ -621,37 +702,7 @@ export async function apiRequest(
   input: RequestInfo | URL,
   init: RequestInit = {},
 ): Promise<Response> {
-  const headers: Record<string, string> = {
-    ...(init.headers as Record<string, string> | undefined),
-    ...(await authHeaders()),
-  };
-
-  let res = await fetch(input, {
-    ...init,
-    headers,
-  } as RequestInit);
-
-  // En 401, intentar refresh + retry una sola vez antes de rendirse.
-  if (res.status === 401) {
-    const refreshed = await tryRefreshSession();
-    if (refreshed) {
-      // Reintentar con el token nuevo.
-      const retryHeaders: Record<string, string> = {
-        ...(init.headers as Record<string, string> | undefined),
-        ...(await authHeaders()),
-      };
-      res = await fetch(input, {
-        ...init,
-        headers: retryHeaders,
-      } as RequestInit);
-    }
-  }
-
-  if (res.status === 401) {
-    // Refresh falló (o reintento volvió 401): cerrar sesión y redirigir.
-    void handleUnauthorized();
-    throw new ApiError("Sesión expirada o inválida", 401, true);
-  }
+  const res = await fetchWithAuthHeaders(input, init, true);
 
   if (!res.ok) {
     throw new ApiError(
@@ -704,12 +755,9 @@ export async function splitStems(
   sessionId: string,
   model: string = "htdemucs",
 ): Promise<StemSplitResult> {
-  const res = await fetch(
+  const res = await authorizedFetch(
     `${API_BASE}/session/${sessionId}/split?model=${model}`,
-    {
-      method: "POST",
-      headers: { ...licenseHeaders() },
-    },
+    { method: "POST" },
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Stem split failed" }));
@@ -719,7 +767,7 @@ export async function splitStems(
 }
 
 export async function listStems(sessionId: string): Promise<StemSplitResult> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/stems`);
+  const res = await authorizedFetch(`${API_BASE}/session/${sessionId}/stems`);
   if (!res.ok) throw new Error("Failed to list stems");
   return res.json();
 }
@@ -732,9 +780,8 @@ export async function downloadStem(
   sessionId: string,
   stemName: string,
 ): Promise<Blob> {
-  const res = await fetch(
+  const res = await authorizedFetch(
     `${API_BASE}/session/${sessionId}/stem/${stemName}`,
-    { headers: { ...licenseHeaders() } },
   );
   if (!res.ok) throw new Error("Failed to download stem");
   return res.blob();
@@ -756,7 +803,7 @@ export interface StemsManifest {
 export async function fetchStemsManifest(
   sessionId: string,
 ): Promise<StemsManifest> {
-  const res = await fetch(`${API_BASE}/session/${sessionId}/stems-manifest`);
+  const res = await authorizedFetch(`${API_BASE}/session/${sessionId}/stems-manifest`);
   if (!res.ok) throw new Error("Failed to fetch stems manifest");
   return res.json();
 }
@@ -832,9 +879,9 @@ export async function mixTracks(
   );
   if (Object.keys(stemTrims).length > 0) body.stem_trims = stemTrims;
   if (options?.character) body.character = options.character;
-  const res = await fetch(`${API_BASE}/session/${sessionId}/mix`, {
+  const res = await authorizedFetch(`${API_BASE}/session/${sessionId}/mix`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
@@ -931,9 +978,9 @@ export async function submitMixJob(
   if (Object.keys(stemTrims).length > 0) body.stem_trims = stemTrims;
   if (options?.character) body.character = options.character;
 
-  const res = await fetch(`${API_BASE}/jobs/mix/${sessionId}`, {
+  const res = await authorizedFetch(`${API_BASE}/jobs/mix/${sessionId}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
@@ -954,8 +1001,7 @@ export async function getMixJobState(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<MixJobState> {
-  const res = await fetch(`${API_BASE}/jobs/mix/${encodeURIComponent(jobId)}`, {
-    headers: { ...licenseHeaders() },
+  const res = await authorizedFetch(`${API_BASE}/jobs/mix/${encodeURIComponent(jobId)}`, {
     ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
@@ -1210,11 +1256,11 @@ export async function submitAgentAnalyzeJob(
   const clean = prompt?.trim();
   if (clean) body.prompt = clean;
 
-  const res = await fetch(
+  const res = await authorizedFetch(
     `${API_BASE}/jobs/agent/${encodeURIComponent(sessionId)}/analyze`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...licenseHeaders() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     },
@@ -1261,11 +1307,11 @@ export async function submitAgentJob(
   if (clean) body.prompt = clean;
   if (decision) body.decision = decision;
 
-  const res = await fetch(
+  const res = await authorizedFetch(
     `${API_BASE}/jobs/agent/${encodeURIComponent(sessionId)}`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...licenseHeaders() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     },
@@ -1296,8 +1342,7 @@ export async function getAgentJobStatus(
   jobId: string,
   signal?: AbortSignal,
 ): Promise<AgentJobState> {
-  const res = await fetch(`${API_BASE}/jobs/agent/${encodeURIComponent(jobId)}`, {
-    headers: { ...licenseHeaders() },
+  const res = await authorizedFetch(`${API_BASE}/jobs/agent/${encodeURIComponent(jobId)}`, {
     ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
@@ -1339,9 +1384,9 @@ export async function* streamAgentJobEvents(
 
   let res: Response;
   try {
-    res = await fetch(
+    res = await authorizedFetch(
       `${API_BASE}/jobs/agent/${encodeURIComponent(jobId)}/events`,
-      { headers: { ...licenseHeaders() }, signal: connectController.signal },
+      { signal: connectController.signal },
     );
   } catch (err) {
     signal?.removeEventListener("abort", forwardAbort);
@@ -1474,9 +1519,9 @@ export async function chatWithBrik(
   history?: ChatMessage[],
   signal?: AbortSignal,
 ): Promise<ChatResponse> {
-  const res = await fetch(`${API_BASE}/agent/chat`, {
+  const res = await authorizedFetch(`${API_BASE}/agent/chat`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId, message, history }),
     ...(signal ? { signal } : {}),
   });
@@ -1651,7 +1696,7 @@ export async function downloadMastered(
   if (presetId) {
     url += `?preset_id=${encodeURIComponent(presetId)}`;
   }
-  const res = await fetch(url, { headers: { ...licenseHeaders() } });
+  const res = await authorizedFetch(url);
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Descarga fallida" }));
     throw new Error(err.detail || "Descarga fallida");
@@ -1711,12 +1756,9 @@ export interface AsyncJobStatus {
 export async function submitMasterJob(
   payload: MasterJobPayload,
 ): Promise<MasterJobResult> {
-  const res = await fetch(`${API_BASE}/jobs/master`, {
+  const res = await authorizedFetch(`${API_BASE}/jobs/master`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...licenseHeaders(),
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 
@@ -1732,9 +1774,7 @@ export async function submitMasterJob(
  * Polls the current status of an asynchronous mastering job.
  */
 export async function getMasterJobStatus(jobId: string): Promise<AsyncJobStatus> {
-  const res = await fetch(`${API_BASE}/jobs/master/${encodeURIComponent(jobId)}`, {
-    headers: { ...licenseHeaders() },
-  });
+  const res = await authorizedFetch(`${API_BASE}/jobs/master/${encodeURIComponent(jobId)}`);
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Job status check failed" }));

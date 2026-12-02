@@ -12,7 +12,18 @@ const sessionStore = createStore("waveai-idb", "sessions");
 const MIGRATION_FLAG = "waveai_idb_migrated";
 
 /** Prefijos de llaves de sesión que deben persistir en IndexedDB. */
-const SESSION_KEY_PREFIXES = ["waveai-track-session-", "waveai-session", "waveai-active-session"];
+export const SESSION_KEY_PREFIXES = [
+  "waveai-track-session-",
+  "waveai-session",
+  "waveai-active-session",
+];
+
+/** Remove every session pointer held in IndexedDB (sign-out / user switch). */
+export async function idbClearSessionKeys(): Promise<void> {
+  for (const key of await idbListSessionKeys()) {
+    await idbDelSession(key);
+  }
+}
 
 /**
  * Lee un valor de la sesión persistida en IndexedDB.
