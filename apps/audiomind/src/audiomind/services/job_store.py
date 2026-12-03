@@ -49,6 +49,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from audiomind.config import settings
+from audiomind.services.object_keys import strip_storage_keys
 
 logger = logging.getLogger(__name__)
 
@@ -587,7 +588,7 @@ def public_view(record: JobRecord) -> dict[str, Any]:
         "progress": record.progress,
         "stage": record.stage,
         "session_id": record.session_id,
-        "result": record.result,
+        "result": strip_storage_keys(record.result),
         "error": record.error,
         "created_at": _iso(record.created_at),
         "updated_at": _iso(record.updated_at),

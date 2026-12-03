@@ -560,7 +560,12 @@ class TestProjectPoll:
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"
-        # The master poll reuses the existing worker status contract: the
-        # stable R2 key is exposed, no fresh presigned URL is minted here.
-        assert body["result"]["r2_key"] == f"projects/{pid}/masters/{record.job_id}.wav"
+        # The stable R2 key stays in the job row; the poll never exposes it
+        # (Bloque 2 U1) and mints no presigned URL here.
+        from audiomind.services.job_store import get_job_store
+
+        stored = get_job_store().get(record.job_id)
+        assert stored is not None and stored.result is not None
+        assert stored.result["r2_key"] == f"projects/{pid}/masters/{record.job_id}.wav"
+        assert "r2_key" not in body["result"]
         assert "download_url" not in body["result"]

@@ -291,7 +291,7 @@ def _record_mix_on_session(
         logger.info(
             "Session %s registered the delivered mix (r2_key=%s, local=%s)",
             session_id,
-            r2_key,
+            storage.redact_key(r2_key),
             "yes" if session.mix_path else "no",
         )
     except Exception:

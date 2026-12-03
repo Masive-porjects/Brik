@@ -324,8 +324,10 @@ class TestUnrecoverableMasters:
         assert resp.status_code == 404
         detail = resp.json()["detail"]
         assert "not recoverable" in detail
-        assert key in detail, "the message must name the key that was tried"
-        assert "stubbed outage" in detail, "the message must carry the reason"
+        # The key and the provider error stay in the (redacted) log: an object
+        # key is a secret and never reaches a client (Bloque 2 U1).
+        assert key not in detail
+        assert "r2_key" not in detail
         # NO wrong file served: JSON error, and the dead pointer untouched.
         assert resp.headers["content-type"].startswith("application/json")
         assert sessions[sid].preset_masters[_PRESET].r2_key == key
@@ -484,6 +486,7 @@ class TestResetClearsDurability:
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["master_r2_key"] is None
+        assert sessions[sid].master_r2_key is None
+        assert "master_r2_key" not in body
         assert body["preset_masters"] == {}
         assert body["mastered_path"] is None

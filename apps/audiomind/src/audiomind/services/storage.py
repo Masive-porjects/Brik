@@ -19,6 +19,7 @@ Design rules
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from dataclasses import dataclass
@@ -34,7 +35,28 @@ _client: Any = None
 
 
 class StorageError(RuntimeError):
-    """Raised when an object store operation cannot be completed."""
+    """Raised when an object store operation cannot be completed.
+
+    Its message names the object only through :func:`redact_key`: these
+    messages reach logs and, historically, client error details.
+    """
+
+
+def redact_key(key: str | None) -> str:
+    """A log-safe stand-in for an object key: truncated and hashed.
+
+    Object keys are unguessable on purpose (R1.22k), so they are secrets: a
+    key that reaches a log line or a response is enough to address the audio
+    in a public bucket. INFO/WARNING/ERROR logs carry this form; the same key
+    always maps to the same token, so log lines stay correlatable. The full
+    key is only ever logged at DEBUG.
+    """
+    if not key:
+        return "<no key>"
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    leaf = key.rsplit("/", 1)[-1]
+    suffix = leaf.rsplit(".", 1)[-1] if "." in leaf else ""
+    return f"key#{digest}" + (f"(.{suffix})" if suffix else "")
 
 
 class DeleteOutcome(StrEnum):
@@ -209,12 +231,13 @@ def upload_file(
         )
         head = client.head_object(Bucket=settings.r2_bucket, Key=key)
     except Exception as exc:
-        raise StorageError(f"R2 upload failed for {key!r}: {exc}") from exc
+        raise StorageError(f"R2 upload failed for {redact_key(key)}: {exc}") from exc
 
     size = int(head.get("ContentLength", 0))
     if size <= 0:
-        raise StorageError(f"R2 stored an empty object for {key!r}")
-    logger.info("Uploaded %s to R2 (%d bytes)", key, size)
+        raise StorageError(f"R2 stored an empty object for {redact_key(key)}")
+    logger.debug("R2 upload of %s is key %s", redact_key(key), key)
+    logger.info("Uploaded %s to R2 (%d bytes)", redact_key(key), size)
     return key
 
 
@@ -240,7 +263,7 @@ def presigned_url(key: str, expires_in: int = MAX_PRESIGNED_READ_SECONDS) -> str
         )
         return url
     except Exception as exc:
-        raise StorageError(f"Could not presign {key!r}: {exc}") from exc
+        raise StorageError(f"Could not presign {redact_key(key)}: {exc}") from exc
 
 
 def presigned_put_url(
@@ -274,7 +297,7 @@ def presigned_put_url(
         )
         return url
     except Exception as exc:
-        raise StorageError(f"Could not presign PUT for {key!r}: {exc}") from exc
+        raise StorageError(f"Could not presign PUT for {redact_key(key)}: {exc}") from exc
 
 
 def download_to(key: str, local_path: str) -> str:
@@ -283,7 +306,8 @@ def download_to(key: str, local_path: str) -> str:
     try:
         client.download_file(settings.r2_bucket, key, local_path)
     except Exception as exc:
-        raise StorageError(f"R2 download failed for {key!r}: {exc}") from exc
+        logger.debug("R2 download of %s failed for key %s", redact_key(key), key)
+        raise StorageError(f"R2 download failed for {redact_key(key)}: {exc}") from exc
     return local_path
 
 
@@ -304,15 +328,15 @@ def delete_file(key: str) -> DeleteResult:
         client.delete_object(Bucket=settings.r2_bucket, Key=key)
     except Exception as exc:
         if _is_confirmed_absent(exc):
-            logger.info("R2 delete of %r: provider reports it absent", key)
+            logger.info("R2 delete of %r: provider reports it absent", redact_key(key))
             return DeleteResult(DeleteOutcome.ABSENT, key)
         logger.warning(
-            "R2 delete failed for %r: %s: %s", key, type(exc).__name__, exc
+            "R2 delete failed for %r: %s: %s", redact_key(key), type(exc).__name__, exc
         )
         return DeleteResult(
             DeleteOutcome.FAILED, key, f"{type(exc).__name__}: {exc}"
         )
-    logger.info("Deleted %r from R2", key)
+    logger.info("Deleted %r from R2", redact_key(key))
     return DeleteResult(DeleteOutcome.DELETED, key)
 
 
@@ -331,7 +355,7 @@ def exists(key: str) -> ExistsResult:
         if _is_confirmed_absent(exc):
             return ExistsResult(ObjectPresence.ABSENT, key)
         logger.warning(
-            "R2 existence check failed for %r: %s: %s", key, type(exc).__name__, exc
+            "R2 existence check failed for %r: %s: %s", redact_key(key), type(exc).__name__, exc
         )
         return ExistsResult(
             ObjectPresence.UNKNOWN, key, f"{type(exc).__name__}: {exc}"

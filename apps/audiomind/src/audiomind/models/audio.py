@@ -935,6 +935,18 @@ class AudioVerdict(BaseModel):
     )
 
 
+#: Fields of :class:`SessionData` that never go to a client (Bloque 2 U1).
+#: Object keys are unguessable secrets since R1.22k; the client reads audio
+#: through presigned URLs or authenticated routes, never by key. Every route
+#: whose response model is SessionData must pass this as
+#: ``response_model_exclude`` (a test walks the app to enforce it).
+SESSION_RESPONSE_EXCLUDE: dict[str, Any] = {
+    "master_r2_key": True,
+    "mix_r2_key": True,
+    "preset_masters": {"__all__": {"r2_key"}},
+}
+
+
 class SessionData(BaseModel):
     session_id: str
     # Supabase user UUID that created the session. ``None`` for anonymous

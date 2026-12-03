@@ -54,6 +54,7 @@ from audiomind.services.job_store import (
     public_view,
 )
 from audiomind.services.mix_jobs import MixJobOptions, run_mix_job, submit_mix_job
+from audiomind.services.object_keys import strip_storage_keys
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,8 @@ async def get_master_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Mastering job '{job_id}' not found",
         )
-    return status_info
+    result: dict[str, Any] = strip_storage_keys(status_info)
+    return result
 
 
 @router.get(
@@ -285,9 +287,9 @@ def _fresh_download(record: Any) -> dict[str, Any]:
         # R2 unreachable right now: the row is still valid, we just
         # cannot sign for it. Better an absent URL the client can
         # re-request than a 500.
-        logger.warning("Could not re-sign R2 url for %s", key, exc_info=True)
+        logger.warning("Could not re-sign R2 url for %s", storage.redact_key(key), exc_info=True)
         return {}
-    return {"result": {**result, "download_url": url}}
+    return {"result": strip_storage_keys({**result, "download_url": url})}
 
 
 # ── Stem separation jobs ──────────────────────────────────────────────────
@@ -356,9 +358,9 @@ def _fresh_stem_urls(record: Any) -> dict[str, Any]:
             url = storage.presigned_url(key)
             signed.append({**stem, "download_url": url})
         except storage.StorageError:
-            logger.warning("Could not re-sign stem url for %s", key, exc_info=True)
+            logger.warning("Could not re-sign stem url for %s", storage.redact_key(key), exc_info=True)
             signed.append(stem)
-    return {"result": {**result, "stems": signed}}
+    return {"result": strip_storage_keys({**result, "stems": signed})}
 
 
 # ── Agent jobs (Productor IA) ─────────────────────────────────────────────
@@ -615,7 +617,7 @@ def _fresh_agent_assets(record: Any) -> dict[str, Any]:
             refreshed[kind] = asset
             continue
         refreshed[kind] = {**asset, "url": _agent_url(asset["r2_key"])}
-    return {"result": {**result, "audio": refreshed}}
+    return {"result": strip_storage_keys({**result, "audio": refreshed})}
 
 
 def _agent_url(key: str) -> str | None:
@@ -623,6 +625,6 @@ def _agent_url(key: str) -> str | None:
     try:
         return storage.presigned_url(key)
     except storage.StorageError:
-        logger.warning("Could not re-sign agent url for %s", key, exc_info=True)
+        logger.warning("Could not re-sign agent url for %s", storage.redact_key(key), exc_info=True)
         return None
 

@@ -9,7 +9,11 @@ from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.ownership import require_owner
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
-from audiomind.models.audio import ProcessingStatus, SessionData
+from audiomind.models.audio import (
+    SESSION_RESPONSE_EXCLUDE,
+    ProcessingStatus,
+    SessionData,
+)
 from audiomind.services import demo_guard
 from audiomind.services.audio_formats import (
     SUPPORTED_FORMATS_TEXT,
@@ -35,7 +39,11 @@ sessions: dict[str, SessionData] = load_sessions()
 _background_tasks: set[asyncio.Future[Any]] = set()
 
 
-@router.post("/upload", response_model=SessionData)
+@router.post(
+    "/upload",
+    response_model=SessionData,
+    response_model_exclude=SESSION_RESPONSE_EXCLUDE,
+)
 async def upload_audio(
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
     file: UploadFile = File(...),
@@ -186,7 +194,11 @@ async def create_session(
     return {"session_id": session_id}
 
 
-@router.get("/session/{session_id}", response_model=SessionData)
+@router.get(
+    "/session/{session_id}",
+    response_model=SessionData,
+    response_model_exclude=SESSION_RESPONSE_EXCLUDE,
+)
 async def get_session(
     session_id: str,
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],

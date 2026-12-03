@@ -23,6 +23,7 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import (
+    SESSION_RESPONSE_EXCLUDE,
     AnalysisResult,
     MasteringParameters,
     MasteringReport,
@@ -287,7 +288,7 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
         logger.warning(
             "Could not rehydrate the mix for session %s from R2 key %s: %s",
             session.session_id,
-            key,
+            storage.redact_key(key),
             exc,
         )
         return None
@@ -303,7 +304,7 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
         return None
     if size <= 0:
         logger.warning(
-            "R2 returned an empty mix for session %s (key %s)", session.session_id, key
+            "R2 returned an empty mix for session %s (key %s)", session.session_id, storage.redact_key(key)
         )
         return None
 
@@ -314,7 +315,7 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
     logger.info(
         "Rehydrated mix for session %s from R2 key %s (%d bytes)",
         session.session_id,
-        key,
+        storage.redact_key(key),
         size,
     )
     return str(target)
@@ -380,7 +381,7 @@ async def _persist_master_to_r2(
             "Master %s for session %s was not persisted to R2 key %s: %s",
             source.name,
             session.session_id,
-            key,
+            storage.redact_key(key),
             exc,
         )
         return None
@@ -393,7 +394,7 @@ async def _persist_master_to_r2(
             entry.r2_key = key
     session.master_r2_key = key
     save_sessions(sessions)
-    logger.info("Master for session %s persisted to R2 key %s", session.session_id, key)
+    logger.info("Master for session %s persisted to R2 key %s", session.session_id, storage.redact_key(key))
     return key
 
 
@@ -464,15 +465,15 @@ async def _resolve_master_file(
             "Could not rehydrate the %s of session %s from R2 key %s: %s",
             label,
             session.session_id,
-            key,
+            storage.redact_key(key),
             exc,
         )
         raise HTTPException(
             status_code=404,
             detail=(
                 f"The {label} of session {session.session_id} is not recoverable: "
-                f"its local file is missing and the R2 key {key!r} could not be "
-                f"downloaded ({exc}). Re-run POST /session/{{id}}/process."
+                "its local file is missing and its stored copy could not be "
+                "downloaded. Re-run POST /session/{id}/process."
             ),
         ) from exc
 
@@ -482,7 +483,7 @@ async def _resolve_master_file(
         logger.warning(
             "R2 returned an empty master for session %s (key %s)",
             session.session_id,
-            key,
+            storage.redact_key(key),
         )
         target.unlink(missing_ok=True)
         raise HTTPException(
@@ -508,7 +509,7 @@ async def _resolve_master_file(
         "Rehydrated the %s of session %s from R2 key %s (%d bytes)",
         label,
         session.session_id,
-        key,
+        storage.redact_key(key),
         size,
     )
     return target
@@ -968,7 +969,11 @@ def _run_preset_job(
     save_sessions(sessions)
 
 
-@router.post("/session/{session_id}/process")
+@router.post(
+    "/session/{session_id}/process",
+    response_model=SessionData,
+    response_model_exclude=SESSION_RESPONSE_EXCLUDE,
+)
 async def process_session(
     session_id: str,
     params: MasteringParameters,
@@ -1473,7 +1478,11 @@ async def render_reference(
     )
 
 
-@router.post("/session/{session_id}/reset")
+@router.post(
+    "/session/{session_id}/reset",
+    response_model=SessionData,
+    response_model_exclude=SESSION_RESPONSE_EXCLUDE,
+)
 async def reset_session_master(session_id: str, session: OwnedSession) -> SessionData:
     """Revert the mastered state, leaving only the uploaded original.
 

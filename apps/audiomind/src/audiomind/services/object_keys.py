@@ -17,6 +17,7 @@ key from the session id.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from audiomind.services import storage
 
@@ -39,6 +40,24 @@ def session_object_key(
     else:
         scope = LEGACY_SCOPE
     return storage.build_key(scope, session_id, str(uuid.uuid4()), kind, filename)
+
+
+def strip_storage_keys(payload: Any) -> Any:
+    """A copy of ``payload`` without object keys, for a client response.
+
+    Drops every mapping entry named ``r2_key`` or ending in ``_r2_key``, at
+    any depth (Bloque 2 U1). Clients reach audio through presigned URLs or
+    authenticated routes, never by key.
+    """
+    if isinstance(payload, dict):
+        return {
+            k: strip_storage_keys(v)
+            for k, v in payload.items()
+            if not (isinstance(k, str) and (k == "r2_key" or k.endswith("_r2_key")))
+        }
+    if isinstance(payload, list):
+        return [strip_storage_keys(item) for item in payload]
+    return payload
 
 
 def key_for_session(session_id: str, kind: str, filename: str) -> str:

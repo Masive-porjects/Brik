@@ -496,7 +496,7 @@ class TestMixJobEndpoints:
 
         result = client.get(f"/api/jobs/mix/{job_id}").json()["result"]
         assert result["download_url"] == f"https://r2.example/{key}?sig=fresh"
-        assert result["r2_key"] == key
+        assert "r2_key" not in result
 
     def test_poll_never_hands_out_the_public_url(self, tmp_path, monkeypatch):
         """Even with a public bucket URL configured, only a presigned URL

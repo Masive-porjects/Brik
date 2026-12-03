@@ -137,7 +137,7 @@ async def _persist_album_master_to_r2(
             "Album master %s for session %s was not persisted to R2 key %s: %s",
             source.name,
             session.session_id,
-            key,
+            storage.redact_key(key),
             exc,
         )
         return
@@ -145,7 +145,7 @@ async def _persist_album_master_to_r2(
     logger.info(
         "Album master for session %s persisted to R2 key %s",
         session.session_id,
-        key,
+        storage.redact_key(key),
     )
 
 

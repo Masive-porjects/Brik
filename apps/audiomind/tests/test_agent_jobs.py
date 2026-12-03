@@ -36,7 +36,12 @@ from audiomind.models.audio import AnalysisResult, SessionData
 from audiomind.models.intent_profile import IntentProfile
 from audiomind.processing import agentic_loop as al
 from audiomind.services import agent_jobs, storage
-from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
+from audiomind.services.job_store import (
+    InMemoryJobStore,
+    JobStatus,
+    get_job_store,
+    set_job_store,
+)
 
 # Job reads require an authenticated owner (R1.22f). The harness enables
 # the dev identity, so any bearer resolves to DEV_USER_ID, and the
@@ -322,8 +327,11 @@ class TestAgentJobRoute:
         second = client.get(f"/api/jobs/agent/{job_id}").json()["result"]["audio"]
 
         assert first["master"]["durable"] is True
-        assert first["master"]["r2_key"].split("/")[3] == "masters"
-        assert first["mix"]["r2_key"].split("/")[3] == "mixes"
+        # The keys stay in the job row; the client only ever sees URLs.
+        assert "r2_key" not in first["master"] and "r2_key" not in first["mix"]
+        stored = get_job_store().get(job_id).result["audio"]
+        assert stored["master"]["r2_key"].split("/")[3] == "masters"
+        assert stored["mix"]["r2_key"].split("/")[3] == "mixes"
         # A stored URL would 403 an hour later; re-signing is the contract.
         assert first["master"]["url"] != second["master"]["url"]
 
@@ -1060,7 +1068,8 @@ class TestAgentJobChangeReport:
         assert body["status"] == "completed"
 
         block = body["result"]["change_report"]
-        assert set(block) >= {"report", "r2_key", "url", "durable"}
+        assert set(block) >= {"report", "url", "durable"}
+        assert "r2_key" not in block
 
         # The harness master is a stub (4 valid RIFF bytes): the report is
         # honest about NOT being measurable instead of failing the job or
@@ -1072,7 +1081,7 @@ class TestAgentJobChangeReport:
         # Unconfigured R2 (conftest default) is not a reason to drop the
         # payload: it travels inline, explicitly marked not durable.
         assert block["durable"] is False
-        assert block["r2_key"] is None
+        assert get_job_store().get(job_id).result["change_report"]["r2_key"] is None
         assert block["url"] is None
         assert block["note"] is None or "R2" in block["note"]
 
@@ -1125,9 +1134,10 @@ class TestAgentJobChangeReport:
 
         # The JSON asset lives under the reports/ prefix, durable this time.
         assert block["durable"] is True
-        assert block["r2_key"] is not None
-        assert block["r2_key"].split("/")[3:] == ["reports", "change-report.json"]
-        assert block["url"] == f"https://r2.example/{block['r2_key']}"
+        assert "r2_key" not in block
+        stored = get_job_store().get(job_id).result["change_report"]
+        assert stored["r2_key"].split("/")[3:] == ["reports", "change-report.json"]
+        assert block["url"] == f"https://r2.example/{stored['r2_key']}"
 
         mirror = upload_mod.sessions[session_id].change_report
         assert mirror["status"] == "ready"
