@@ -1,18 +1,21 @@
 /**
  * logTrackEvent — auditoría best-effort del ciclo de vida del track.
  *
- * El punto delicado: supabase-js NO lanza cuando PostgREST rechaza un insert,
+ * El punto delicado: supabase-js NO lanza cuando PostgREST rechaza un upsert,
  * resuelve con `{ error }`. Si nadie lee ese campo, un 409 (violación de FK o
  * de unique) desaparece sin dejar rastro y la auditoría se pierde en silencio.
  * Estos tests fijan que el error se reporte y que el éxito no haga ruido.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { mockInsert } = vi.hoisted(() => ({ mockInsert: vi.fn() }));
+const { mockUpsert, mockOnConflict } = vi.hoisted(() => ({
+  mockUpsert: vi.fn(),
+  mockOnConflict: vi.fn(),
+}));
 
 vi.mock('@/lib/supabase/client', () => ({
   createClient: () => ({
-    from: () => ({ insert: mockInsert }),
+    from: () => ({ upsert: mockUpsert }),
   }),
 }));
 
@@ -25,7 +28,9 @@ describe('logTrackEvent', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    mockInsert.mockReset();
+    mockOnConflict.mockReset();
+    mockUpsert.mockReset();
+    mockUpsert.mockReturnValue({ onConflict: mockOnConflict });
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
@@ -34,7 +39,7 @@ describe('logTrackEvent', () => {
   });
 
   it('reporta el código y el mensaje de PostgREST cuando el insert es rechazado', async () => {
-    mockInsert.mockResolvedValue({
+    mockOnConflict.mockResolvedValue({
       error: {
         code: '23503',
         message: 'insert or update on table "track_events" violates foreign key constraint',
@@ -51,7 +56,7 @@ describe('logTrackEvent', () => {
   });
 
   it('no reporta nada cuando el insert se guarda', async () => {
-    mockInsert.mockResolvedValue({ error: null });
+    mockOnConflict.mockResolvedValue({ error: null });
 
     await logTrackEvent(USER_ID, TRACK_ID, 'analyzed', {});
 
@@ -59,7 +64,7 @@ describe('logTrackEvent', () => {
   });
 
   it('sigue sin lanzar si el cliente revienta antes de responder', async () => {
-    mockInsert.mockRejectedValue(new Error('network down'));
+    mockOnConflict.mockRejectedValue(new Error('network down'));
 
     await expect(logTrackEvent(USER_ID, TRACK_ID, 'analyzed', {})).resolves.toBeUndefined();
 

@@ -7,6 +7,7 @@ import ShareCard from "@/presentation/components/ShareCard";
 import DropZone from "@/presentation/components/DropZone";
 import type { SessionData } from "@/lib/api";
 import { getAudioUrl } from "@/lib/api";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -39,6 +40,12 @@ export default function AnalysisSidebar({
   isDownloading,
 }: AnalysisSidebarProps) {
   const { t } = useTranslation();
+  // StereoField receives an authorized blob: URL when signed in.
+  const { src: stereoSrc } = useAuthorizedMediaUrl(
+    session && isPresetCompleted(session, activePresetId)
+      ? getAudioUrl(session.session_id, "mastered", activePresetId ?? undefined)
+      : null,
+  );
 
   return (
     <aside
@@ -149,13 +156,7 @@ export default function AnalysisSidebar({
           ) : currentTab === "stereo" ? (
             <>
               {session && isPresetCompleted(session, activePresetId) ? (
-                <StereoField
-                  audioUrl={getAudioUrl(
-                    session.session_id,
-                    "mastered",
-                    activePresetId ?? undefined,
-                  )}
-                />
+                stereoSrc ? <StereoField audioUrl={stereoSrc} /> : null
               ) : (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-4 text-center">
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">

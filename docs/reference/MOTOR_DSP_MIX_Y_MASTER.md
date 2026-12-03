@@ -428,8 +428,8 @@ Tres invariantes sostienen esto:
 |---|---|---|
 | `POST /mix` (sesión, params explícitos) | Cliente | **Se mantiene** — path anónimo |
 | `POST /jobs/master` (payload explícito) | Cliente | **Se mantiene** |
-| `POST /projects/{id}/jobs/mix` | Server (`compile_project`) | Nuevo — **placeholder** (`api/projects.py:836-855`): compila/encola pendiente |
-| `POST /projects/{id}/jobs/master` | Server (`compile_project`) | Nuevo — **placeholder** (`api/projects.py:857-875`): ídem |
+| `POST /projects/{id}/jobs/mix` | Server (`compile_project`) | **Implementado** (`api/projects.py:937-991`): compila con `load_inputs` (cliente token-scoped → Supabase) y encola `submit_project_mix_job`; el worker sube el mix a R2 y registra el asset. |
+| `POST /projects/{id}/jobs/master` | Server (`compile_project`) | **Implementado** (`api/projects.py:994-1043`): compila con `load_inputs` (Supabase) y encola `submit_project_master_job`; el worker sube el master a R2 (`projects/{project_id}/masters/{job_id}.wav`) y registra el asset. |
 
 El compiler es un **módulo compartido**, no un reemplazo.
 
@@ -446,7 +446,7 @@ Los commits agrupan el trabajo en *work units*:
 | WU5 | Módulo `compile_project` (compiler ✅, 6 tests) + endpoints de jobs **placeholder** | `822162e`, `0df2e22`, `8d81a26` |
 | fixes | Imports de endpoints + llaves `{stem}_db`; lint gate del Studio | `33dd720`, `c16e5b1` |
 
-**Honestidad de estado:** `compile()` está implementado y testeado; **`load_inputs()` todavía devuelve defaults y no está cableado a Supabase** (el propio docstring del módulo lo declara: "En producción esta función usaría el cliente Supabase token-scoped; aquí devolvemos un documento de ejemplo para que el módulo sea importable"). Los endpoints `POST /projects/{id}/jobs/{mix,master}` son **placeholders** (`api/projects.py:836-875`): devuelven un `job_id` sintético sin compilar ni encolar. Las dos migraciones existen como archivos; su aplicación en la base es una operación de deploy, no verificable desde el repo (la de `dsp_jobs` se aplicó el 02-Oct, según `docs/ESTADO_PROYECTO.md` §17).
+**Honestidad de estado:** `compile()` está implementado y testeado; **`load_inputs()` está cableado a Supabase** en los endpoints de proyecto (consulta token-scoped sobre `projects` / `project_documents`; con cliente `None` —tests/importabilidad — devuelve el neutro). Los endpoints `POST /projects/{id}/jobs/{mix,master}` **ya no son placeholders**: compilan, registran job durable y encolan worker (`api/projects.py:937-1043`). Las migraciones existen como archivos en `supabase/migrations/`; su **aplicación real en la base no es verificable desde el repo** (aplicación manual, sin Alembic).
 
 ---
 

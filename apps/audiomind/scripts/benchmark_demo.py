@@ -36,7 +36,7 @@ demo deployment sets, see src/audiomind/config.py):
   AUDIOMIND_MAX_CONCURRENT_DSP=1            (serialize heavy DSP)
   AUDIOMIND_DEMO_MAX_DURATION_SECONDS=240   (demo upload cap: 4 minutes)
   AUDIOMIND_MAX_FILE_SIZE_MB=100            (4-min PCM24 upload headroom)
-  AUDIOMIND_SESSION_TTL_MINUTES=60          (janitor prunes idle uploads)
+  AUDIOMIND_SESSION_TTL_MINUTES=60          (prunes idle sessions without asset refs)
 
 Generated tracks are sine+noise hybrids (timing only, audio quality is
 irrelevant) written to ``apps/audiomind/outputs/`` (gitignored):

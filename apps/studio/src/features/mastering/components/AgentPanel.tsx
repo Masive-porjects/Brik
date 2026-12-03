@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import {
   currentMediaIdentityEpoch,
   subscribeMediaIdentityEpoch,
@@ -1519,6 +1520,10 @@ function AgentAudio({
   const beforeUrl = compareFromMix
     ? (mixAsset?.url ?? getMixAudioUrl(sessionId))
     : getAudioUrl(sessionId, "original");
+  // The A/B player receives authorized blob: URLs when signed in (non-backend
+  // asset URLs pass through unchanged).
+  const { src: beforeSrc } = useAuthorizedMediaUrl(beforeUrl);
+  const { src: masterSrc } = useAuthorizedMediaUrl(masterAsset?.url ?? null);
 
   return (
     <section>
@@ -1530,16 +1535,18 @@ function AgentAudio({
         </p>
       ) : masterAsset?.url ? (
         <div className="pb-2">
-          <MixWaveformAB
-            originalUrl={beforeUrl}
-            mixedUrl={masterAsset.url}
-            originalLabel={
-              compareFromMix
-                ? t("productor.audioMix")
-                : t("productor.audioOriginal")
-            }
-            mixedLabel={t("productor.audioMaster")}
-          />
+          {beforeSrc && masterSrc && (
+            <MixWaveformAB
+              originalUrl={beforeSrc}
+              mixedUrl={masterSrc}
+              originalLabel={
+                compareFromMix
+                  ? t("productor.audioMix")
+                  : t("productor.audioOriginal")
+              }
+              mixedLabel={t("productor.audioMaster")}
+            />
+          )}
         </div>
       ) : playable.length === 0 ? (
         <p

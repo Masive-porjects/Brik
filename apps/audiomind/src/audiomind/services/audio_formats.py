@@ -13,9 +13,12 @@ Both live here so the endpoint and its tests share one source of truth.
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 #: Formats ``soundfile``/``librosa`` read without any conversion.
 NATIVE_SUFFIXES = frozenset(
@@ -63,7 +66,13 @@ _TRANSCODE_TIMEOUT_S = 120
 
 
 class AudioFormatError(RuntimeError):
-    """An accepted format could not be normalized (missing ffmpeg, bad bytes)."""
+    """An accepted format could not be normalized (missing ffmpeg, bad bytes).
+
+    P0-3.4.8: the message of this exception is shown to the client verbatim
+    (422 on ``POST /api/upload``), so every raise site must keep it free of
+    driver text, absolute paths and ffmpeg stderr. The diagnostic goes to the
+    log instead.
+    """
 
 
 def find_ffmpeg() -> str | None:
@@ -144,17 +153,22 @@ def normalize_upload(source: Path, target: Path) -> Path:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         target.unlink(missing_ok=True)
+        logger.warning(
+            "ffmpeg could not run for '%s' input: %s", source.suffix, exc
+        )
         raise AudioFormatError(
-            f"Could not decode '{source.suffix}' audio: {exc}"
+            f"Could not decode '{source.suffix}' audio."
         ) from exc
 
     if result.returncode != 0 or not target.exists():
         target.unlink(missing_ok=True)
-        detail = (result.stderr or "").strip()[-200:]
-        raise AudioFormatError(
-            f"Could not decode '{source.suffix}' audio"
-            + (f": {detail}" if detail else ".")
+        logger.warning(
+            "ffmpeg failed to decode '%s' input (exit %s): %s",
+            source.suffix,
+            result.returncode,
+            (result.stderr or "").strip(),
         )
+        raise AudioFormatError(f"Could not decode '{source.suffix}' audio.")
 
     source.unlink(missing_ok=True)
     return target

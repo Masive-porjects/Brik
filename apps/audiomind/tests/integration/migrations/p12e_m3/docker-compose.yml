@@ -1,0 +1,29 @@
+# P1.2-E.1 m3 neutralization harness. LOCAL ONLY.
+# Own compose project, container, network and volume; never bm-p1-local or
+# bm-p12c-mig. PostgreSQL bound to 127.0.0.1:54349 only. Repository migrations
+# are mounted READ-ONLY; inputs that are not repository files (the extracted
+# original Part 1, scratch mutants) are streamed to psql on stdin.
+name: bm-p12e-m3
+
+services:
+  db:
+    image: postgres:15.8-alpine
+    container_name: bm-p12e-m3-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: p12e-local-only
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:54349:5432"
+    volumes:
+      - bm_p12e_pgdata:/var/lib/postgresql/data
+      - ../../../../../../supabase/migrations:/migrations:ro
+      - ./sql:/p12e_sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  bm_p12e_pgdata:

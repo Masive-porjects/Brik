@@ -189,10 +189,42 @@ function validateSemanticBindings(manifest) {
     if (artifact.environment !== environment) {
       fail(`release binding mismatch: artifacts.${name}.environment must equal target.environment`);
     }
+    // OCI revision must match root source commit SHA
+    if (artifact.oci_revision && artifact.oci_revision !== sourceSha) {
+      fail(`oci revision mismatch: artifacts.${name}.oci_revision must equal source.commit_sha`);
+    }
+    // OCI source must be a Git HTTPS SSH URL
+    if (artifact.oci_source) {
+      const src = artifact.oci_source;
+      if (!(src.startsWith('https://') || src.startsWith('ssh://') || src.startsWith('git@'))) {
+        fail(`oci source must be a valid Git URL; got: ${src}`);
+      }
+    }
   }
 
   if (manifest.artifacts.container.build_id !== buildId) {
     fail('artifacts.container.build_id must match build.build_id');
+  }
+
+  // OCI consistency: container oci_revision must match source commit SHA
+  if (manifest.artifacts.container.oci_revision && 
+      manifest.artifacts.container.oci_revision !== sourceSha) {
+    fail('container oci_revision must match source.commit_sha');
+  }
+  // OCI consistency: worker oci_revision must match source commit SHA
+  if (manifest.artifacts.worker.oci_revision && 
+      manifest.artifacts.worker.oci_revision !== sourceSha) {
+    fail('worker oci_revision must match source.commit_sha');
+  }
+  // OCI consistency: container oci_created must be present when image_digest_sha256 is present
+  if (manifest.artifacts.container.image_digest_sha256 && 
+      !manifest.artifacts.container.oci_created) {
+    fail('container oci_created must be present when image_digest_sha256 is present');
+  }
+  // OCI consistency: worker oci_created must be present when oci_revision is present
+  if (manifest.artifacts.worker.oci_revision && 
+      !manifest.artifacts.worker.oci_created) {
+    fail('worker oci_created must be present when oci_revision is present');
   }
 }
 

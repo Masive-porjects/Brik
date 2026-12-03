@@ -13,6 +13,7 @@ import AlbumMastering from "@/presentation/components/AlbumMastering";
 import AnalysisPanel from "@/presentation/components/AnalysisPanel";
 import StereoField from "@/presentation/components/StereoField";
 import type { MasteringTab } from "@/presentation/components/dock/types";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { getAudioUrl, type MasteringParameters, type SessionData, type StemSplitResult } from "@/lib/api";
 import { hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -59,6 +60,12 @@ export default function MasteringCanvas({
   mixGate,
 }: MasteringCanvasProps) {
   const { t } = useTranslation();
+  // StereoField receives an authorized blob: URL when signed in.
+  const { src: stereoSrc } = useAuthorizedMediaUrl(
+    session && isPresetCompleted(session, activePresetId)
+      ? getAudioUrl(session.session_id, "mastered", activePresetId ?? undefined)
+      : null,
+  );
 
   switch (tab) {
     case "modules":
@@ -218,13 +225,7 @@ export default function MasteringCanvas({
       return (
         <div className="w-full">
           {session && isPresetCompleted(session, activePresetId) ? (
-            <StereoField
-              audioUrl={getAudioUrl(
-                session.session_id,
-                "mastered",
-                activePresetId ?? undefined,
-              )}
-            />
+            stereoSrc ? <StereoField audioUrl={stereoSrc} /> : null
           ) : (
             <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center">
               <p className="text-xs leading-relaxed text-[var(--text-muted)]">

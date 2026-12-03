@@ -36,6 +36,7 @@
   "nav": {
     "home": "Inicio",
     "myTracks": "Mis Canciones",
+    "myProjects": "Mis proyectos",
     "masteringModeAria": "Elige cómo quieres masterizar",
     "manualMode": "Manual",
     "manualDesc": "Control total",
@@ -220,8 +221,8 @@
     "collapse": "Minimizar"
   },
   "trackChip": {
-    "yourTrack": "Tu track",
-    "changeTrack": "Cambiar de track",
+    "yourTrack": "Tu pista",
+    "changeTrack": "Cambiar de pista",
     "confirmYes": "Sí, cambiar",
     "confirmNo": "No",
     "genres": {
@@ -376,12 +377,12 @@
   "upload": {
     "heroPrefix": "Masteriza Tu",
     "heroAccent": "Música",
-    "heroSubtitle": "Carga tu track, ajusta los módulos y obtén un master profesional",
+    "heroSubtitle": "Carga tu pista, ajusta los módulos y obtén un master profesional",
     "lufsStandard": "-14 LUFS Standard",
     "dspModules": "4 Módulos DSP",
     "proQuality": "Calidad Profesional",
-    "uploadAnother": "Subir otro track",
-    "dropzoneTitle": "Carga tu track para masterizar",
+    "uploadAnother": "Subir otra pista",
+    "dropzoneTitle": "Carga tu pista para masterizar",
     "dropzoneSubtitle": "Arrastra tu archivo o haz clic para comenzar.",
     "supportedFormats": "Soporta WAV, MP3, FLAC, OGG, OPUS, AIFF, CAF, W64, M4A, AAC y WMA — máximo 50MB",
     "uploading": "Subiendo audio...",
@@ -389,10 +390,10 @@
     "formatsShort": "WAV, MP3, FLAC, OGG, M4A y más",
     "fileTooLarge": "El archivo es demasiado grande (máximo 50MB).",
     "selectFile": "Seleccionar archivo",
-    "dropHere": "Suelta tu track aquí",
-    "changeTrack": "Arrastra un track diferente",
+    "dropHere": "Suelta tu pista aquí",
+    "changeTrack": "Arrastra una pista diferente",
     "cloudUploading": "Guardando en almacenamiento seguro...",
-    "cloudStored": "Track guardado en tu biblioteca",
+    "cloudStored": "Pista guardada en tu biblioteca",
     "or": "o"
   },
   "splitter": {
@@ -518,18 +519,18 @@
   },
   "albumMastering": {
     "title": "Mastering de Álbum / EP",
-    "subtitle": "Carga varios tracks, analiza el álbum completo y masteriza con targets relativos coherentes.",
+    "subtitle": "Carga varias pistas, analiza el álbum completo y masteriza con targets relativos coherentes.",
     "clearAll": "Limpiar todo",
-    "dropTitle": "Arrastra tus tracks aquí",
+    "dropTitle": "Arrastra tus pistas aquí",
     "dropHint": "O haz clic para seleccionar varios archivos (WAV, MP3, FLAC, OGG, M4A y más — máx 50 MB cada uno)",
-    "addMore": "Agregar más tracks",
-    "removeTrack": "Eliminar track",
+    "addMore": "Agregar más pistas",
+    "removeTrack": "Eliminar pista",
     "uploading": "Subiendo…",
     "analyzingTrack": "Analizando…",
     "uploadFailed": "Error al subir",
     "uploadError": "Error: {message}",
     "columns": {
-      "track": "Track",
+      "track": "Pista",
       "lufs": "LUFS",
       "truePeak": "TP",
       "lra": "LRA",
@@ -559,19 +560,19 @@
     "bitDepth16": "16-bit (con dither)",
     "bitDepth24": "24-bit",
     "bitDepth32": "32-bit float",
-    "strictMode": "Modo estricto (rechaza tracks con clipping/TP alto)",
+    "strictMode": "Modo estricto (rechaza pistas con clipping/TP alto)",
     "analyze": "Analizar álbum",
     "analyzing": "Analizando…",
     "reanalyze": "Recalcular targets",
     "process": "Masterizar álbum",
     "processing": "Masterizando el álbum…",
-    "processingHint": "{count} tracks en proceso. Esto puede tardar varios minutos.",
+    "processingHint": "{count} pistas en proceso. Esto puede tardar varios minutos.",
     "errorTitle": "Error",
     "errorAnalyze": "No se pudo analizar el álbum",
     "errorProcess": "Error al masterizar el álbum",
     "errorDownload": "Error al descargar",
     "resultsTitle": "Álbum masterizado correctamente",
-    "resultsSummary": "{count} tracks · Target LUFS del álbum: {lufs} · LRA mediana: {lra}",
+    "resultsSummary": "{count} pistas · Target LUFS del álbum: {lufs} · LRA mediana: {lra}",
     "downloadZip": "Descargar ZIP",
     "downloading": "Descargando…",
     "table": {
@@ -586,7 +587,7 @@
     "summary": {
       "target": "Target LUFS",
       "lra": "LRA mediana",
-      "tracks": "Tracks"
+      "tracks": "Pistas"
     },
     "route": {
       "label": "Proceso",
@@ -617,7 +618,7 @@
       "completed": "Listo",
       "error": "Error"
     },
-    "composerVerdictHint": "Elegí una ruta en la tarjeta y confirmá.",
+    "composerVerdictHint": "Elige una ruta en la tarjeta y confirma.",
     "restart": "Producir de nuevo",
     "promptLabel": "¿Qué quieres lograr?",
     "promptPlaceholder": "Ej: quiero la voz al frente y más pegada en los graves",
@@ -719,16 +720,16 @@
       "analysisFailed": "No se pudo completar el análisis. Inténtalo de nuevo."
     },
     "chat": {
-      "placeholder": "Escribí tu mensaje...",
+      "placeholder": "Escribe tu mensaje...",
       "send": "Enviar",
       "sending": "Enviando...",
       "escalateToast": "Proceso lanzado en segundo plano",
-      "intentPill": "Intención actualizada — confirmá para aplicar",
-      "noHistory": "Sin conversación previa. Escribí algo para empezar.",
+      "intentPill": "Intención actualizada — confirma para aplicar",
+      "noHistory": "Sin conversación previa. Escribe algo para empezar.",
       "thinking": "Brik está pensando...",
-      "error": "No se pudo enviar el mensaje. Probá de nuevo.",
+      "error": "No se pudo enviar el mensaje. Prueba de nuevo.",
       "escalateError": "No se pudo iniciar el proceso. Intenta de nuevo.",
-      "escalateDescription": "El agente va a ejecutar el trabajo en segundo plano. Seguí chateando mientras tanto."
+      "escalateDescription": "El agente va a ejecutar el trabajo en segundo plano. Sigue chateando mientras tanto."
     }
   },
   "songstarter": {
@@ -820,9 +821,9 @@
     "sessionExpiredMessage": "El servidor se reinició y no pudo recuperarla. Sube el audio otra vez para continuar.",
     "uploadFailed": "Error al subir el archivo",
     "engineUnreachable": "No se pudo conectar con el motor de audio. Verifica tu conexión o intenta más tarde.",
-    "cloudUploadFailed": "El track no se pudo guardar en tu biblioteca. La sesión de mastering sigue disponible, pero no aparecerá en Mis Canciones.",
-    "noMasterAvailable": "No hay master disponible para descargar. Procesá el track primero.",
-    "emptyMaster": "El master descargado está vacío. Probá de nuevo o reprocesá el track."
+    "cloudUploadFailed": "La pista no se pudo guardar en tu biblioteca. La sesión de mastering sigue disponible, pero no aparecerá en Mis Canciones.",
+    "noMasterAvailable": "No hay master disponible para descargar. Procesa la pista primero.",
+    "emptyMaster": "El master descargado está vacío. Prueba de nuevo o vuelve a procesar la pista."
   },
   "theme": {
     "toggleDark": "Cambiar a tema oscuro",
@@ -1005,7 +1006,7 @@
       "toggleOpen": "Descubre nuestros planes",
       "toggleClose": "Ocultar detalles",
       "delivery": "Entrega final en formato WAV original.",
-      "batch": "Carga de álbumes completos y procesamiento por lotes (Mezcla y Master de múltiples tracks a la vez).",
+      "batch": "Carga de álbumes completos y procesamiento por lotes (Mezcla y Master de múltiples pistas a la vez).",
       "cta": "Ingresar a Brik Studio"
     },
     "faq": {
@@ -1057,5 +1058,50 @@
         "faq": "FAQ"
       }
     }
+  },
+  "projects": {
+    "title": "Mis proyectos",
+    "subtitle": "Crea, abre y gestiona tus proyectos en el Studio",
+    "backToStudio": "Volver al Studio",
+    "namePlaceholder": "Nombre del proyecto",
+    "create": "Crear proyecto",
+    "creating": "Creando...",
+    "loading": "Cargando proyectos...",
+    "empty": "Todavía no tienes proyectos.",
+    "emptyHint": "Crea el primero para empezar.",
+    "retry": "Reintentar",
+    "selectProject": "Elige un proyecto",
+    "selectHint": "Selecciona un proyecto de la lista para ver su documento y ejecutar jobs.",
+    "document": "Documento V1",
+    "version": "Versión",
+    "masterName": "Nombre del master",
+    "masterNamePlaceholder": "Opcional",
+    "save": "Guardar documento",
+    "saving": "Guardando...",
+    "saved": "Documento guardado",
+    "conflictTitle": "El documento cambió en otro lugar",
+    "conflictBody": "Versión local {local} frente a versión remota {remote}. Tus cambios se conservan.",
+    "keepRemote": "Conservar la versión remota",
+    "retrySave": "Reintentar con la versión remota",
+    "assets": "Archivos del proyecto",
+    "noAssets": "Sin archivos todavía.",
+    "jobs": "Jobs del proyecto",
+    "runMix": "Ejecutar mezcla",
+    "runMaster": "Ejecutar master",
+    "jobStatus": "Estado del job",
+    "jobIdle": "Sin jobs activos",
+    "statusIdle": "Inactivo",
+    "statusProcessing": "Procesando",
+    "statusCompleted": "Completado",
+    "statusError": "Error",
+    "poll": "Actualizar estado",
+    "reset": "Limpiar",
+    "errorSessionPending": "Espera a que cargue la sesión",
+    "errorConflictRefresh": "No se pudo actualizar el estado del conflicto",
+    "errorLoad": "No se pudo cargar el proyecto.",
+    "errorRefresh": "No se pudo actualizar el documento",
+    "signInTitle": "Inicia sesión para ver tus proyectos",
+    "signInBody": "Necesitas una sesión activa para gestionar proyectos.",
+    "authLoading": "Cargando sesión..."
   }
 }

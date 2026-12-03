@@ -1,0 +1,5 @@
+{
+  "framework": "next",
+  "buildCommand": "bun run build",
+  "outputDirectory": ".next"
+}

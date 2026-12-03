@@ -1,5 +1,5 @@
 # Guía de Rotación de Credenciales R2 (Cloudflare)
-> **Objetivo:** Generar nuevas claves, validarlas localmente, actualizar Railway y revocar las antiguas **sin downtime**.
+> **Objetivo:** Generar nuevas claves, validarlas localmente, actualizar el backend en ejecución (Cloudflare) y revocar las antiguas **sin downtime**.
 
 ---
 
@@ -50,25 +50,25 @@ python scripts/verify_r2_keys.py
 🎉 Credenciales NUEVAS validadas correctamente
 ```
 
-Si falla → **no actualices Railway**. Revisa endpoint, bucket name, permisos del token.
+Si falla → **no actualices el backend en ejecución**. Revisa endpoint, bucket name, permisos del token.
 
 ---
 
-## 3. Actualizar Railway (backend service) — **Sin reiniciar el servicio manualmente**
+## 3. Actualizar el backend en ejecución — **Sin reiniciar el servicio manualmente**
 
-> Railway aplica env vars y **reinicia automáticamente** el deployment. El proceso es atómico.
+> El backend en ejecución aplica env vars y **reinicia automáticamente** el deployment. El proceso es atómico.
 
-1. Entra a **Railway Dashboard** → Proyecto `WaveIA` (o `Brik`) → Servicio **backend** (el que apunta a `apps/audiomind/`)
+1. Entra al dashboard del backend en ejecución → Servicio **backend** (el que apunta a `apps/audiomind/`)
 2. Pestaña **Variables** → Edita estas dos:
    - `AUDIOMIND_R2_ACCESS_KEY_ID` = `<NUEVO_ACCESS_KEY>`
    - `AUDIOMIND_R2_SECRET_ACCESS_KEY` = `<NUEVO_SECRET_KEY>`
-3. Click **Save** → Railway dispara **nuevo deployment** (build + start)
+3. Click **Save** → El backend en ejecución dispara **nuevo deployment** (build + start)
 4. **Monitorea el deploy:**
    - Logs: debe mostrar `Session store: durable Supabase table sessions` (si Supabase OK)
    - Health check: `GET /health` → `{"status":"ok","service":"AudioMind"}`
    - Sube un archivo de prueba en Studio → verifica que el master se genera y descarga
 
-> 💡 **Rollback instantáneo:** Si el nuevo deploy falla, en Railway → Deployments → click **Rollback** al anterior. Las credenciales viejas siguen funcionando hasta que las revoces.
+> 💡 **Rollback instantáneo:** Si el nuevo deploy falla, en el backend en ejecución → Deployments → click **Rollback** al anterior. Las credenciales viejas siguen funcionando hasta que las revoces.
 
 ---
 
@@ -76,7 +76,7 @@ Si falla → **no actualices Railway**. Revisa endpoint, bucket name, permisos d
 
 ```bash
 # Desde Studio (UI) o curl:
-curl -X POST "https://waveia-production.up.railway.app/api/session/new" \
+curl -X POST "https://<backend-current-origin>/api/session/new" \
   -H "Content-Type: application/json" \
   -d '{"filename":"test.wav"}'
 
@@ -89,7 +89,7 @@ curl -X POST "https://waveia-production.up.railway.app/api/session/new" \
 ## 5. Revocar claves ANTIGUAS (solo después de confirmar producción)
 
 1. Cloudflare Dashboard → R2 → Manage R2 API tokens
-2. Busca el token **antiguo** (el que estaba en Railway antes)
+2. Busca el token **antiguo** (el que estaba en el backend anterior)
 3. Click **...** → **Revoke** → Confirmar
 4. Verifica que ya no aparece en la lista de tokens activos
 
@@ -101,7 +101,7 @@ curl -X POST "https://waveia-production.up.railway.app/api/session/new" \
 
 - [ ] Nuevo token creado en Cloudflare (bucket-specific, Read&Write, TTL 90d)
 - [ ] `scripts/verify_r2_keys.py` pasa con credenciales nuevas
-- [ ] Railway backend actualizado con nuevas vars → deploy verde
+- [ ] Backend en ejecución actualizado con nuevas vars → deploy verde
 - [ ] Studio sube + masteriza + descarga OK en producción
 - [ ] Token antiguo revocado en Cloudflare
 - [ ] Próxima rotación agendada (calendario +90 días)
@@ -114,7 +114,7 @@ curl -X POST "https://waveia-production.up.railway.app/api/session/new" \
 |--------------|---------|
 | Commitear claves en `.env` o código | Se filtran en git history |
 | Usar mismo token para todo (frontend, backend, CI) | Una fuga compromete todo |
-| Saltar validación local | Un typo en Railway = deploy roto + tiempo perdido |
+| Saltar validación local | Un typo en el backend = deploy roto + tiempo perdido |
 | Revocar antes de validar deploy nuevo | Caída de servicio evitable |
 
 ---

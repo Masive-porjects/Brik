@@ -190,7 +190,13 @@ def build_narrative(state: AgentState) -> list[NarrativeItem]:
             items.append(
                 NarrativeItem(
                     code="knowledge_consulted",
-                    params={"fragments": len(result.payload.get("chunks") or [])},
+                    params={
+                        "fragments": len(result.payload.get("chunks") or []),
+                        "status": result.payload.get("status", "READY"),
+                        "mode_used": result.payload.get("mode_used"),
+                        "degraded": bool(result.payload.get("degraded", False)),
+                        "note": result.payload.get("note", ""),
+                    },
                 )
             )
         elif result.tool == "send_to_master":

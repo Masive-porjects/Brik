@@ -1,0 +1,64 @@
+# P1 local validation harness: PostgreSQL + PostgREST, LOCAL ONLY.
+#
+# - Isolated Compose project "bm-p1-local" (own network and volume).
+# - Every published port is bound to 127.0.0.1 only.
+# - Credentials and the JWT secret are throwaway values for this harness;
+#   they are not, and must never be, production credentials.
+# - Schema = Supabase stubs (00) + documented/assumed tables (01) + the six
+#   repository migrations, mounted read-only and applied in order by the
+#   postgres entrypoint with ON_ERROR_STOP.
+#
+# Start:  docker compose -f docker-compose.yml up -d
+# Status: docker compose -f docker-compose.yml ps
+name: bm-p1-local
+
+services:
+  db:
+    image: postgres:15.8-alpine
+    container_name: bm-p1-local-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: p1-local-only
+      POSTGRES_DB: bm_p1
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - bm_p1_pgdata_v2:/var/lib/postgresql/data
+      - ./sql/00_supabase_stubs.sql:/docker-entrypoint-initdb.d/00_supabase_stubs.sql:ro
+      - ./sql/01_assumed_tracks_masters.sql:/docker-entrypoint-initdb.d/01_assumed_tracks_masters.sql:ro
+      - ../../../../../supabase/migrations/20260930183000_create_dsp_jobs.sql:/docker-entrypoint-initdb.d/10_20260930183000_create_dsp_jobs.sql:ro
+      - ../../../../../supabase/migrations/20261002230400_create_sessions.sql:/docker-entrypoint-initdb.d/11_20261002230400_create_sessions.sql:ro
+      # HARNESS DEVIATION: the repository file fails on PostgreSQL (its Part 3
+      # verification block uses the reserved word COLUMN as an alias and
+      # references an undefined required.tbl). This copy is the repository
+      # file truncated before Part 3; Parts 1-2 are byte-identical.
+      # See evidence/db_init_attempt1_FAILED.log and
+      # evidence/migration_12_harness_patch.diff.
+      - ./sql/12_20261005180000_repair_job_and_session_schema.harness.sql:/docker-entrypoint-initdb.d/12_20261005180000_repair_job_and_session_schema.sql:ro
+      - ../../../../../supabase/migrations/20261005220000_add_masters_status_column.sql:/docker-entrypoint-initdb.d/13_20261005220000_add_masters_status_column.sql:ro
+      - ../../../../../supabase/migrations/20261008120000_create_project_document.sql:/docker-entrypoint-initdb.d/14_20261008120000_create_project_document.sql:ro
+      - ../../../../../supabase/migrations/20261008140000_create_project_documents.sql:/docker-entrypoint-initdb.d/15_20261008140000_create_project_documents.sql:ro
+    healthcheck:
+      # -h 127.0.0.1: the init-time temporary server listens on the unix
+      # socket only, so the check turns healthy only after init completed.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bm_p1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  rest:
+    image: postgrest/postgrest:v12.2.3
+    container_name: bm-p1-local-rest
+    environment:
+      PGRST_DB_URI: postgres://authenticator:p1-local-auth@db:5432/bm_p1
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: p1-local-throwaway-jwt-secret-0123456789abcdef
+    ports:
+      - "127.0.0.1:30009:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  bm_p1_pgdata_v2:

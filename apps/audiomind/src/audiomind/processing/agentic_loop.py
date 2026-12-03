@@ -672,15 +672,37 @@ def _search_knowledge(state: AgentState, args: SearchKnowledgeArgs) -> ToolResul
         return ToolResult.fail("search_knowledge", "consulta al RAG falló")
 
     citations = [c.get("citation", "") for c in chunks if c.get("citation")]
+    status = getattr(chunks, "status", "READY")
+    reason_code = getattr(chunks, "reason_code", "NONE")
+    mode_used = getattr(chunks, "mode_used", None)
+    degraded = bool(getattr(chunks, "degraded", False))
+    note = getattr(chunks, "note", "") or ""
+
+    if status != "READY":
+        detail = f"Conocimiento {status} ({reason_code}). {note}".strip()
+    elif not chunks:
+        detail = f"Sin fragmentos: decidí con las mediciones. {note}".strip()
+    elif degraded:
+        detail = (
+            f"{len(chunks)} fragmentos en {mode_used} degradado a BM25. "
+            f"Citar: {'; '.join(citations)}. {note}"
+        ).strip()
+    else:
+        detail = f"{len(chunks)} fragmentos. Citar: {'; '.join(citations)}"
+
     return ToolResult(
         ok=True,
         tool="search_knowledge",
-        detail=(
-            "Sin fragmentos: decidí con las mediciones."
-            if not chunks
-            else f"{len(chunks)} fragmentos. Citar: {'; '.join(citations)}"
-        ),
-        payload={"query": args.query, "chunks": chunks},
+        detail=detail,
+        payload={
+            "query": args.query,
+            "chunks": list(chunks),
+            "status": status,
+            "reason_code": reason_code,
+            "mode_used": mode_used,
+            "degraded": degraded,
+            "note": note,
+        },
     )
 
 

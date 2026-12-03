@@ -30,6 +30,7 @@ from audiomind.api import health_ready
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.services import demo_guard
+from audiomind.services import job_store as job_store_mod
 
 client = TestClient(app)
 
@@ -72,15 +73,38 @@ def test_ready_endpoint_returns_200_with_contract_shape() -> None:
     assert response.status_code == 200
 
     body = response.json()
-    assert set(body) == {"status", "checked_at", "capabilities", "dependencies"}
+    assert set(body) == {
+        "status",
+        "checked_at",
+        "capabilities",
+        "dependencies",
+        "job_store",
+    }
     assert body["status"] in {"healthy", "unavailable", "unknown"}
     datetime.fromisoformat(body["checked_at"])  # ISO parseable
 
-    assert set(body["capabilities"]) == {"dsp_engine", "mix", "mastering"}
-    assert set(body["dependencies"]) == {"dsp_engine", "demucs", "supabase"}
+    assert set(body["capabilities"]) == {
+        "dsp_engine",
+        "mix",
+        "mastering",
+        "job_creation",
+    }
+    assert set(body["dependencies"]) == {
+        "dsp_engine",
+        "demucs",
+        "supabase",
+        "job_store",
+    }
     for group in ("capabilities", "dependencies"):
         for value in body[group].values():
             assert value in _STATES
+
+    # Identity of the selected backend (P0-3.4.6), not a probe result.
+    store = body["job_store"]
+    assert set(store) == {"backend", "durable", "durable_required"}
+    assert store["backend"] in {"supabase", "memory", "unresolved"}
+    assert isinstance(store["durable"], bool)
+    assert isinstance(store["durable_required"], bool)
 
     # Nada de estado de caché/stems/sesión en el contrato global.
     flat = str(body).lower()
@@ -113,6 +137,70 @@ def test_legacy_health_endpoint_unchanged() -> None:
     assert response.json()["status"] == "ok"
 
 
+def test_liveness_is_independent_of_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P0-3.4.7: liveness no depende del entorno ni de la disponibilidad del store."""
+    monkeypatch.setattr(settings, "environment", "production")
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_job_creation_ready_endpoint_contract_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/health/ready/jobs: 200 si job_creation disponible, 503 si no."""
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+
+    # Store durable simulado (doble): creación lista.
+    class _DurableStore:
+        durable = True
+
+    monkeypatch.setattr(job_store_mod, "_store", _DurableStore())
+    response = client.get("/api/health/ready/jobs")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["job_creation"] == "available"
+    assert body["job_store"]["durable"] is True
+    assert body["job_store"]["durable_required"] is True
+
+
+def test_job_creation_ready_endpoint_returns_503_when_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Producción + fallback en memoria: job creation NO disponible → 503."""
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+    monkeypatch.setattr(job_store_mod, "_store", job_store_mod.InMemoryJobStore())
+
+    response = client.get("/api/health/ready/jobs")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "unavailable"
+    assert body["job_creation"] == "unavailable"
+    assert body["job_store"]["backend"] == "memory"
+    assert body["job_store"]["durable"] is False
+
+
+def test_job_creation_ready_endpoint_returns_503_when_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si el probe no puede resolver (unknown), fail-closed: 503."""
+
+    def boom() -> Any:
+        raise RuntimeError("store selection exploded")
+
+    monkeypatch.setattr(job_store_mod, "get_job_store", boom)
+    response = client.get("/api/health/ready/jobs")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "unknown"
+    assert body["job_creation"] == "unknown"
+
+
 # ── Agregación (D5/D6) ────────────────────────────────────────────────────
 
 
@@ -120,8 +208,14 @@ def _results(
     dsp: str = "available",
     demucs: str = "available",
     supabase: str = "available",
+    job_store: str = "available",
 ) -> dict[str, str]:
-    return {"dsp_engine": dsp, "demucs": demucs, "supabase": supabase}
+    return {
+        "dsp_engine": dsp,
+        "demucs": demucs,
+        "supabase": supabase,
+        "job_store": job_store,
+    }
 
 
 def test_aggregate_all_available_is_healthy() -> None:
@@ -145,11 +239,11 @@ def test_aggregate_demucs_down_keeps_global_healthy_but_mix_unavailable() -> Non
     assert snapshot["dependencies"]["demucs"] == "unavailable"
 
 
-def test_aggregate_supabase_optional_in_dev_auth(
+def test_aggregate_supabase_optional_in_development_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Con allow_dev_auth=True (dev/test) Supabase es opcional (D5)."""
-    monkeypatch.setattr(settings, "allow_dev_auth", True)
+    """Con entorno development/test Supabase es opcional (D5, P0-3.4.7)."""
+    monkeypatch.setattr(settings, "environment", "test")
     snapshot = health_ready._aggregate(_results(supabase="unavailable"))
     assert snapshot["status"] == "healthy"
     snapshot_unknown = health_ready._aggregate(_results(supabase="unknown"))
@@ -159,8 +253,8 @@ def test_aggregate_supabase_optional_in_dev_auth(
 def test_aggregate_supabase_mandatory_in_production(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sin allow_dev_auth (producción) Supabase es obligatoria (D5)."""
-    monkeypatch.setattr(settings, "allow_dev_auth", False)
+    """En produccion (entorno) Supabase es obligatoria (D5, P0-3.4.7)."""
+    monkeypatch.setattr(settings, "environment", "production")
     snapshot = health_ready._aggregate(_results(supabase="unavailable"))
     assert snapshot["status"] == "unavailable"
     snapshot_unknown = health_ready._aggregate(_results(supabase="unknown"))
@@ -176,6 +270,154 @@ def test_aggregate_precedence_unavailable_over_unknown() -> None:
     assert snapshot["status"] == "unavailable"
     snapshot_unknown = health_ready._aggregate(_results(dsp="unknown"))
     assert snapshot_unknown["status"] == "unknown"
+
+
+# ── Política de durabilidad del Job Store (P0-3.4.6) ──────────────────────
+
+
+def _durable_status(
+    *, durable: bool, required: bool
+) -> job_store_mod.JobStoreStatus:
+    return job_store_mod.JobStoreStatus(
+        backend=(
+            job_store_mod.JobStoreBackend.SUPABASE
+            if durable
+            else job_store_mod.JobStoreBackend.MEMORY
+        ),
+        durable=durable,
+        durable_required=required,
+        accepts_new_jobs=durable or not required,
+    )
+
+
+def test_durability_required_derives_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin override: development no exige durabilidad; production si (P0-3.4.7)."""
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+    monkeypatch.setattr(settings, "environment", "development")
+    assert job_store_mod.durability_required() is False
+    monkeypatch.setattr(settings, "environment", "production")
+    assert job_store_mod.durability_required() is True
+
+
+def test_durability_required_accepts_an_explicit_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Override explícito (AUDIOMIND_JOB_STORE_REQUIRE_DURABLE) gana (P0-3.4.7)."""
+    monkeypatch.setattr(settings, "job_store_require_durable", True)
+    monkeypatch.setattr(settings, "environment", "development")
+    assert job_store_mod.durability_required() is True
+    monkeypatch.setattr(settings, "job_store_require_durable", False)
+    monkeypatch.setattr(settings, "environment", "production")
+    assert job_store_mod.durability_required() is False
+
+
+def test_aggregate_memory_store_cannot_accept_jobs_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Producción + fallback en memoria: degradada y sin creación de jobs."""
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+
+    snapshot = health_ready._aggregate(_results(job_store="unavailable"))
+
+    assert snapshot["status"] == "unavailable"
+    assert snapshot["capabilities"]["job_creation"] == "unavailable"
+    assert snapshot["dependencies"]["job_store"] == "unavailable"
+
+
+def test_aggregate_memory_store_is_acceptable_in_development(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Desarrollo/tests pueden usar el store en memoria: se reporta, no se degrada."""
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+
+    snapshot = health_ready._aggregate(_results(job_store="unavailable"))
+
+    assert snapshot["status"] == "healthy"
+    assert snapshot["dependencies"]["job_store"] == "unavailable"
+    assert snapshot["capabilities"]["job_creation"] == "available"
+
+
+def test_aggregate_unknown_store_never_claims_job_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "environment", "test")
+    snapshot = health_ready._aggregate(_results(job_store="unknown"))
+    assert snapshot["capabilities"]["job_creation"] == "unknown"
+
+
+def test_aggregate_reports_the_selected_backend_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El bloque ``job_store`` identifica el backend, no un resultado de probe."""
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "job_store_require_durable", None)
+
+    snapshot = health_ready._aggregate(
+        _results(), store_status=_durable_status(durable=True, required=True)
+    )
+
+    assert snapshot["job_store"] == {
+        "backend": "supabase",
+        "durable": True,
+        "durable_required": True,
+    }
+    assert snapshot["capabilities"]["job_creation"] == "available"
+
+
+def test_job_store_probe_reports_durable_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un store con ``durable = True`` es la única respuesta ``available``."""
+
+    class _DurableStore:
+        durable = True
+
+    monkeypatch.setattr(job_store_mod, "_store", _DurableStore())
+    assert health_ready._probe_job_store() == "available"
+
+
+def test_job_store_probe_reports_memory_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(job_store_mod, "_store", job_store_mod.InMemoryJobStore())
+    assert health_ready._probe_job_store() == "unavailable"
+
+
+def test_job_store_probe_maps_resolution_errors_to_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom() -> Any:
+        raise RuntimeError("store selection exploded")
+
+    monkeypatch.setattr(job_store_mod, "get_job_store", boom)
+    assert health_ready._probe_job_store() == "unknown"
+
+
+def test_ready_response_never_leaks_secrets_or_supabase_details(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Aunque el store esté degradado, el cuerpo no revela configuración."""
+    monkeypatch.setattr(settings, "allow_dev_auth", False)
+    body = client.get("/api/health/ready").json()
+
+    flat = str(body).lower()
+    for forbidden in (
+        "supabase.co",
+        "service_role",
+        "apikey",
+        "authorization",
+        "bearer",
+        "postgres",
+        "password",
+        "token",
+        "dsp_jobs",
+        "postgrest",
+    ):
+        assert forbidden not in flat
 
 
 # ── Probes individuales (D9) ──────────────────────────────────────────────

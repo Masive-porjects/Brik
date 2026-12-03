@@ -22,7 +22,9 @@ from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, ProcessingStatus
 from audiomind.services import demo_guard
 
-client = TestClient(app)
+# Demo DSP mutations are authenticated after Phase 1; this module tests preset
+# behavior, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 PRESET_IDS = [
     "universal", "fuego", "claridad", "cinta",

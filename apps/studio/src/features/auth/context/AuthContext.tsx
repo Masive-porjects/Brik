@@ -23,15 +23,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const authUserIdRef = useRef<string | null | undefined>(undefined);
 
   const fetchProfile = useCallback(async (userId: string, currentUser?: User) => {
-    // Guard: don't re-fetch if session hasn't changed
+    // Guard: don't re-fetch if the exact same session already resolved
     if (lastSessionRef.current === userId) return;
     lastSessionRef.current = userId;
+
+    // Derive the authoritative user identity EXCLUSIVELY from the verified
+    // Supabase session. If there is no authenticated user, do NOT fall back to
+    // the caller-supplied userId and do NOT query the profiles table — profile
+    // access is always bound to the authenticated identity, never to an arbitrary
+    // user ID passed from a component or request.
+    if (!currentUser?.id) {
+      setProfile(null);
+      return;
+    }
+    const authoritativeUserId = currentUser.id;
 
     try {
       const { data, error } = await supabase
         .from("profiles")
         .select("*")
-        .eq("id", userId)
+        .eq("id", authoritativeUserId)
         .single();
 
       if (!error && data) {
@@ -61,7 +72,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             .then(() => {});
         }
       } else {
-        // Fallback to user metadata & self-heal by writing to public.profiles
+        // Fallback: never auto-provision a profile using a client-supplied userId.
+        // If we have a currentUser from the session, use its metadata as a display
+        // fallback only — never write to the database with an unverified identity.
         const fallbackDisplayName =
           currentUser?.user_metadata?.full_name ||
           currentUser?.user_metadata?.name ||
@@ -82,6 +95,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           (currentUser?.identities?.find((id) => id.identity_data?.email)?.identity_data?.email as string | undefined) ||
           null;
 
+        // IMPORTANT: Do NOT insert a new profile here using userId.
+        // The profile must be created by the backend authentication flow, not by
+        // passing an arbitrary userId from the client. If no profile exists yet,
+        // the user will see a default placeholder until the backend provisions it.
         const newProfileData: UserProfile = {
           id: userId,
           email: resolvedEmail,
@@ -91,25 +108,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
 
         setProfile(newProfileData);
-
-        // Auto-provision in database only if profile doesn't exist yet (never overwrite role)
-        supabase
-          .from("profiles")
-          .insert({
-            id: userId,
-            email: resolvedEmail,
-            display_name: fallbackDisplayName,
-            avatar_url: fallbackAvatar,
-            role: fallbackRole,
-          })
-          .then((res: { error?: { message?: string } | null }) => {
-            if (res?.error) {
-              console.warn("Auto-provision profile:", res.error.message);
-            }
-          });
+        // Remove the auto-insertion block entirely — no database write from
+        // client-supplied userId. The backend owns profile creation.
       }
     } catch {
-      // Graceful fallback
+      // Graceful fallback — currentUser is guaranteed to exist here because
+      // we returned early when currentUser?.id was absent (line 35-38).
       if (currentUser) {
         const resolvedEmail =
           currentUser.email ||
@@ -118,7 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           null;
 
         setProfile({
-          id: userId,
+          id: currentUser.id,
           email: resolvedEmail,
           display_name: currentUser.email?.split("@")[0] || "Producer",
           avatar_url: null,

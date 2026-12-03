@@ -26,7 +26,9 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 
-client = TestClient(app)
+# Reference-upload size limits are exercised on an authenticated session after
+# Phase 1; this module tests the limit, not guest policy.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 _BOUNDARY = "----bodylimitboundary"
 _MIB = 1024 * 1024

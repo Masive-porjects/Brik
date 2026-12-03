@@ -1,0 +1,33 @@
+# P1.2-C migration validation harness. LOCAL ONLY.
+#
+# - Compose project "bm-p12c-mig": own network, own volume, own container.
+# - PostgreSQL bound to 127.0.0.1:54339 only (P1 uses 54329/30009).
+# - Repository migrations are mounted READ-ONLY at /migrations and applied by
+#   runner.py through `docker exec ... psql`, never via docker-entrypoint-initdb.d.
+# - Only this harness's own sql/ directory is mounted (read-only); the
+#   repository itself is not mounted.
+# - Throwaway credentials; not production values.
+name: bm-p12c-mig
+
+services:
+  db:
+    image: postgres:15.8-alpine
+    container_name: bm-p12c-mig-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: p12c-local-only
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:54339:5432"
+    volumes:
+      - bm_p12c_pgdata:/var/lib/postgresql/data
+      - ../../../../../supabase/migrations:/migrations:ro
+      - ./sql:/harness_sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  bm_p12c_pgdata:

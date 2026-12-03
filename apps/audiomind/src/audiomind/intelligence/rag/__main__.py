@@ -5,11 +5,14 @@ extract [--book ID]        PDF → pages (text layer or Tesseract OCR)
 build [--no-embed]         pages → clean → chunks (+ Ollama embeddings)
 search "pregunta" [-k 5]   hybrid search with citations
 eval [-k 5]                hit@k / MRR on eval_questions.json
+publish --out DIR          versioned, validated package (local only; no R2)
+verify --package PATH      integrity check of a package or rag-index root
 """
 
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from audiomind.intelligence.rag.books import BOOKS, get_book
 from audiomind.intelligence.rag.chunk import Chunk, chunk_book
@@ -19,6 +22,13 @@ from audiomind.intelligence.rag.embed import EmbeddingUnavailableError, OllamaEm
 from audiomind.intelligence.rag.evaluate import first_hit_rank, load_questions
 from audiomind.intelligence.rag.extract import extract_book, load_raw_pages, pages_path
 from audiomind.intelligence.rag.index import RagIndex, SearchMode
+from audiomind.intelligence.rag.manifest import ArtifactError
+from audiomind.intelligence.rag.publish import (
+    ARTIFACT_ROOT,
+    LocalPublisher,
+    build_package,
+    verify_package,
+)
 
 
 def _embedder(config: RagConfig) -> OllamaEmbedder:
@@ -125,6 +135,37 @@ def cmd_eval(config: RagConfig, args: argparse.Namespace) -> None:
     print(json.dumps({"k": args.k, **summary}, ensure_ascii=False, indent=2))
 
 
+def cmd_publish(config: RagConfig, args: argparse.Namespace) -> None:
+    index_dir = Path(args.index_dir) if args.index_dir else config.index_dir
+    package = build_package(index_dir, index_version=args.index_version)
+    manifest = package.manifest
+    if args.dry_run:
+        print(json.dumps(manifest.to_dict(), ensure_ascii=False, indent=2))
+        print(
+            f"dry-run: nada escrito; {manifest.chunk_count} chunks, "
+            f"{len(package.files)} archivos"
+        )
+        return
+    result = LocalPublisher(Path(args.out)).publish(package, force=args.force)
+    verb = "reutilizado" if result.reused else "publicado"
+    print(f"{verb}: {ARTIFACT_ROOT}/{result.index_version}")
+    print(f"content_sha256: {result.content_sha256}")
+    print(f"archivos: {result.file_count}")
+    print(f"current: {result.current_path}")
+
+
+def cmd_verify(config: RagConfig, args: argparse.Namespace) -> None:
+    del config
+    report = verify_package(Path(args.package))
+    manifest = report.manifest
+    print(f"OK: {manifest.index_version}")
+    print(f"chunks: {manifest.chunk_count}")
+    print(f"content_sha256: {manifest.content_sha256}")
+    print(f"paquete: {report.package_dir}")
+    if report.current is not None:
+        print(f"current: {report.current.get('activated_at')}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m audiomind.intelligence.rag")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -145,6 +186,24 @@ def main(argv: list[str] | None = None) -> None:
     p_eval = sub.add_parser("eval")
     p_eval.add_argument("-k", type=int, default=5)
     p_eval.add_argument("-v", "--verbose", action="store_true")
+    p_publish = sub.add_parser("publish")
+    p_publish.add_argument(
+        "--index-dir",
+        help="índice origen; por defecto RAG_DATA_DIR/index",
+    )
+    p_publish.add_argument(
+        "--out", required=True, help="directorio de salida del paquete local"
+    )
+    p_publish.add_argument(
+        "--index-version",
+        help="etiqueta de versión; por defecto auto-{chunks}-{hash12}",
+    )
+    p_publish.add_argument("--force", action="store_true")
+    p_publish.add_argument("--dry-run", action="store_true")
+    p_verify = sub.add_parser("verify")
+    p_verify.add_argument(
+        "--package", required=True, help="rag-index/ o rag-index/{version}/"
+    )
     args = parser.parse_args(argv)
     config = RagConfig.from_env()
     commands = {
@@ -153,8 +212,13 @@ def main(argv: list[str] | None = None) -> None:
         "build": cmd_build,
         "search": cmd_search,
         "eval": cmd_eval,
+        "publish": cmd_publish,
+        "verify": cmd_verify,
     }
-    commands[args.command](config, args)
+    try:
+        commands[args.command](config, args)
+    except ArtifactError as exc:
+        sys.exit(f"error: {exc}")
 
 
 if __name__ == "__main__":

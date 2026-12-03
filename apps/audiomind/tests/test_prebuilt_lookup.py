@@ -17,7 +17,9 @@ from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ProcessingStatus
 
-client = TestClient(app)
+# Mastering mutations are authenticated after Phase 1; this module tests the
+# prebuilt lookup, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 # The endpoint refuses cache files < 1 KiB (broken stubs), so the fake
 # master must be well above that to be served like a real WAV would be.

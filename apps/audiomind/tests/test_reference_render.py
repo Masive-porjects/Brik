@@ -17,7 +17,9 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 
-client = TestClient(app)
+# Reference rendering is authenticated after Phase 1; this module tests preset
+# rendering, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 
 @pytest.fixture(autouse=True)

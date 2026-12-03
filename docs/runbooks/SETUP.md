@@ -72,6 +72,17 @@ cd apps/audiomind && ../../.venv/bin/uvicorn audiomind.main:app --port 8000
 cd apps/studio && bun run dev                           # http://localhost:3000
 ```
 
+### Entorno del backend (P0-3.4.7)
+
+Contrato de entorno del Job Store y readiness (`apps/audiomind/.env.example`):
+
+- `AUDIOMIND_ENVIRONMENT`: `development` | `test` | `production`. **Default `production`** (fail-safe: sin la variable, la política exige Job Store durable).
+- Valor inválido → crash de arranque con error de validación (nunca silenta).
+- `AUDIOMIND_ALLOW_DEV_AUTH`: solo switch de identidad dev (local). No decide durabilidad.
+- `AUDIOMIND_JOB_STORE_REQUIRE_DURABLE`: override explícito de la política de durabilidad.
+
+Señales de salud: `GET /health` (liveness, 200 siempre), `GET /api/health/ready` (readiness general, 200 informativo), `GET /api/health/ready/jobs` (job creation, 200 si disponible / 503 si no).
+
 ---
 
 ## 6. Verificación (corre esto antes de declarar algo terminado)

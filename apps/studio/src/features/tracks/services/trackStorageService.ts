@@ -265,6 +265,7 @@ export async function fetchUserTracks(
     .from("tracks")
     .select("*, masters(*)", { count: "exact" })
     .eq("user_id", userId)
+    .eq("masters.status", "completed")
     .order("created_at", { ascending: false });
 
   if (params?.search && params.search.trim()) {
@@ -547,6 +548,7 @@ export async function createMasterRecord(
     true_peak_db: input.true_peak_db ?? null,
     parameters_applied: input.parameters_applied ?? {},
     preset_name: input.preset_name ?? null,
+    status: input.status ?? "completed",
   };
   if (input.name) {
     insertPayload.name = input.name;
@@ -609,6 +611,23 @@ export async function getMasterSignedUrl(
 }
 
 /**
+ * Signs a master only when its row is published.
+ *
+ * ``getMasterSignedUrl`` operates on a raw storage path and cannot know the row
+ * lifecycle. Every consumer that offers a master row for download must go
+ * through this gate instead.
+ */
+export async function getPublishedMasterSignedUrl(
+  master: MasterRecord,
+  expiresInSeconds = 3600
+): Promise<string> {
+  if (master.status !== "completed") {
+    throw new Error("Master is not published");
+  }
+  return getMasterSignedUrl(master.storage_path, expiresInSeconds);
+}
+
+/**
  * Fetches all consolidated masters for a given track.
  */
 export async function fetchTrackMasters(trackId: string): Promise<MasterRecord[]> {
@@ -617,6 +636,7 @@ export async function fetchTrackMasters(trackId: string): Promise<MasterRecord[]
     .from("masters")
     .select("*")
     .eq("track_id", trackId)
+    .eq("status", "completed")
     .order("created_at", { ascending: false });
 
   if (error) {
@@ -635,6 +655,7 @@ export async function fetchLatestUserTrack(userId: string): Promise<Track | null
     .from("tracks")
     .select("*, masters(*)", { count: "exact" })
     .eq("user_id", userId)
+    .eq("masters.status", "completed")
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -708,7 +729,7 @@ export async function logTrackEvent(
     // que son eventos analytics y no afectan la lógica de negocio.
     if (error && error.code !== "23505") {
       console.warn(
-        `[Audit Notice] Could not log event '${eventType}' for track ${trackId}: ${error.message}`,
+        `[Audit Notice] Could not log event '${eventType}' for track ${trackId}: ${error.code ?? "unknown"} ${error.message}`,
       );
     }
   } catch (err) {

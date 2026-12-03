@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 
 import { useTranslation } from "@/i18n";
+import { resolveMediaUrl, revokeObjectUrl } from "@/adapters/api/authMedia";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import {
   downloadStem,
   fetchStemsManifest,
@@ -125,8 +127,21 @@ function StemLane({
 
   const label = t(`splitter.${stem.name}`, stem.label);
 
+  // WaveSurfer receives an authorized blob: URL when signed in.
+  const { src: mediaSrc, error: mediaError } = useAuthorizedMediaUrl(shouldLoad ? url : null);
+
   useEffect(() => {
-    if (!shouldLoad) return;
+    if (!mediaError) return;
+    // Same outcome as a WaveSurfer load error: mark the lane, keep loading the rest.
+    const timer = setTimeout(() => {
+      setFailed(true);
+      onLoaded(index);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [mediaError, index, onLoaded]);
+
+  useEffect(() => {
+    if (!shouldLoad || !mediaSrc) return;
 
     const container = containerRef.current;
     if (!container) return;
@@ -165,7 +180,7 @@ function StemLane({
       onLoaded(index);
     });
 
-    const loading = wave.load(url);
+    const loading = wave.load(mediaSrc);
     if (loading && typeof loading.catch === "function") loading.catch(() => {});
 
     return () => {
@@ -179,7 +194,7 @@ function StemLane({
       }
       waveRef.current = null;
     };
-  }, [shouldLoad, url, stem.color, index, onLoaded]);
+  }, [shouldLoad, mediaSrc, stem.color, index, onLoaded]);
 
   useEffect(() => {
     const wave = waveRef.current;
@@ -376,22 +391,33 @@ export default function AgentStemStack({
    * reproductor global (Zustand + <audio> persistente en layout). Sobrevive
    * a cambios de ruta y no se corta al navegar entre módulos.
    */
+  // Last blob: URL handed to the global player; revoked when replaced. Not
+  // revoked on unmount because the global player outlives this panel.
+  const globalObjectUrlRef = useRef<string | null>(null);
   const playGlobalAudio = useCallback(
-    (url: string, kind: "master" | "stem", title: string) => {
+    async (url: string, kind: "master" | "stem", title: string) => {
       setActive(null);
-      loadGlobalAudio(url, kind, title);
+      try {
+        const src = await resolveMediaUrl(url);
+        const previous = globalObjectUrlRef.current;
+        globalObjectUrlRef.current = src;
+        loadGlobalAudio(src, kind, title);
+        if (previous !== src) revokeObjectUrl(previous);
+      } catch (err) {
+        console.error(`Failed to load ${title} audio:`, err);
+      }
     },
     [loadGlobalAudio],
   );
 
   /** Reproduce el archivo de mezcla completo (viene del job). */
   const playMix = useCallback(() => {
-    playGlobalAudio(getMixAudioUrl(sessionId), "master", "Mezcla");
+    void playGlobalAudio(getMixAudioUrl(sessionId), "master", "Mezcla");
   }, [playGlobalAudio, sessionId]);
 
   /** Reproduce el archivo master completo (viene del job). */
   const playMaster = useCallback(() => {
-    playGlobalAudio(getAudioUrl(sessionId, "mastered"), "master", "Máster");
+    void playGlobalAudio(getAudioUrl(sessionId, "mastered"), "master", "Máster");
   }, [playGlobalAudio, sessionId]);
 
   const [downloading, setDownloading] = useState<StemName | null>(null);

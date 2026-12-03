@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BrikMaster 2027 · User flow & architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #0b0b0c;
+      --color-ink:     #e8e8e8;
+      --color-muted:   #8a8a8a;
+      --color-soft:    #555555;
+      --color-accent:  #627e84;
+      --color-link:    #00d4aa;
+      --font-sans:     'Inter', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1150px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 1100px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Diagram Design</p>
+    <h1>BrikMaster 2027 · User flow & architecture</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1100 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="brikmaster-flow-title brikmaster-flow-desc">
+        <title id="brikmaster-flow-title">BrikMaster 2027 · User flow & architecture</title>
+        <desc id="brikmaster-flow-desc">End-to-end user flow: login with Supabase Auth, audio upload to Supabase Storage, track registration, master job to AudioMind 13-stage DSP chain, master storage, metrics, history lookup, signed URL, and final download.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#8a8a8a"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#627e84"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#00d4aa"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#0b0b0c"/>
+
+        <!-- Arrows first (behind boxes) -->
+        <!-- 1. User -> Studio: open app / login -->
+        <line x1="200" y1="180" x2="260" y2="180" stroke="#00d4aa" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- 2. User -> Studio: upload audio + preset (parallel, lower port, clear of corner) -->
+        <line x1="200" y1="200" x2="260" y2="200" stroke="#00d4aa" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- 3. Studio -> Auth: authenticate (L-path, fanned port #1 on Studio bottom edge) -->
+        <path d="M 288,212 V 348 H 300 Q 292,348 292,340"
+              fill="none" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 4. Studio -> Storage Originals: upload signed URL (L-path, fanned port #2) -->
+        <path d="M 316,212 V 308 H 360 Q 368,308 368,316"
+              fill="none" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 5. Storage Originals -> BD tracks: register track + draft -->
+        <line x1="500" y1="348" x2="560" y2="348" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 6. Studio -> AudioMind: POST /api/jobs/master (focal flow) -->
+        <line x1="400" y1="180" x2="460" y2="180" stroke="#627e84" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- 7. AudioMind -> Storage Masters: upload master WAV -->
+        <line x1="660" y1="180" x2="720" y2="180" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 8. AudioMind -> BD masters: metrics + completed (L-path, fanned port #1 on BD masters top edge) -->
+        <path d="M 560,212 V 308 H 847 Q 855,308 855,316"
+              fill="none" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 9. User -> Studio: open history -->
+        <line x1="200" y1="244" x2="260" y2="244" stroke="#8a8a8a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <!-- 10. Studio -> BD masters: lookup master (L-path, fanned port #2 on BD masters top edge) -->
+        <path d="M 344,212 V 220 H 893 Q 901,220 901,316"
+              fill="none" stroke="#8a8a8a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <!-- 11. BD masters -> Studio: signed URL (return, L-path from bottom port, 12px below outbound) -->
+        <path d="M 870,380 V 232 H 260 Q 252,232 252,212"
+              fill="none" stroke="#8a8a8a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <!-- 12. Storage Masters -> Download: deliver master -->
+        <line x1="880" y1="180" x2="940" y2="180" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="208" y="160" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="228" y="170" fill="#00d4aa" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">LOGIN</text>
+
+        <rect x="208" y="180" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="228" y="190" fill="#00d4aa" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">UPLOAD</text>
+
+        <rect x="300" y="358" width="32" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="316" y="368" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">AUTH</text>
+
+        <rect x="330" y="288" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="350" y="298" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">S3 PUT</text>
+
+        <rect x="508" y="328" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="528" y="338" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TRACK</text>
+
+        <rect x="408" y="160" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="428" y="170" fill="#627e84" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">JOB</text>
+
+        <rect x="668" y="160" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="688" y="170" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">MASTER</text>
+
+        <rect x="568" y="288" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="588" y="298" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">METRICS</text>
+
+        <rect x="208" y="264" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="228" y="274" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">HISTORY</text>
+
+        <rect x="668" y="200" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="688" y="210" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">LOOKUP</text>
+
+        <rect x="208" y="200" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="228" y="210" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SIGNED</text>
+
+        <rect x="888" y="160" width="40" height="12" rx="2" fill="#0b0b0c"/>
+        <text x="908" y="170" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">DOWNLOAD</text>
+
+        <!-- Node: User / Browser (input) -->
+        <rect x="60" y="148" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="60" y="148" width="140" height="64" rx="6" fill="rgba(138,138,138,0.10)" stroke="#555555" stroke-width="1"/>
+        <rect x="68" y="154" width="28" height="12" rx="2" fill="transparent" stroke="rgba(85,85,85,0.40)" stroke-width="0.8"/>
+        <text x="82" y="163" fill="#555555" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
+        <text x="130" y="176" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">User / Browser</text>
+        <text x="130" y="192" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Next.js client</text>
+
+        <!-- Node: Studio UI (backend) -->
+        <rect x="260" y="148" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="260" y="148" width="140" height="64" rx="6" fill="#ffffff" stroke="#e8e8e8" stroke-width="1"/>
+        <rect x="268" y="154" width="32" height="12" rx="2" fill="transparent" stroke="rgba(232,232,232,0.40)" stroke-width="0.8"/>
+        <text x="284" y="163" fill="#e8e8e8" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+        <text x="330" y="176" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">Studio UI</text>
+        <text x="330" y="192" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Next.js · React</text>
+
+        <!-- Node: Supabase Auth (security) -->
+        <rect x="160" y="316" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="160" y="316" width="140" height="64" rx="6" fill="rgba(98,126,132,0.12)" stroke="rgba(98,126,132,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <rect x="168" y="322" width="32" height="12" rx="2" fill="transparent" stroke="rgba(98,126,132,0.40)" stroke-width="0.8"/>
+        <text x="184" y="331" fill="#627e84" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">AUTH</text>
+        <text x="230" y="344" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">Supabase Auth</text>
+        <text x="230" y="360" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SSO · email · magic link</text>
+
+        <!-- Node: Supabase Storage · Originals (store) -->
+        <rect x="360" y="316" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="360" y="316" width="140" height="64" rx="6" fill="rgba(232,232,232,0.05)" stroke="#8a8a8a" stroke-width="1"/>
+        <rect x="368" y="322" width="28" height="12" rx="2" fill="transparent" stroke="rgba(138,138,138,0.40)" stroke-width="0.8"/>
+        <text x="382" y="331" fill="#8a8a8a" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="430" y="344" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">Storage · Originals</text>
+        <text x="430" y="360" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">signed URL · WAV/MP3</text>
+
+        <!-- Node: AudioMind Worker (focal / accent) -->
+        <rect x="460" y="148" width="200" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="460" y="148" width="200" height="64" rx="6" fill="rgba(98,126,132,0.12)" stroke="#627e84" stroke-width="1"/>
+        <rect x="468" y="154" width="32" height="12" rx="2" fill="transparent" stroke="rgba(98,126,132,0.40)" stroke-width="0.8"/>
+        <text x="484" y="163" fill="#627e84" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DSP</text>
+        <text x="560" y="176" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">AudioMind Worker</text>
+        <text x="560" y="192" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Python · FastAPI · 13-stage DSP</text>
+
+        <!-- Node: BD · tracks + draft (store) -->
+        <rect x="560" y="316" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="560" y="316" width="140" height="64" rx="6" fill="rgba(232,232,232,0.05)" stroke="#8a8a8a" stroke-width="1"/>
+        <rect x="568" y="322" width="28" height="12" rx="2" fill="transparent" stroke="rgba(138,138,138,0.40)" stroke-width="0.8"/>
+        <text x="582" y="331" fill="#8a8a8a" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="630" y="344" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">tracks + draft</text>
+        <text x="630" y="360" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Postgres · RLS · JSONB</text>
+
+        <!-- Node: Supabase Storage · Masters (store) -->
+        <rect x="720" y="148" width="160" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="720" y="148" width="160" height="64" rx="6" fill="rgba(232,232,232,0.05)" stroke="#8a8a8a" stroke-width="1"/>
+        <rect x="728" y="154" width="28" height="12" rx="2" fill="transparent" stroke="rgba(138,138,138,0.40)" stroke-width="0.8"/>
+        <text x="742" y="163" fill="#8a8a8a" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="800" y="176" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">Storage · Masters</text>
+        <text x="800" y="192" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">rendered WAV</text>
+
+        <!-- Node: BD · masters (store) -->
+        <rect x="800" y="316" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="800" y="316" width="140" height="64" rx="6" fill="rgba(232,232,232,0.05)" stroke="#8a8a8a" stroke-width="1"/>
+        <rect x="808" y="322" width="28" height="12" rx="2" fill="transparent" stroke="rgba(138,138,138,0.40)" stroke-width="0.8"/>
+        <text x="822" y="331" fill="#8a8a8a" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="870" y="344" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">masters</text>
+        <text x="870" y="360" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">LUFS · peak · preset</text>
+
+        <!-- Node: Download / User (output) -->
+        <rect x="940" y="148" width="140" height="64" rx="6" fill="#0b0b0c"/>
+        <rect x="940" y="148" width="140" height="64" rx="6" fill="rgba(138,138,138,0.10)" stroke="#555555" stroke-width="1"/>
+        <rect x="948" y="154" width="28" height="12" rx="2" fill="transparent" stroke="rgba(85,85,85,0.40)" stroke-width="0.8"/>
+        <text x="962" y="163" fill="#555555" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OUT</text>
+        <text x="1010" y="176" fill="#e8e8e8" font-size="12" font-weight="600" font-family="'Inter', sans-serif" text-anchor="middle">Download / User</text>
+        <text x="1010" y="192" fill="#8a8a8a" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">signed URL · play</text>
+
+        <!-- Legend strip -->
+        <line x1="60" y1="420" x2="1040" y2="420" stroke="rgba(255,255,255,0.05)" stroke-width="0.8"/>
+        <text x="60" y="436" fill="#8a8a8a" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="60" y="450" width="14" height="10" rx="2" fill="rgba(98,126,132,0.12)" stroke="#627e84" stroke-width="1"/>
+        <text x="80" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Focal / core</text>
+
+        <rect x="230" y="450" width="14" height="10" rx="2" fill="#ffffff" stroke="#e8e8e8" stroke-width="1"/>
+        <text x="250" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Backend / service</text>
+
+        <rect x="390" y="450" width="14" height="10" rx="2" fill="rgba(232,232,232,0.05)" stroke="#8a8a8a" stroke-width="1"/>
+        <text x="410" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Store / data</text>
+
+        <rect x="530" y="450" width="14" height="10" rx="2" fill="rgba(98,126,132,0.12)" stroke="rgba(98,126,132,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+        <text x="550" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Security boundary</text>
+
+        <rect x="700" y="450" width="14" height="10" rx="2" fill="rgba(138,138,138,0.10)" stroke="#555555" stroke-width="1"/>
+        <text x="720" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Input / output</text>
+
+        <line x1="830" y1="455" x2="858" y2="455" stroke="#8a8a8a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="866" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">Generic flow</text>
+
+        <line x1="970" y1="455" x2="998" y2="455" stroke="#00d4aa" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="1006" y="458" fill="#8a8a8a" font-size="8.5" font-family="'Inter', sans-serif">HTTP/API call</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

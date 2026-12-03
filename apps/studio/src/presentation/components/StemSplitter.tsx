@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import WaveSurfer from "wavesurfer.js";
 import { getStemUrl, type StemSplitResult } from "@/lib/api";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { useTranslation } from "@/i18n";
 
 /* ── Types ───────────────────────────────────────────── */
@@ -185,7 +186,9 @@ function StemCard({
   onChange: (updates: Partial<StemState>) => void;
   disabled?: boolean;
 }) {
-  const { playing, toggle, setVolume, containerRef } = useStemPlayer(stemUrl ?? "", stem.color);
+  // Player and download receive an authorized blob: URL when signed in.
+  const { src: stemSrc } = useAuthorizedMediaUrl(stemUrl ?? null);
+  const { playing, toggle, setVolume, containerRef } = useStemPlayer(stemSrc ?? "", stem.color);
   const { t } = useTranslation();
   const pct = ((stemState.gain + 12) / 24) * 100;
 
@@ -207,7 +210,7 @@ function StemCard({
       }}
     >
       {/* Waveform */}
-      {stemUrl && (
+      {stemSrc && (
         <div
           ref={containerRef}
           className="w-full mb-3 rounded-lg overflow-hidden"
@@ -222,7 +225,7 @@ function StemCard({
 
       <div className="flex items-center gap-3">
         {/* Play button */}
-        {stemUrl && (
+        {stemSrc && (
           <button
             onClick={toggle}
             disabled={disabled || isMuted}
@@ -302,9 +305,9 @@ function StemCard({
         </div>
 
         {/* Download */}
-        {stemUrl && (
+        {stemSrc && (
           <a
-            href={stemUrl}
+            href={stemSrc}
             download
             className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)] transition-all shrink-0"
             title={t("splitter.downloadWav", "Descargar WAV")}

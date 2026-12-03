@@ -5,7 +5,8 @@ import { useAuth } from "@/features/auth";
 import {
   fetchUserTracks,
   deleteTrack,
-  getMasterSignedUrl,
+  getPublishedMasterSignedUrl,
+  type MasterRecord,
   type Track,
   type TrackFilterStatus,
 } from "@/features/tracks";
@@ -117,9 +118,9 @@ export function useTrackHistory({
   );
 
   const handleDownloadMaster = useCallback(
-    async (storagePath: string, filename: string) => {
+    async (master: MasterRecord, filename: string) => {
       try {
-        const signedUrl = await getMasterSignedUrl(storagePath);
+        const signedUrl = await getPublishedMasterSignedUrl(master);
         // Explicitly open the master in a new tab so current studio view is never replaced
         if (typeof window !== "undefined") {
           window.open(signedUrl, "_blank", "noopener,noreferrer");

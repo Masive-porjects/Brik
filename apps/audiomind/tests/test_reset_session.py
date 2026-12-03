@@ -22,7 +22,9 @@ from audiomind.models.audio import (
     ValidationReport,
 )
 
-client = TestClient(app)
+# Reset is an authenticated mutation after Phase 1; this module tests the state
+# contract, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 
 @pytest.fixture(autouse=True)

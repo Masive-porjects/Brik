@@ -3,6 +3,8 @@
 > **Estado:** auditoría COMPLETA (mediciones reales locales). Objetivo: dimensionar un deploy DEMO EN VIVO con presupuesto ≈ $0.
 > **Fecha de medición:** 2026-09-10 · **Máquina local:** AMD Ryzen 5 7520U (4C/8T) · 15.6 GB RAM · Windows 11 · Python 3.12 (venv uv) · uvicorn single-process.
 > **Método:** backend real levantado con `uvicorn audiomind.main:app` (mismo entrypoint que prod), flujo HTTP real, monitoreo del proceso real (pid hijo del shim uv) vía métricas Windows nativas/ctypes sin psutil. Sin cambios de código, sin optimizaciones, sin commits.
+>
+> **Addendum (2026-11-14) — auditoría documental P0-2.5.25**: las cifras de esta auditoría corresponden al flujo con uploads/masters bajo `uploads/` + `outputs/`. Desde la consolidación R2 el flujo real persiste en `originals/`, `mixes/`, `masters/`, `projects/{project_id}/...` y `reports/` (ver `docs/reference/STORAGE_LIFECYCLE.md`). Los costos de disco/retención que aquí se estiman deben recalcularse contra esa estructura.
 
 ---
 

@@ -126,12 +126,12 @@ export default function LibraryView({
   };
 
   const handleDownload = async (track: Track) => {
-    if (!track.masters || track.masters.length === 0) return;
-    const latestMaster = track.masters[0];
+    const publishedMaster = track.masters?.find((m) => m.status === "completed");
+    if (!publishedMaster) return;
     setDownloadingId(track.id);
     try {
-      const filename = `${track.title}_master.${latestMaster.format}`;
-      await handleDownloadMaster(latestMaster.storage_path, filename);
+      const filename = `${track.title}_master.${publishedMaster.format}`;
+      await handleDownloadMaster(publishedMaster, filename);
     } finally {
       setDownloadingId(null);
     }
@@ -313,9 +313,12 @@ export default function LibraryView({
             ) : (
               tracks.map((track) => {
                 const hasDraft = !!track.draft_parameters;
-                const hasMasters = Boolean(track.masters && track.masters.length > 0);
+                const publishedMasters = (track.masters ?? []).filter(
+                  (m) => m.status === "completed"
+                );
+                const hasMasters = publishedMasters.length > 0;
                 const isMastered = track.status === "completed" || hasMasters;
-                const latestMaster = track.masters && track.masters.length > 0 ? track.masters[0] : null;
+                const latestMaster = publishedMasters[0] ?? null;
                 const rawPreset = latestMaster?.preset_name || track.active_preset;
                 const activePresetTitle = rawPreset
                   ? PRESET_INFO[rawPreset]?.title || rawPreset

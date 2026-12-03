@@ -19,6 +19,7 @@ These tests pin the three things that actually broke or could break:
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,14 +28,20 @@ from fastapi.testclient import TestClient
 
 import audiomind.api.agent as agent_api
 import audiomind.session_store as session_store
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.main import app
 from audiomind.models.audio import SessionData
 from audiomind.session_store import load_sessions, save_sessions
 
-client = TestClient(app)
+# Chat writes are an explicit anonymous-denied mutation after Phase 1. These
+# tests exercise chat behavior, not guest policy, so they use a verified test
+# identity supplied by the sealed harness.
+client = TestClient(app, headers={"Authorization": "Bearer tok-a"})
 
 SESSION_ID = "chat-api-session"
 CHAT_PATH = "/api/agent/chat"
+RAG_PATH = "/api/agent/rag/search"
+AUTH = {"Authorization": "Bearer tok-a"}
 
 
 class _RecordingTransport:
@@ -64,7 +71,9 @@ def _session_in_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_store, "_last_digests", {})
 
     sessions = load_sessions()
-    sessions[SESSION_ID] = SessionData(session_id=SESSION_ID)
+    sessions[SESSION_ID] = SessionData(
+        session_id=SESSION_ID, owner_id=DEV_USER_ID
+    )
     save_sessions(sessions)
 
 
@@ -144,3 +153,44 @@ def test_an_action_escalates_without_calling_the_llm(
     assert body["escalation"]["job_payload"] == {"source": "original"}
     assert "master" in body["reply"]
     assert transport.calls == []
+
+
+def test_a_broken_rag_index_is_not_described_in_the_503(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """S1: the load failure names paths and dependencies; the 503 does not."""
+    monkeypatch.setattr(agent_api, "_index", None)
+    monkeypatch.setattr(agent_api, "_index_error", None)
+    monkeypatch.setattr(
+        agent_api, "_config", lambda: SimpleNamespace(index_dir=tmp_path)
+    )
+
+    def boom(_path: Any) -> Any:
+        raise RuntimeError(
+            "cannot read /srv/internal/rag/index.faiss: permission denied"
+        )
+
+    monkeypatch.setattr(agent_api.RagIndex, "load", boom)
+
+    response = client.post(
+        RAG_PATH,
+        json={"query": "aire", "mode": "bm25"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 503
+    assert "no está disponible" in response.json()["detail"]
+    assert "/srv/internal" not in response.text
+    assert "permission denied" not in response.text
+
+
+def test_rag_search_requires_authentication() -> None:
+    """S4: anonymous callers cannot probe the corpus or its availability."""
+    # This contract is specifically about the missing-header case, so it uses
+    # a bare client instead of the module's verified one.
+    response = TestClient(app).post(
+        RAG_PATH, json={"query": "aire", "mode": "bm25"}
+    )
+
+    assert response.status_code == 401
+    assert response.headers.get("www-authenticate") == "Bearer"

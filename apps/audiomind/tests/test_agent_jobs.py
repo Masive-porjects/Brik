@@ -34,6 +34,7 @@ from audiomind.analysis.verdict import build_verdict
 from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.errors import public_error_detail
 from audiomind.config import settings
+from audiomind.intelligence.rag import knowledge
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
 from audiomind.models.intent_profile import IntentProfile
@@ -1265,3 +1266,109 @@ def test_old_session_data_without_the_agent_fields_still_loads():
 
     assert session.agent_intent is None
     assert session.agent_master_metrics is None
+
+
+class TestProductionRagIntegration:
+    def _script_with_knowledge(self) -> list[al.ModelTurn]:
+        script = _script()
+        script[1] = al.ModelTurn(
+            tool_calls=[
+                al.ToolCall(name="search_knowledge", args={"query": "kick 60 Hz"}),
+                *script[1].tool_calls,
+            ]
+        )
+        return script
+
+    def test_job_injects_rag_and_reports_cited_knowledge(self, agent_env, monkeypatch):
+        seen: list[tuple[str, int]] = []
+        fragment = {
+            "fragment_id": "chunk-1",
+            "source_id": "owsinski-meh-1e-en",
+            "source_type": "document",
+            "source_title": "The Mixing Engineer's Handbook",
+            "content": "kick 60 Hz gives the bombo its punch",
+            "citation": "Owsinski p.32",
+            "score": 0.9,
+            "metadata": {"chapter": "Cap. 3", "page_start": 32},
+        }
+
+        def fake_rag(query: str, k: int):
+            seen.append((query, k))
+            return knowledge.KnowledgeQueryResult(
+                [fragment],
+                k=k,
+                status="READY",
+                mode_used="hybrid",
+                degraded=False,
+                note="Citar (libro, página) al usar estos fragmentos.",
+            )
+
+        monkeypatch.setattr(agent_jobs, "get_agent_knowledge", lambda: fake_rag)
+        monkeypatch.setattr(
+            al,
+            "default_transport",
+            lambda **kwargs: _ScriptedTransport(self._script_with_knowledge()),
+        )
+        session_id = _register_session(agent_env.tmp_path)
+
+        job_id = client.post(
+            f"/api/jobs/agent/{session_id}", json={"prompt": "voz al frente"}
+        ).json()["job_id"]
+        body = client.get(f"/api/jobs/agent/{job_id}").json()
+
+        assert body["status"] == "completed"
+        assert seen == [("kick 60 Hz", 5)]
+        result = body["result"]
+        tool = next(
+            item
+            for item in result["tools_executed"]
+            if item["tool"] == "search_knowledge"
+        )
+        assert tool["ok"] is True
+        assert tool["payload"]["status"] == "READY"
+        assert tool["payload"]["mode_used"] == "hybrid"
+        assert tool["payload"]["chunks"][0]["citation"] == "Owsinski p.32"
+        narrative = next(
+            item
+            for item in result["narrative"]
+            if item["code"] == "knowledge_consulted"
+        )
+        assert narrative["params"]["fragments"] == 1
+        assert narrative["params"]["mode_used"] == "hybrid"
+
+    def test_unavailable_knowledge_is_explicit_and_does_not_derail_the_job(
+        self, agent_env, monkeypatch
+    ):
+        def fake_rag(_query: str, k: int):
+            return knowledge.KnowledgeQueryResult(
+                [],
+                k=k,
+                status="UNAVAILABLE",
+                reason_code="INDEX_MISSING",
+                mode_used=None,
+                degraded=False,
+                note="Índice del RAG no construido.",
+            )
+
+        monkeypatch.setattr(agent_jobs, "get_agent_knowledge", lambda: fake_rag)
+        monkeypatch.setattr(
+            al,
+            "default_transport",
+            lambda **kwargs: _ScriptedTransport(self._script_with_knowledge()),
+        )
+        session_id = _register_session(agent_env.tmp_path)
+
+        job_id = client.post(f"/api/jobs/agent/{session_id}", json={}).json()["job_id"]
+        body = client.get(f"/api/jobs/agent/{job_id}").json()
+
+        assert body["status"] == "completed"
+        tool = next(
+            item
+            for item in body["result"]["tools_executed"]
+            if item["tool"] == "search_knowledge"
+        )
+        assert tool["ok"] is True
+        assert tool["payload"]["status"] == "UNAVAILABLE"
+        assert tool["payload"]["reason_code"] == "INDEX_MISSING"
+        assert tool["payload"]["chunks"] == []
+        assert "Invención" not in tool["detail"]

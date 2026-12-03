@@ -9,6 +9,7 @@ is exercised end to end rather than asserted against a stub that always agrees.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -204,6 +205,29 @@ class TestUserContext:
             auth_mod.get_user_context(authorization="Bearer bogus")
         assert exc.value.status_code == 401
 
+    def test_jwt_reaches_factory_and_auth_get_user(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+        fake = _FakeClient({"tok_a": "user-a"})
+
+        class RecordingAuth(_FakeAuth):
+            def get_user(self, token: str) -> Any:
+                seen.append(token)
+                return super().get_user(token)
+
+        fake.auth = RecordingAuth({"tok_a": "user-a"})
+        monkeypatch.setattr(
+            auth_mod.supabase_client,
+            "get_supabase_client",
+            lambda token=None: seen.append(token or "") or fake,
+        )
+
+        ctx = auth_mod.get_user_context(authorization="Bearer tok_a")
+
+        assert ctx.user_id == "user-a"
+        assert seen == ["tok_a", "tok_a"]
+
 
 # ── Projects ───────────────────────────────────────────────────────────────
 
@@ -231,6 +255,24 @@ class TestProjects:
         b_list = client.get("/api/projects", headers=_auth("tok_b")).json()
         assert [p["name"] for p in a_list] == ["A1"]
         assert [p["name"] for p in b_list] == ["B1"]
+
+    def test_crud_uses_the_user_token_client_for_rls(
+        self, monkeypatch: pytest.MonkeyPatch, fake_db: _FakeClient
+    ) -> None:
+        seen: list[str | None] = []
+
+        def factory(token: str | None = None) -> _FakeClient:
+            seen.append(token)
+            return fake_db
+
+        monkeypatch.setattr(
+            projects_mod.supabase_client, "get_supabase_client", factory
+        )
+
+        resp = client.get("/api/projects", headers=_auth("tok_a"))
+
+        assert resp.status_code == 200
+        assert "tok_a" in seen
 
     def test_get_theirs_works_theirs_is_404(self, fake_db: _FakeClient) -> None:
         created = client.post(
@@ -304,6 +346,40 @@ class TestPresignAssets:
             headers=_auth("tok_a"),
         )
         assert resp.status_code == 422
+
+    def test_a_storage_error_is_logged_but_never_described_to_the_client(
+        self,
+        fake_db: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """S1: the signer's error names bucket and host; the 502 says none of it."""
+
+        def boom(*_args: Any, **_kwargs: Any) -> str:
+            raise storage_mod.StorageError(
+                "S3 error at https://acct.r2.cloudflarestorage.com/waveai: "
+                "AccessDenied for key projects/p1/original/x.wav"
+            )
+
+        monkeypatch.setattr(storage_mod, "presigned_put_url", boom)
+        pid = self._project()
+
+        with caplog.at_level(logging.WARNING, logger="audiomind.api.projects"):
+            resp = client.post(
+                f"/api/projects/{pid}/assets/presign",
+                json={"kind": "original", "content_type": "audio/wav"},
+                headers=_auth("tok_a"),
+            )
+
+        assert resp.status_code == 502, resp.text
+        assert "enlace de subida" in resp.json()["detail"]
+        for leaked in ("cloudflarestorage", "AccessDenied", "waveai", "projects/p1"):
+            assert leaked not in resp.text
+        # Internal diagnosis preserved: the log is where the detail belongs.
+        assert any(
+            "No se pudo firmar la subida" in record.getMessage()
+            for record in caplog.records
+        )
 
     def test_complete_records_introspection(self, fake_db: _FakeClient) -> None:
         pid = self._project()
@@ -429,6 +505,39 @@ class TestAssetDownload:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Archivo no encontrado."
+
+    def test_a_storage_error_is_logged_but_never_described_to_the_client(
+        self,
+        fake_db: _FakeClient,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """S1: same rule for the download signer as for the upload signer."""
+        asset = self._original()
+
+        def boom(*_args: Any, **_kwargs: Any) -> str:
+            raise storage_mod.StorageError(
+                "S3 error at https://acct.r2.cloudflarestorage.com/waveai: "
+                "NoSuchKey"
+            )
+
+        monkeypatch.setattr(storage_mod, "presigned_url", boom)
+
+        with caplog.at_level(logging.WARNING, logger="audiomind.api.projects"):
+            resp = client.get(
+                f"/api/projects/{asset['project_id']}/assets/"
+                f"{asset['asset_id']}/download",
+                headers=_auth("tok_a"),
+            )
+
+        assert resp.status_code == 502, resp.text
+        assert "enlace de descarga" in resp.json()["detail"]
+        for leaked in ("cloudflarestorage", "NoSuchKey", "waveai"):
+            assert leaked not in resp.text
+        assert any(
+            "No se pudo firmar la descarga" in record.getMessage()
+            for record in caplog.records
+        )
 
 
 # ── Mix state ──────────────────────────────────────────────────────────────

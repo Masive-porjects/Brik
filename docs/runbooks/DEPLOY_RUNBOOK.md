@@ -5,6 +5,8 @@
 > **Architecture source of truth:** `docs/runbooks/DEMO_DEPLOYMENT_PLAN.md` (LOCKED). This runbook does not change it.
 > **Date:** 2026-09-12
 
+> **⚠️ Status update — superseded deployment decision (historical).** This runbook was written when the AudioMind backend ran on **Railway** (the LOCKED demo architecture; see `docs/runbooks/DEMO_DEPLOYMENT_PLAN.md` §0). **Railway is no longer part of the operational architecture.** Current runtime: Vercel (`apps/studio`) frontend → Cloudflare Worker + Cloudflare Container (`apps/audiomind`) backend → Cloudflare R2 (audio) + Supabase (auth/metadata/jobs). The Railway procedures below are historical decision context, not current operations.
+
 ---
 
 ## 0. Locked architecture (recap, non-negotiable)
@@ -35,7 +37,7 @@ Browser → Railway       → apps/audiomind (FastAPI — upload, analysis, sess
 | `AUDIOMIND_MAX_CONCURRENT_DSP` | `1` | Serializes heavy DSP (never two pipelines at once). |
 | `AUDIOMIND_DEMO_MAX_DURATION_SECONDS` | `240` | Demo cap: 4 min per track. |
 | `AUDIOMIND_MAX_FILE_SIZE_MB` | `100` | Covers 4-min PCM24 44.1 kHz stereo (~63.5 MB) with headroom. |
-| `AUDIOMIND_SESSION_TTL_MINUTES` | `60` | Janitor prunes idle uploads + masters. |
+| `AUDIOMIND_SESSION_TTL_MINUTES` | `60` | TTL del janitor de demo (default `0` = desactivado). Solo aplica a sesiones en memoria del proceso; **nunca elimina objetos** de R2. Ver [`../reference/STORAGE_LIFECYCLE.md`](../reference/STORAGE_LIFECYCLE.md). |
 | `AUDIOMIND_DEBUG` | `false` | Optional; defaults to `true` in code. |
 | `AUDIOMIND_LICENSE_KEY` | **leave unset/empty** | Demo intent: with no key, `LicenseGuard` unlocks automatically. Setting a key locks the Studio to a license screen. |
 

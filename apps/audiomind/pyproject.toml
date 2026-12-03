@@ -108,3 +108,8 @@ implicit_reexport = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# Test-only helpers (e.g. ``job_store_fakes``) live next to the test modules.
+# ``prepend`` import mode does not reliably put ``tests/`` on ``sys.path`` once
+# namespace-package discovery is in play, so the directory is declared here
+# instead of relying on pytest's rootdir inference.
+pythonpath = ["tests"]

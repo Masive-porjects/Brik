@@ -18,7 +18,9 @@ from audiomind.config import settings
 from audiomind.main import app
 from audiomind.services import demo_guard
 
-client = TestClient(app)
+# Demo DSP mutations are authenticated after Phase 1; this module tests
+# concurrency, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 
 @pytest.fixture(autouse=True)

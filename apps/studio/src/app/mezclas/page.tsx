@@ -16,6 +16,7 @@ import { useIsMobile } from "@/shared/useIsMobile";
 import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MixGateState } from "@/presentation/components/MixGateNotice";
 import { getAudioUrl } from "@/lib/api";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { useTranslation } from "@/i18n";
 import { ChevronLeft, AlertCircle, Loader2, X } from "lucide-react";
 import {
@@ -62,6 +63,16 @@ function MezclasContent() {
   const { user } = useAuth();
 
   const workflow = useMastering();
+  // Players receive authorized blob: URLs when signed in (backend media is
+  // owner-only); anonymous sessions keep the bare URL.
+  const { src: playerOriginalSrc } = useAuthorizedMediaUrl(
+    workflow.session ? getAudioUrl(workflow.session.session_id, "original") : null,
+  );
+  const { src: playerMasteredSrc } = useAuthorizedMediaUrl(
+    workflow.session && isPresetCompleted(workflow.session, workflow.activePresetId)
+      ? getAudioUrl(workflow.session.session_id, "mastered", workflow.activePresetId ?? undefined)
+      : null,
+  );
   const storeCompletedStems = useAgentStudioStore((state) => state.completedStems);
   const storeStemSessionId = useAgentStudioStore((state) => state.activeStemSessionId);
   const storeStemPresence = useAgentStudioStore((state) => state.stemPresence);
@@ -456,16 +467,8 @@ function MezclasContent() {
                           <div className="w-full origin-center">
                             <div className="flex w-full flex-col justify-center space-y-6">
                               <Player
-                                originalUrl={getAudioUrl(workflow.session.session_id, "original")}
-                                masteredUrl={
-                                  isPresetCompleted(workflow.session, workflow.activePresetId)
-                                    ? getAudioUrl(
-                                        workflow.session.session_id,
-                                        "mastered",
-                                        workflow.activePresetId ?? undefined,
-                                      )
-                                    : null
-                                }
+                                originalUrl={playerOriginalSrc}
+                                masteredUrl={playerMasteredSrc}
                                 disabled={workflow.processing}
                                 presetId={workflow.activePresetId ?? undefined}
                                 sessionId={workflow.session.session_id}

@@ -10,8 +10,11 @@ mode, so the pipeline degrades instead of failing.
 
 import json
 import math
+import os
 import re
+import shutil
 import unicodedata
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,25 +138,6 @@ class RagIndex:
                 rankings.append(sorted(allowed, key=lambda i: -float(sims[i]))[:depth])
         return [Hit(self.chunks[i], score) for i, score in rrf_fuse(rankings)[:k]]
 
-    # ── persistence (data dir only — never the repo) ─────────────────
-    def save(self, directory: Path, model: str | None) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
-        with (directory / "chunks.jsonl").open("w", encoding="utf-8") as fh:
-            for chunk in self.chunks:
-                fh.write(json.dumps(chunk.to_json(), ensure_ascii=False) + "\n")
-        if self.embeddings is not None:
-            np.save(directory / "embeddings.npy", self.embeddings)
-        meta = {
-            "chunks": len(self.chunks),
-            "embed_model": model if self.embeddings is not None else None,
-            "dim": int(self.embeddings.shape[1])
-            if self.embeddings is not None
-            else None,
-        }
-        (directory / "meta.json").write_text(
-            json.dumps(meta, indent=2), encoding="utf-8"
-        )
-
     @classmethod
     def load(cls, directory: Path) -> "RagIndex":
         with (directory / "chunks.jsonl").open(encoding="utf-8") as fh:
@@ -161,3 +145,48 @@ class RagIndex:
         vectors_path = directory / "embeddings.npy"
         embeddings = np.load(vectors_path) if vectors_path.exists() else None
         return cls(chunks, embeddings)
+
+    # ── persistence (data dir only — never the repo) ─────────────────
+    def save(self, directory: Path, model: str | None) -> None:
+        """Replace the published artifact set atomically.
+
+        A failed rebuild must never leave a half-written index that looks
+        loadable. Artifacts are staged next to the target and published only
+        after every file was written successfully.
+        """
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        staging = directory.parent / f".index-staging-{uuid.uuid4().hex}"
+        try:
+            _write_index_artifacts(staging, self.chunks, self.embeddings, model)
+            directory.mkdir(parents=True, exist_ok=True)
+            for name in ("chunks.jsonl", "embeddings.npy", "meta.json"):
+                source = staging / name
+                if source.exists():
+                    os.replace(source, directory / name)
+            if self.embeddings is None:
+                stale_vectors = directory / "embeddings.npy"
+                if stale_vectors.exists():
+                    stale_vectors.unlink()
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _write_index_artifacts(
+    directory: Path,
+    chunks: list[Chunk],
+    embeddings: npt.NDArray[np.float32] | None,
+    model: str | None,
+) -> None:
+    """Write one complete index generation into ``directory``."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "chunks.jsonl").open("w", encoding="utf-8") as fh:
+        for chunk in chunks:
+            fh.write(json.dumps(chunk.to_json(), ensure_ascii=False) + "\n")
+    if embeddings is not None:
+        np.save(directory / "embeddings.npy", embeddings)
+    meta = {
+        "chunks": len(chunks),
+        "embed_model": model if embeddings is not None else None,
+        "dim": int(embeddings.shape[1]) if embeddings is not None else None,
+    }
+    (directory / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

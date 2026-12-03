@@ -29,15 +29,22 @@
       "deployment_timestamp_utc": "2026-11-18T15:41:34.993647Z",
       "release_id": "rel-production-2026-11-18-e7d41d2",
       "source_commit_sha": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
-      "environment": "production"
+      "environment": "production",
+      "oci_revision": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
+      "oci_source": "https://github.com/brikpaul569-cmd/BrikMaster2027",
+      "oci_created": "2026-11-18T15:45:00Z"
     },
     "container": {
       "image_digest_sha256": "sha256:a5cebc7a543fa9d07bf9c6866990ec862e984b77c5ba5a9650da173ee58bada9",
       "build_id": "build-prod-001",
       "build_timestamp_utc": "2026-11-18T15:35:00Z",
+      "image_ref": "registry.cloudflare.com/redacted/waveai-orchestrator-dspcontainer@sha256:a5cebc7a543fa9d07bf9c6866990ec862e984b77c5ba5a9650da173ee58bada9",
       "release_id": "rel-production-2026-11-18-e7d41d2",
       "source_commit_sha": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
-      "environment": "production"
+      "environment": "production",
+      "oci_revision": "ad6afe11e4a573695b1e6954f8649a6656efe8c9",
+      "oci_source": "https://github.com/brikpaul569-cmd/BrikMaster2027",
+      "oci_created": "2026-11-18T15:45:00Z"
     }
   },
   "integrity": {

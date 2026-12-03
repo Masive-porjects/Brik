@@ -37,7 +37,9 @@ from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ReferenceComparison
 
-client = TestClient(app)
+# Reference mutations are authenticated after Phase 1; this module tests the
+# reference workflow, not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 SR = 44100
 BAND_1K = TARGET_BANDS_HZ.index(1000)
@@ -328,6 +330,32 @@ class TestReferenceFileUpload:
         assert session.reference_path != first_path
         assert not Path(first_path).exists(), "old suffix file must be removed"
         assert session.reference_filename == "ref.mp3"
+
+    def test_replace_never_deletes_a_previous_path_that_is_not_a_reference(self):
+        """A corrupt ``reference_path`` pointing at the session's original must
+        not turn a reference upload into deletion of the user's audio."""
+        session_id = _make_session()
+        session = sessions[session_id]
+        original = Path(session.original_path)
+        session.reference_path = str(original)
+
+        resp = _upload_reference(session_id, filename="ref.wav")
+
+        assert resp.status_code == 200, resp.text
+        assert original.is_file(), "the original must survive a reference upload"
+
+    def test_replace_never_deletes_a_previous_path_outside_the_upload_dir(
+        self, tmp_path
+    ):
+        session_id = _make_session()
+        outside = tmp_path / f"{session_id}_reference.mp3"
+        outside.write_bytes(b"not ours to delete")
+        sessions[session_id].reference_path = str(outside)
+
+        resp = _upload_reference(session_id, filename="ref.wav")
+
+        assert resp.status_code == 200, resp.text
+        assert outside.read_bytes() == b"not ours to delete"
 
 
 # ── Route tests: POST /session/{id}/compare-reference ──────────────────

@@ -440,6 +440,18 @@ def build_analyze_result(
     }
 
 
+def get_agent_knowledge() -> Any:
+    """Build the knowledge query lazily, keeping API boot free of RAG config.
+
+    Importing the adapter at module scope would pull ``RagConfig`` into every
+    API process at startup, which breaks the container layout the boot contract
+    protects. Jobs resolve it only when they actually run.
+    """
+    from audiomind.intelligence.rag.knowledge import get_agent_knowledge as build
+
+    return build()
+
+
 def run_agent_job(
     job_id: str,
     session_id: str,
@@ -592,6 +604,7 @@ def _execute(
             session_id=session_id,
             input_path=input_path,
             transport=transport,
+            rag=get_agent_knowledge(),
             prompt=prompt,
             decision=decision,
             verdict=verdict,

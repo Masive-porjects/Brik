@@ -110,6 +110,9 @@ test('valid production manifest passes', () => {
 test('valid full git sha accepted', () => {
   const m = loadFixture('dev');
   m.source.commit_sha = '0123456789abcdef0123456789abcdef01234567';
+  // OCI revision must match the new source commit SHA
+  m.artifacts.worker.oci_revision = '0123456789abcdef0123456789abcdef01234567';
+  m.artifacts.container.oci_revision = '0123456789abcdef0123456789abcdef01234567';
   bindIdentity(m);
   const res = runWithManifest(m);
   assertValid(res);
@@ -232,6 +235,9 @@ test('schema pattern constraint is enforced by the compiled schema', () => {
 test('a different full source sha is accepted when every binding is updated', () => {
   const m = loadFixture('dev');
   m.source.commit_sha = 'a'.repeat(40);
+  // OCI revision must match the new source commit SHA
+  m.artifacts.worker.oci_revision = 'a'.repeat(40);
+  m.artifacts.container.oci_revision = 'a'.repeat(40);
   bindIdentity(m);
   assertValid(runWithManifest(m));
 });

@@ -11,6 +11,7 @@ import { PRESET_COLORS, DEFAULT_PRESET_COLOR } from "@/core/presets";
 import { renderReference, getReferenceAudioUrl } from "@/lib/api";
 import { useCrossfade } from "@/shared/useCrossfade";
 import { useTranslation } from "@/i18n";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 
 /** Listening sources for the fair A/B (Original / Referencia / Master). */
 type SourceKind = "original" | "reference" | "mastered";
@@ -197,6 +198,8 @@ export default function Player({
   const [isPlaying, setIsPlaying] = useState(false);
   const [source, setSource] = useState<SourceKind>("original");
   const [referenceUrl, setReferenceUrl] = useState<string | null>(null);
+  // The reference render is session media: authorized blob: URL when signed in.
+  const { src: referenceSrc } = useAuthorizedMediaUrl(referenceUrl);
   const [renderingReference, setRenderingReference] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -498,11 +501,11 @@ export default function Player({
 
   /* ── Create / destroy the reference instance on URL change ── */
   useEffect(() => {
-    if (!referenceUrl || !overlayRefPtr.current) return;
+    if (!referenceSrc || !overlayRefPtr.current) return;
 
     const ref = createWS(
       overlayRefPtr.current,
-      referenceUrl,
+      referenceSrc,
       origColors.wave,
       origColors.progress,
     );
@@ -545,7 +548,7 @@ export default function Player({
     };
     // Intentionally run only on reference URL change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [referenceUrl]);
+  }, [referenceSrc]);
 
   /* ── New preset or session → old reference no longer matches ──
      The reference is loudness-matched to the ACTIVE preset, so any
@@ -737,7 +740,7 @@ export default function Player({
     source === "mastered"
       ? masteredUrl
       : source === "reference"
-        ? referenceUrl
+        ? referenceSrc
         : originalUrl;
 
   const activePresetName = presetId

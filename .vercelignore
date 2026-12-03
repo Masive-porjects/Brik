@@ -1,0 +1,44 @@
+# Vercel deployment exclusions - BrikMaster2027
+# Excludes ONLY generated/local material; every rule below was verified against
+# a measured `vercel deploy --dry --json` file inventory of this repo.
+
+# package manager + build artifacts (regenerated during the Vercel build)
+node_modules
+.next
+.bun
+dist
+*.cache
+
+# local environment files (gitignored; may contain secrets - never upload)
+apps/audiomind/.env
+apps/audiomind/.env.demo
+
+# logs, temp and coverage artifacts
+*.log
+.temp
+.tmp
+.nyc
+
+# test-run report artifacts (tests are not executed by the Vercel build)
+playwright-report
+test-results
+.integration-test
+.e2e
+
+# Python backend generated/local data (apps/audiomind is NOT part of the Next.js build)
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.playwright-mcp
+samples
+apps/audiomind/outputs
+apps/audiomind/uploads
+apps/audiomind/prebuilt
+apps/audiomind/samples
+apps/audiomind/.mypy_cache
+apps/audiomind/.pytest_cache
+apps/audiomind/.ruff_cache
+apps/audiomind/.rag
+
+# large reference documents not needed to build or run the Studio app
+docs/proposals

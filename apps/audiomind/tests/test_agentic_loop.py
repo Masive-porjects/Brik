@@ -323,7 +323,11 @@ class TestDispatch:
         result = al.dispatch(state, "send_to_master", {"source": "original"})
 
         assert result.ok is True
-        assert result.payload["source_path"] == str(source)
+        # The payload is client-facing: the absolute source location stays in
+        # the internal state, never in the tool envelope.
+        assert "source_path" not in result.payload
+        assert "master_path" not in result.payload
+        assert Path(state.master_path).is_file()
 
 
 class TestMasterWiring:
@@ -409,7 +413,7 @@ class TestMasterWiring:
         result = al.dispatch(state, "send_to_master", {"source": "mix"})
 
         assert result.ok is False
-        assert "limiter explotó" in (result.error or "")
+        assert "mastering falló" in (result.error or "")
         assert state.master_path is None
 
     def test_the_written_master_is_reported(self, tmp_path, fake_engine):
@@ -417,7 +421,7 @@ class TestMasterWiring:
 
         result = al.dispatch(state, "send_to_master", {"source": "mix"})
 
-        assert state.master_path == result.payload["master_path"]
+        assert "master_path" not in result.payload
         assert Path(state.master_path).is_file()
 
     def test_stem_separation_refuses_a_file_that_is_not_the_session_input(
@@ -1270,9 +1274,11 @@ class TestMasterFeedbackLoop:
         assert state.master_payload["reverted"] is False
         assert transport.phases.count("phase4") == 3
         # La corrección escribe SU archivo: revertir tiene que ser posible.
-        assert Path(first.payload["master_path"]) != Path(state.master_path)
-        assert Path(first.payload["master_path"]).is_file()
+        assert calls[0]["output_path"] != calls[1]["output_path"]
+        assert Path(calls[0]["output_path"]).is_file()
         assert Path(state.master_path).is_file()
+        # ...y la ruta no viaja en el payload público.
+        assert "master_path" not in first.payload
 
     def test_a_correction_that_moves_two_parameters_is_refused(
         self, cheap_tools, monkeypatch
@@ -1372,7 +1378,8 @@ class TestMasterFeedbackLoop:
         assert correction.payload["reverted"] is True
         assert correction.payload["revert_reason"]
         # El puntero NO se movió: el máster vigente sigue siendo el primero.
-        assert correction.payload["active_master_path"] == state.master_path
+        assert "active_master_path" not in correction.payload
+        assert state.master_path == str(calls[0]["output_path"])
         assert state.master_payload["crest_factor_db"] == 6.0
         assert state.master_runs == 2
 

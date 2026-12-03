@@ -79,7 +79,20 @@ create table if not exists public.dsp_jobs (
     -- now() to detect dead workers, so it must be timestamptz -- as text the
     -- comparison would be lexicographic and silently wrong for any other ISO
     -- variant.
-    lease_expires_at timestamptz
+    lease_expires_at timestamptz,
+
+    -- RB-7 fencing token. Only PostgreSQL advances it (takeover/cancel), and
+    -- every mid-run write must present the value granted to this worker.
+    authority_generation bigint not null default 1
+        check (authority_generation > 0),
+
+    -- Idempotency key for this logical attempt. A retry of the same attempt
+    -- reuses it; a new logical attempt gets a new job_id and operation_id.
+    operation_id uuid,
+
+    -- Set by the private finalization RPC. Replaying the same operation returns
+    -- the persisted outcome instead of publishing a second time.
+    finalized_operation_id uuid
 );
 
 comment on table public.dsp_jobs is

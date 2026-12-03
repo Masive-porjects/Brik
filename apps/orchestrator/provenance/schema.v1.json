@@ -75,7 +75,10 @@
             "deployment_timestamp_utc",
             "release_id",
             "source_commit_sha",
-            "environment"
+            "environment",
+            "oci_revision",
+            "oci_source",
+            "oci_created"
           ],
           "properties": {
             "version_id": { "type": "string", "minLength": 1 },
@@ -97,6 +100,21 @@
               "type": "string",
               "enum": ["develop", "production"],
               "const": { "$data": "3/target/environment" }
+            },
+            "oci_revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "description": "Git commit SHA that produced this worker artifact"
+            },
+            "oci_source": {
+              "type": "string",
+              "format": "uri",
+              "description": "Repository source URL for this worker artifact"
+            },
+            "oci_created": {
+              "type": "string",
+              "$ref": "#/$defs/utcTimestamp",
+              "description": "UTC timestamp when this worker artifact was built"
             }
           }
         },
@@ -109,7 +127,11 @@
             "build_timestamp_utc",
             "release_id",
             "source_commit_sha",
-            "environment"
+            "environment",
+            "image_ref",
+            "oci_revision",
+            "oci_source",
+            "oci_created"
           ],
           "properties": {
             "image_digest_sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
@@ -130,6 +152,21 @@
               "type": "string",
               "enum": ["develop", "production"],
               "const": { "$data": "3/target/environment" }
+            },
+            "oci_revision": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$",
+              "description": "Git commit SHA that produced this container image"
+            },
+            "oci_source": {
+              "type": "string",
+              "format": "uri",
+              "description": "Repository source URL for this container image"
+            },
+            "oci_created": {
+              "type": "string",
+              "$ref": "#/$defs/utcTimestamp",
+              "description": "UTC timestamp when this container image was built"
             }
           }
         }

@@ -59,6 +59,7 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 - [`COMPLIANCE_PHASE1.md`](reference/COMPLIANCE_PHASE1.md): Contrato técnico de entrega (Modo Transparente, bypass bit-exacto, platform targets).
 - [`DSP_INDUSTRY_REVIEW.md`](reference/DSP_INDUSTRY_REVIEW.md): Revisión de la cadena de mastering contra estándares profesionales de la industria.
 - [`DESIGN.md`](reference/DESIGN.md): Especificación del UI del Studio: layout, responsive, componentes y microcopy.
+- [`STORAGE_LIFECYCLE.md`](reference/STORAGE_LIFECYCLE.md): Ciclo de vida real del almacenamiento R2 / Supabase Storage, referencias y retención (auditoría P0-2.5.25).
 - [`specs/08_implementacion_llm.md`](reference/specs/08_implementacion_llm.md): Valores exactos de DSP, presets, rangos, tokens y endpoints (**parcialmente histórico**: el backend de mastering y el contrato siguen vigentes; las fases 3–6 describen HumanMidi, Bridge, Live Engine y Simulator, todos eliminados — ver [`ESTADO_PROYECTO.md`](ESTADO_PROYECTO.md) §3.3 y §5).
 - [`specs/03_waveai_backend_mastering.md`](reference/specs/03_waveai_backend_mastering.md): Arquitectura de la cadena DSP en FastAPI.
 - [`specs/04_waveai_sistema_diseno.md`](reference/specs/04_waveai_sistema_diseno.md): Sistema de diseño, paleta analógica y tokens CSS.
@@ -70,7 +71,7 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 ### 4. Guías Operativas (`docs/runbooks/`)
 - [`SETUP.md`](runbooks/SETUP.md): Puesta en marcha del entorno local (venv, bun, dependencias y pitfalls reales).
 - [`DOCKER.md`](runbooks/DOCKER.md): Ejecución del stack completo con Docker Compose.
-- [`DEPLOY_RUNBOOK.md`](runbooks/DEPLOY_RUNBOOK.md): Procedimiento de despliegue en Vercel (Frontend) y Railway (Backend).
+- [`DEPLOY_RUNBOOK.md`](runbooks/DEPLOY_RUNBOOK.md): Procedimiento de despliegue en Vercel (Frontend) y Cloudflare (Backend).
 - [`DEMO_DEPLOYMENT_PLAN.md`](runbooks/DEMO_DEPLOYMENT_PLAN.md): Plan de despliegue de arquitectura para entornos productivos.
 
 ---

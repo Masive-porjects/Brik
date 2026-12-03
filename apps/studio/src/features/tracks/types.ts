@@ -95,6 +95,7 @@ export interface MasterRecord {
   parameters_applied: StoredMasteringParams;
   preset_name: string | null;
   created_at: string;
+  status?: string | null;
 }
 
 export interface CreateMasterInput {
@@ -108,6 +109,7 @@ export interface CreateMasterInput {
   true_peak_db?: number | null;
   parameters_applied?: StoredMasteringParams;
   preset_name?: string | null;
+  status?: string | null;
 }
 
 export type TrackFilterStatus = "all" | "draft" | "completed";

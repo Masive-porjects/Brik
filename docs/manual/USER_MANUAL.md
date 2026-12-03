@@ -136,5 +136,5 @@ Cadena real: análisis → gain staging a −6 dBFS → HPF 30 Hz → match EQ p
 | "El análisis del audio tardó demasiado…" | Backend lento (> 90 s) | Reintenta subiendo el track |
 | "El procesamiento tardó demasiado y se canceló" | Proceso > 10 min | Prueba de nuevo |
 | Detalle de error 422 (QC estricto) | Material dañado (clipping / TP ≥ −0.3 dB) | El backend da el detalle exacto |
-| "Tu sesión anterior expiró" | Servidor reiniciado, storage sin persistir | Sube el audio de nuevo |
+| "Tu sesión anterior expiró" | Backend reiniciado y sin sesión persistida (o frontend no la restauró) | Sube el audio de nuevo |
 | "Algo salió mal en el estudio" | Error 5xx / saturación | Espera y reintenta |

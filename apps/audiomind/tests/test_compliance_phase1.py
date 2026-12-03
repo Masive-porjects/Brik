@@ -34,7 +34,9 @@ from audiomind.processing.io_write import write_output
 from audiomind.processing.resample import resample_audio
 from audiomind.processing.truepeak import TP_OVERSAMPLE
 
-client = TestClient(app)
+# Mastering mutations are authenticated after Phase 1; this module tests QC,
+# not guest policy, so it carries a verified dev identity.
+client = TestClient(app, headers={"Authorization": "Bearer phase1-test"})
 
 SR = 44100
 

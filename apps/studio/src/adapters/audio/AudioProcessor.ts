@@ -4,6 +4,8 @@
  * No effect chain — backend handles all DSP via Pedalboard.
  */
 import { API_BASE } from "@/adapters/api/config";
+import { authorizedFetch } from "@/adapters/api/client";
+import { needsAuthorizedFetch } from "@/adapters/api/useAuthorizedMediaUrl";
 
 export class AudioProcessor {
   private context: AudioContext | null = null;
@@ -58,7 +60,9 @@ export class AudioProcessor {
    * Much faster and more reliable than JSON PCM transfer.
    */
   private async fetchBuffer(url: string): Promise<AudioBuffer> {
-    const response = await fetch(url);
+    // Backend media is owner-only: send the bearer when signed in. Other URLs
+    // (blob:, presigned storage) load with a plain fetch, as before.
+    const response = needsAuthorizedFetch(url) ? await authorizedFetch(url) : await fetch(url);
     if (!response.ok) throw new Error(`Failed to fetch audio: ${response.status}`);
     const arrayBuffer = await response.arrayBuffer();
     return this.context!.decodeAudioData(arrayBuffer);

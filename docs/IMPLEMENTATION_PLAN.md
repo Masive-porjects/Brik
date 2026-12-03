@@ -129,6 +129,7 @@ Este documento establece la hoja de ruta técnica paso a paso para la reorganiza
 
 ### 📦 FASE 4: Gestión de Carga de Audio (Supabase Storage)
 **Objetivo**: Almacenar archivos WAV pesados de forma directa y segura en la nube sin saturar la memoria RAM del servidor.
+> **Estado (2026-11-14) — PLANIFICADA, no implementada**: los flujos activos de audio persisten en **Cloudflare R2** (ver [`docs/reference/STORAGE_LIFECYCLE.md`](reference/STORAGE_LIFECYCLE.md)). Los buckets `audio-originals` / `audio-masters` de Supabase Storage corresponden al job legacy `POST /api/jobs/master` y no al flujo vivo del Studio.
 
 - **Tareas**:
   1. Crear buckets de almacenamiento en Supabase:
@@ -145,6 +146,7 @@ Este documento establece la hoja de ruta técnica paso a paso para la reorganiza
 
 ### 📜 FASE 5: Historial de Proyectos, Auto-guardado de Borradores y Consolidación de Masters [COMPLETADA]
 **Objetivo**: Implementar persistencia completa y no destructiva: auto-guardado automático de borradores en tiempo real (receta JSON sin costo de RAM/Storage), biblioteca de proyectos con paginación estándar reutilizable, reanudación fluida de sesiones y consolidación de masters definitivos en el bucket `audio-masters`.
+> **Estado (2026-11-14) - parcialmente vigente**: la consolidacion en `audio-masters` describe el **job legacy** (`POST /api/jobs/master` -> `dsp_worker.execute_master_job`). El flujo vivo de proyectos escribe el master en **R2** (`projects/{project_id}/masters/{job_id}.wav`) y registra la referencia en `audio_assets`; `tracks.storage_path` marca la key con prefijo `r2:`.
 
 - [x] **5.1 Modelo Relacional y Migración en Base de Datos (Supabase)**:
   - Extender `public.tracks`:

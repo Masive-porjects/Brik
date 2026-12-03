@@ -44,7 +44,7 @@ docker compose down -v           # detiene y BORRA uploads/outputs persistidos
 - **Studio corre standalone.** `next.config.ts` usa `output: "standalone"` +
   `outputFileTracingRoot` en la raíz del monorepo; el Dockerfile copia solo lo
   trazado (imagen final sin `node_modules` completos). `next start` y los
-  deploys en Vercel/Railway no se ven afectados.
+  deploys en Vercel/Cloudflare no se ven afectados.
 - **Convex fue eliminado** (Fase 0): no hay provider, ni `convex/`, ni env `NEXT_PUBLIC_CONVEX_URL`. El studio compila y corre sin nada de eso.
 - **`GEMINI_API_KEY` / ElevenLabs** son envs de runtime de las rutas `/voz/*`.
   Sin ellas esas rutas responden degradado (comportamiento ya existente).

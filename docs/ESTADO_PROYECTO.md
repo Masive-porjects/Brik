@@ -5,6 +5,7 @@
 > **Operación de ramas acordada**: cambios puntuales empiezan en `main`; si el alcance requiere integración, se trabaja primero en `develop` y luego se integra a `main`. No dejar trabajo funcional únicamente en ramas locales.
 > **Alcance**: repositorio completo — los dos motores DSP vivos (Mastering, Mix), el flujo de proyectos multitenant, landing, Studio, agentes de IA, capa de inteligencia, contratos, orquestador Cloudflare, entorno, CI/CD, ramas y pendientes — más la **guía de cómo funciona el sistema de extremo a extremo (§9)**: topología, vida de una sesión, jobs, agente, mix, frontend, auth, almacenamiento y release. El Live Engine, Convex, `apps/bridge` y `simulator/` ya no existen; ver §5.
 > **Fuentes**: código (`apps/`, `packages/`, `supabase/`, `e2e/`), estado git real verificado hoy, workflow de CI leído en el árbol y suites de verificación ejecutadas (fechas citadas en cada cifra).
+> **Addendum (2026-11-14) — P0-2.5.25**: ciclo de vida del almacenamiento documentado en [`docs/reference/STORAGE_LIFECYCLE.md`](reference/STORAGE_LIFECYCLE.md). Los endurecimientos de storage (`P0-1`) y el predicado de retención (`P0-2`) están implementados en el árbol local pero **no commiteados** en este corte; este documento debe contrastarse con ese estado al auditar.
 
 ---
 
@@ -185,9 +186,9 @@ Traduce lenguaje natural → `IntentProfile` (Gemini + Zod), no toca audio. `voc
 
 > **Deuda de documentación vigente**:
 > 1. `docs/README.md` (índice central) **no menciona** la landing, ni el flujo de proyectos, ni R2, ni el orquestador Cloudflare (#P20).
-> 2. `docs/reference/specs/` — `01`, `06` y `07` siguen describiendo el Live Engine y HumanMidi; contradicen "dos motores + flujo de proyectos + orquestador" (#P20).
-> 3. `AGENTS.md` (raíz) dice "sesiones del backend en memoria (dict + SessionCache)" — **ya no es verdad** (sesiones durables en Postgres, §3.1), y no menciona el job de backend en CI ni `apps/orchestrator` (#P20).
-> 4. `docs/runbooks/DEPLOY_RUNBOOK.md`, `apps/orchestrator/README.md`, los `railway.json` y varios comentarios de `apps/audiomind/Dockerfile`/scripts aún describen Railway o el spike como estado operativo; hoy son referencias legacy (#P20).
+> 2. `docs/reference/specs/` — `01`, `06`, `07` y `08` llevan banner histórico / parcialmente histórico verificable (Ola 0); se conservan como referencia, no como estado vigente.
+> 3. `AGENTS.md` (raíz) ya describe sesiones durables con *write-behind* (corregido en Ola 0, §9.2); sigue sin mencionar el job de backend en CI ni `apps/orchestrator` (#P20, pendiente).
+> 4. Los `railway.json` (raíz y `apps/audiomind`) se eliminaron en Ola 0. `docs/runbooks/DEPLOY_RUNBOOK.md`, `apps/orchestrator/README.md` y varios comentarios de `apps/audiomind/Dockerfile`/scripts aún describen Railway o el spike como estado operativo; hoy son referencias legacy (#P20, pendiente).
 
 ---
 
@@ -244,7 +245,7 @@ Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/a
 | **P10** | R2 real: falta ejercitar la **descarga** · follow-ups de subida híbrida: `deleteTrack` no borra el objeto, `expiresInSeconds` ignorado | Deploy/Studio | Prueba manual + decisión |
 | **P11** | `build_mix()` re-separa desde el original en cada corrida · remixes sobrescriben el mismo `r2_key` · huérfanos de R2 | Backend | Deuda técnica |
 | **P12** | **RAG de producción Opción A (R2)** (backlog aprobado 27-oct) · el bucle agéntico no consume el RAG | Backend/Deploy | Trabajo pendiente |
-| **P13** | **Reaper de sesiones TTL 60 min** en producción (backlog aprobado 27-oct); hoy existe el janitor de demo y `session_ttl_minutes` default `0` | Backend/Deploy | Trabajo pendiente |
+| **P13** | **Reaper de sesiones TTL 60 min** en producción (backlog aprobado 27-oct); hoy existe el janitor de demo (`session_ttl_minutes` default `0`) que solo limpia sesiones en memoria del proceso y **nunca elimina objetos** de R2 — retención automática de objetos no implementada | Backend/Deploy | Trabajo pendiente |
 | **P14** | A/B auditivo del Mix con la sesión hip_hop del productor (requiere el WAV que no está en el repo) · E2E manual de "Mezcla de Audio" con toggle Carácter | Mix Engine | Prueba del usuario |
 | **P15** | `interpretIntent` real (credenciales Gemini) + corrida real del Productor IA (credencial LLM) para ver el DIAGNÓSTICO/RECETA y el ChangeReport en producción | IAM/Backend | Decisión del usuario |
 | **P16** | Históricos de ingeniería: push de `feat/mix-engine/01…08` · retención de `outputs/` fuera del volume · segundo libro + autotune creativo (fuera de v1) | Mix Engine | Decisión del usuario |
@@ -365,19 +366,35 @@ Ingesta (CLI): OCR de los PDF de `docs/proposals/` → limpieza → chunking por
 ### 9.8 Auth y multi-usuario
 
 - **Studio**: Supabase Auth (`middleware.ts` → `updateSession`, `features/auth/`, `/auth/callback` intercambia código y filtra `next` a rutas relativas). `getURL()` toma `NEXT_PUBLIC_SITE_URL` primero y soporta dominio de producción; la configuración efectiva de Vercel y el allowlist de URL en Supabase no se verificaron en este corte (#P23). El layout monta `AuthProvider`.
-- **Backend**: `get_user_context` valida `Authorization: Bearer` (JWT de Supabase) y usa un cliente **scoped al token** → **RLS** (`auth.uid() = user_id`) aplica en Postgres para `sessions`, `projects`, `audio_assets`, `project_documents`. En dev/tests existe `DEV_USER_ID` como identidad de fallback. Los endpoints de sesión anónima (`/api/session/*`) siguen existiendo para el flujo demo.
+- **Backend**: `get_user_context` valida `Authorization: Bearer` (JWT de Supabase) y usa `get_user_supabase_client(token)`, un cliente **scoped al token** → **RLS** (`auth.uid() = user_id`) aplica en Postgres para `sessions`, `projects`, `audio_assets`, `project_documents`. Sin JWT el factory devuelve `None` (fail-closed): nunca escala a `service_role` ni a anon. Los trabajadores/admin usan `get_admin_supabase_client()` de forma explícita. En dev/tests existe `DEV_USER_ID` como identidad de fallback. Los endpoints de sesión anónima (`/api/session/*`) siguen existiendo para el flujo demo.
 - **Espera**: audiomind jobs y artifacts no se "firman" por usuario — la protección real de propiedad la dan RLS en las tablas (`sessions` es del usuario que creó) y las claves R2. Es una decisión documentada, parece una brecha en la primera vista: lo cubre `project_document_v1_spec.md`.
 
 ### 9.9 Almacenamiento: qué queda dónde
 
 | Data | Dónde | Cómo |
 |---|---|---|
-| WAV originales, mix, masters | **R2** (`uploads/`, `outputs/`, claves `{sid}_{preset}_mastered…`) | Desde el backend con boto3 (S3-API de R2); la sesión siempre guarda **claves, nunca URLs prefirmadas** (PUT 900 s / GET 3600 s caducan) |
-| JSON de `ChangeReport` | R2 `reports/` | Fase C; el job en Postgres guarda igual el espejo — si R2 falla, degrada a no-fail |
+| WAV originales, mix, masters | **R2** (`originals/`, `mixes/`, `masters/`, `projects/{project_id}/stems|masters/`) | Desde el backend con boto3 (S3-API de R2); la sesión siempre guarda **claves, nunca URLs prefirmadas** (PUT 900 s / GET 3600 s caducan) |
+| JSON de `ChangeReport` | R2 `reports/` | Job de agente escribe en R2 y en Postgres; si R2 falla, degrada a no-fail |
 | Estado de sesión | Supabase `sessions` (write-behind con digest; archivo como fallback) | Un solo proceso; restore al arranque |
 | Jobs | Supabase `dsp_jobs` (+`meta`/`lease_expires_at`; `result` jsonb guarda `change_report`) | Lease+heartbeat |
 | Documento de proyecto V1 (OCC) + assets + project_states | `project_documents` / `audio_assets` / `project_states` / `projects` | RLS por usuario |
-| Índice RAG / Ollama / libros PDF | **local-only (`docs/proposals/` excluido de git)** | Backlog: mover a R2 |
+| Índice RAG / Ollama / libros PDF | **local-only** (`docs/proposals/` fuera de git; `apps/audiomind/.rag/` gitignored) | E0/E1 locales: contrato `MANIFEST.json` + publicador `publish` (§9.9.1). **E2 pendiente**: consumo desde R2 privado |
+
+#### 9.9.1 Artefacto RAG versionado (E0/E1, local)
+
+El índice ya no es solo "lo que haya en `.rag/index`": existe un contrato de artefacto que lo vuelve publicable y verificable sin depender de la ruta local.
+
+- **Contrato** (`intelligence/rag/manifest.py`): `MANIFEST.json` declara `schema_version`, `index_version`, `created_at`, `chunk_count`, `embed_model`, `dim` y, por cada archivo publicado, `name`/`size`/`sha256`. `content_sha256` es la identidad del artefacto: cubre solo contenido y forma, **nunca** `created_at` ni `index_version`, así que dos builds byte-idénticos en máquinas distintas comparten hash. No se escribe ninguna ruta absoluta.
+- **Validación**: se rechazan archivos ausentes, archivos no declarados, tamaños o SHA-256 alterados, `meta.chunks` que no coincide con las líneas de `chunks.jsonl`, `embeddings.npy` sin `embed_model`/`dim`, `schema_version` desconocido y versiones con separadores de ruta. Que el paquete exista en disco no lo valida.
+- **Publicador local** (`intelligence/rag/publish.py`): escribe `rag-index/{version}/…` y `rag-index/current.json` mediante staging, validación del paquete staged y `os.replace`. El índice origen nunca se modifica. Una versión ya publicada con el mismo `content_sha256` es no-op; con contenido distinto exige `force`.
+- **Uso**:
+
+```bash
+python -m audiomind.intelligence.rag publish --index-dir .rag/index --out <dir-fuera-del-repo> [--index-version V] [--dry-run] [--force]
+python -m audiomind.intelligence.rag verify --package <dir>/rag-index
+```
+
+- **Alcance**: E0/E1 son locales. No hay escritura en R2, ni credenciales, ni transporte remoto: `publish.py` no importa `boto3`, `supabase` ni `services.storage`. E2 descargará el paquete apuntado por `rag-index/current.json` y lo verificará con el mismo `validate_package`, sin tocar el motor BM25/RRF ni `LocalIndexKnowledgeSource`.
 
 ### 9.10 Deploy y ciclo de release actual
 

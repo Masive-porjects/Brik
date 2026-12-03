@@ -11,6 +11,7 @@ lands on disk, and the failure contract when the decode cannot happen.
 """
 
 import io
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -217,14 +218,24 @@ def test_m4a_is_transcoded_to_24bit_wav(upload_dir, tmp_path):
     assert info.duration == pytest.approx(_DURATION, abs=0.05)
 
 
-def test_transcode_rejects_payload_ffmpeg_cannot_decode(upload_dir):
-    """Spec: undecodable bytes fail the upload and leave no file behind."""
+def test_transcode_rejects_payload_ffmpeg_cannot_decode(upload_dir, caplog):
+    """Spec: undecodable bytes fail the upload and leave no file behind.
+
+    P0-3.4.8: the 422 names the refused format (that is what the client can
+    act on) but never the absolute temp path or ffmpeg's own stderr. Those
+    stay in the internal log.
+    """
     _ffmpeg_or_skip()
 
-    response = _upload("broken.m4a", b"this is not audio", "audio/mp4")
+    with caplog.at_level(logging.WARNING, logger="audiomind.services.audio_formats"):
+        response = _upload("broken.m4a", b"this is not audio", "audio/mp4")
 
     assert response.status_code == 422
-    assert ".m4a" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert ".m4a" in detail
+    assert str(upload_dir) not in detail, "the public detail must not carry a path"
+    assert "Error opening input files" not in detail, "ffmpeg stderr is internal"
+    assert "Error opening input files" in caplog.text, "the diagnostic must be logged"
     assert list(upload_dir.iterdir()) == []
 
 

@@ -173,7 +173,11 @@ class TestTheMix:
         (item,) = build_narrative(state)
 
         assert item.code == "knowledge_consulted"
-        assert item.params == {"fragments": 3}
+        assert item.params["fragments"] == 3
+        assert item.params["status"] == "READY"
+        assert item.params["mode_used"] is None
+        assert item.params["degraded"] is False
+        assert item.params["note"] == ""
 
     def test_reads_and_staged_knobs_do_not_narrate(self):
         """They touched nothing in the audio: an item would be a false claim."""

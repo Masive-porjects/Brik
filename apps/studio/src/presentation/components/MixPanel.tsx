@@ -21,6 +21,7 @@ import {
   getMixJobState,
   type MixResult,
 } from "@/lib/api";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { genreDisplayLabel } from "@/lib/audioUtils";
 import MixWaveformAB from "@/presentation/components/MixWaveformAB";
 import MixStatusStream from "@/presentation/components/MixStatusStream";
@@ -525,9 +526,15 @@ export default function MixPanel({
   // Sesión recargada con mix ya hecho: el player usa la URL estable del
   // backend (nunca se re-mezcla automáticamente).
   const hasMixed = Boolean(mixUrl || sessionMixPath);
-  const audioSrc = sessionId
+  const audioBareUrl = sessionId
     ? mixUrl ?? (sessionMixPath ? getMixAudioUrl(sessionId) : null)
     : null;
+  // Player and download link receive authorized blob: URLs when signed in
+  // (local mixUrl blobs pass through); anonymous keeps the bare URL.
+  const { src: audioSrc } = useAuthorizedMediaUrl(audioBareUrl);
+  const { src: originalSrc } = useAuthorizedMediaUrl(
+    sessionId ? getAudioUrl(sessionId, "original") : null,
+  );
   const analysis = mixResult ?? sessionMixAnalysis ?? null;
 
   // Etapas del feed de progreso: la cadena DSP real de ``build_mix``,
@@ -1077,7 +1084,7 @@ export default function MixPanel({
           Solo con mix real (nunca mientras procesa) y cuando la pill
           "Mostrar / Ocultar Panel" lo tiene visible. La fila de acciones vive
           aparte, permanente bajo el módulo. */}
-      {hasMixed && sessionId && audioSrc && !mixing && showResult && (
+      {hasMixed && sessionId && audioSrc && originalSrc && !mixing && showResult && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1085,7 +1092,7 @@ export default function MixPanel({
           className="px-4 pt-4"
         >
           <MixWaveformAB
-            originalUrl={getAudioUrl(sessionId, "original")}
+            originalUrl={originalSrc}
             mixedUrl={audioSrc}
             mixedDuration={analysis?.duration_seconds ?? null}
             /* La insignia "Audio mezclado" se muestra SOLO con una mezcla

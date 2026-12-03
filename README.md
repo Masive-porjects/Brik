@@ -99,8 +99,8 @@ npm run e2e                                               # desde apps/studio
 
 ## Advertencias operativas (importantes)
 
-- **Sesiones en memoria** (dict + `SessionCache`): se pierden al reiniciar el backend, salvo el espejo best-effort a `uploads/sessions.json`. En Railway solo sobreviven si hay volume montado en `/app/uploads`.
-- **`outputs/` NO está en el volume**: los masters generados (`{session_id}_mastered.wav`) se pierden en un redeploy aunque los uploads sobrevivan. Pendiente de decisión: historial/retención de sesiones.
+- **Sesiones**: backend con backend durable (Supabase `sessions` con fallback a archivo local `sessions.json`); si no hay Supabase configurado, solo sobreviven en memoria del proceso y se pierden en un redeploy. Los uploads y masters viven en **Cloudflare R2** (bucket), por lo que un redeploy **no pierde** los objetos ya persistidos.
+- **Objetos R2**: los masters generados se persisten en R2 (`masters/{session_id}/…`) y los mixes en `mixes/{session_id}/…`; un redeploy ya no los pierde. Pendiente de decisión: retención/expiración automática de objetos (no implementada).
 - **Frontend** restaura 1 sola sesión desde `localStorage` (`waveai-session`); si el backend no la tiene → aviso "Tu sesión anterior expiró".
 
 ## Convenciones

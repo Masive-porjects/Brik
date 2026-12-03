@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { User as UserIcon, LogOut, ChevronDown, ShieldCheck, Mail, ArrowLeft, Music2 } from "lucide-react";
+import { User as UserIcon, LogOut, ChevronDown, ShieldCheck, Mail, ArrowLeft, Music2, FolderOpen } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { useAuth } from "../hooks/useAuth";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -220,6 +220,15 @@ export default function UserMenu({ onOpenLibrary }: UserMenuProps = {}) {
           </div>
 
           <div className="space-y-0.5">
+            <Link
+              href="/projects"
+              onClick={() => setIsOpen(false)}
+              className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-xl hover:bg-[var(--surface-hover)] text-[var(--text-primary)] transition-colors text-left cursor-pointer font-medium"
+            >
+              <FolderOpen size={14} className="text-[var(--accent-primary)]" />
+              <span>{t("nav.myProjects", "Mis proyectos")}</span>
+            </Link>
+
             {isAdmin && (
               isInAdmin ? (
                 <Link
@@ -260,11 +269,6 @@ export default function UserMenu({ onOpenLibrary }: UserMenuProps = {}) {
               type="button"
               onClick={async () => {
                 setIsOpen(false);
-                if (typeof window !== "undefined") {
-                  try {
-                    localStorage.removeItem("waveia_last_auth_provider");
-                  } catch {}
-                }
                 await signOut();
               }}
               className="w-full flex items-center gap-2 px-3 py-2 text-xs rounded-xl hover:bg-red-500/10 text-red-400 hover:text-red-300 transition-colors text-left cursor-pointer"
