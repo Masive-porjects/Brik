@@ -43,7 +43,7 @@ from audiomind.models.audio import (
 # low-memory deployments (Railway 1GB) — see OOM/timeout mitigation.
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.processing.validation import validate_master
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, r2_ledger, storage
 from audiomind.session_store import save_sessions
 
 
@@ -386,13 +386,20 @@ async def _persist_master_to_r2(
         )
         return None
 
+    previous: list[str | None] = [session.master_r2_key]
     if preset_id:
         # Only stamp an entry that already exists: inventing a pending one
         # would advertise a master the client never received.
         entry = session.preset_masters.get(preset_id)
         if entry is not None:
+            previous.append(entry.r2_key)
             entry.r2_key = key
     session.master_r2_key = key
+    # The replaced objects stay in the bucket; retention needs them on record
+    # (Bloque 2 U4). Never raises.
+    r2_ledger.record_superseded(
+        session, previous, replaced_by=key, reason="master_replaced"
+    )
     save_sessions(sessions)
     logger.info("Master for session %s persisted to R2 key %s", session.session_id, storage.redact_key(key))
     return key
@@ -1504,6 +1511,12 @@ async def reset_session_master(session_id: str, session: OwnedSession) -> Sessio
     session as ``completed``.
     """
 
+    # Every master pointer the reset drops, recorded as superseded below
+    # (Bloque 2 U4): the objects stay in the bucket with nothing pointing at
+    # them.
+    dropped: list[str | None] = [session.master_r2_key] + [
+        entry.r2_key for entry in session.preset_masters.values()
+    ]
     session.mastered_path = None
     # The durable R2 pointer goes with the local one: a reset means the user
     # discarded the master, so nothing must be able to re-hydrate it. The
@@ -1520,6 +1533,7 @@ async def reset_session_master(session_id: str, session: OwnedSession) -> Sessio
     session.status = ProcessingStatus.UPLOADED
     session.progress = 0.0
     session.error = None
+    r2_ledger.record_superseded(session, dropped, replaced_by=None, reason="reset")
     save_sessions(sessions)
     return session
 

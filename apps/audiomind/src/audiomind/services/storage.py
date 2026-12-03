@@ -340,6 +340,43 @@ def delete_file(key: str) -> DeleteResult:
     return DeleteResult(DeleteOutcome.DELETED, key)
 
 
+def list_keys(prefix: str = "", *, page_size: int = 1000) -> list[str]:
+    """Every object key under ``prefix``, across all pages.
+
+    Raises :class:`StorageError` on ANY failure -- an unconfigured client, a
+    permission error, a timeout, a malformed page. A partial listing must never
+    pass for a complete one: retention would classify the objects it never
+    saw as nonexistent. Read-only.
+    """
+    try:
+        client = get_s3_client()
+        keys: list[str] = []
+        kwargs: dict[str, Any] = {
+            "Bucket": settings.r2_bucket,
+            "Prefix": prefix,
+            "MaxKeys": page_size,
+        }
+        while True:
+            page = client.list_objects_v2(**kwargs)
+            if not isinstance(page, dict):
+                raise StorageError("R2 listing returned a malformed page")
+            for item in page.get("Contents") or []:
+                key = item.get("Key") if isinstance(item, dict) else None
+                if not isinstance(key, str) or not key:
+                    raise StorageError("R2 listing returned an entry without a key")
+                keys.append(key)
+            if not page.get("IsTruncated"):
+                return keys
+            token = page.get("NextContinuationToken")
+            if not isinstance(token, str) or not token:
+                raise StorageError("R2 listing is truncated without a continuation token")
+            kwargs["ContinuationToken"] = token
+    except StorageError:
+        raise
+    except Exception as exc:
+        raise StorageError(f"R2 listing failed: {type(exc).__name__}: {exc}") from exc
+
+
 def exists(key: str) -> ExistsResult:
     """Check whether an object exists, distinguishing "absent" from "unknown".
 

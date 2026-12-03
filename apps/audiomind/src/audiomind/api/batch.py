@@ -67,7 +67,7 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import object_keys, storage
+from audiomind.services import object_keys, r2_ledger, storage
 from audiomind.session_store import save_sessions
 
 
@@ -142,7 +142,11 @@ async def _persist_album_master_to_r2(
             exc,
         )
         return
+    previous = session.master_r2_key
     session.master_r2_key = key
+    r2_ledger.record_superseded(
+        session, [previous], replaced_by=key, reason="album_master_replaced"
+    )
     logger.info(
         "Album master for session %s persisted to R2 key %s",
         session.session_id,

@@ -33,7 +33,7 @@ from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
 from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, r2_ledger, storage
 from audiomind.session_store import save_sessions
 
 logger = logging.getLogger(__name__)
@@ -143,6 +143,7 @@ async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
     only one read back (``_hydrate_mix_from_r2``).
     """
     key: str | None = None
+    previous = session.mix_r2_key
     try:
         key = object_keys.session_object_key(
             session.session_id,
@@ -162,8 +163,15 @@ async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
             type(exc).__name__,
         )
         session.mix_r2_key = None
+        # The stale mix stays in the bucket with nothing pointing at it.
+        r2_ledger.record_superseded(
+            session, [previous], replaced_by=None, reason="mix_upload_failed"
+        )
         return None
     session.mix_r2_key = key
+    r2_ledger.record_superseded(
+        session, [previous], replaced_by=key, reason="mix_replaced"
+    )
     logger.info(
         "Mix of session %s persisted to R2 key %s",
         session.session_id,

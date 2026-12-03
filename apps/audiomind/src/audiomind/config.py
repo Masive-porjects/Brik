@@ -202,6 +202,12 @@ class Settings(BaseSettings):
     # key stored on the session/job, so existing objects stay readable.
     object_key_secret: str = ""
 
+    # Retention (R1.20, Bloque 2 U4) runs in REPORT-ONLY mode. This flag is
+    # OFF in every environment (AUDIOMIND_RETENTION_DELETE_ENABLED) and, even
+    # when flipped, real deletion is not implemented: the code path refuses
+    # until the owner decides the deletion policy.
+    retention_delete_enabled: bool = False
+
     # INERT since R1.22k: no response is built from it. Session audio is only
     # served through presigned URLs (15 min at most) or authenticated API
     # routes, never through a permanent public bucket URL. Kept so existing

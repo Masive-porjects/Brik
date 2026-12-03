@@ -228,3 +228,19 @@ def _sessions_never_leave_tmp_path(
         session_backend_mod.FileSessionBackend(tmp_path / "sessions.json"),
     )
     yield
+
+@pytest.fixture(autouse=True)
+def _r2_ledger_never_leaves_tmp_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[None]:
+    """Keep every R2 ledger write and read inside this test's ``tmp_path``.
+
+    Writes that replace a stored key record the previous one as
+    ``superseded`` (Bloque 2 U4). Without this pin, any test that re-masters
+    or re-mixes would append to the developer's real ``uploads/`` ledger.
+    """
+    from audiomind.services import r2_ledger
+
+    path = tmp_path / r2_ledger.LEDGER_FILENAME
+    monkeypatch.setattr(r2_ledger, "ledger_path", lambda: path)
+    yield

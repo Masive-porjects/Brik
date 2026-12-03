@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,3 +119,80 @@ def read() -> list[dict[str, Any]]:
             raise LedgerError(f"R2 ledger {path} line {number} is not a ledger entry")
         entries.append(entry)
     return entries
+
+
+SUPERSEDED = "superseded"
+ORPHANED = "orphaned"
+
+
+def session_keys(session: Any) -> set[str]:
+    """Every R2 key ``session`` currently points at.
+
+    The same pointers retention reads (``services.retention``): the original,
+    the master, the mix and every per-preset master. Read by duck typing so
+    this module stays free of the session model.
+    """
+    keys: set[str] = set()
+    for field in ("original_r2_key", "master_r2_key", "mix_r2_key"):
+        value = getattr(session, field, None)
+        if isinstance(value, str) and value:
+            keys.add(value)
+    presets = getattr(session, "preset_masters", None) or {}
+    for entry in presets.values():
+        value = getattr(entry, "r2_key", None)
+        if isinstance(value, str) and value:
+            keys.add(value)
+    return keys
+
+
+def record_superseded(
+    session: Any,
+    previous: Iterable[str | None],
+    *,
+    replaced_by: str | None,
+    reason: str,
+) -> list[str]:
+    """Record each key in ``previous`` the session no longer points at.
+
+    Call it AFTER the write, with the keys the replaced pointers held BEFORE
+    it. A key still held by another pointer of the session (a second preset,
+    the master mirror) is not superseded: it is still in use. ``replaced_by``
+    is ``None`` when the pointer was dropped without a replacement (a reset,
+    a failed upload that clears the stale pointer).
+
+    Never raises: the write it describes already happened and the user's
+    request must not fail over bookkeeping. A failure is logged at WARNING
+    with the key redacted; returns the keys actually recorded.
+    """
+    recorded: list[str] = []
+    try:
+        still_held = session_keys(session)
+        session_id = getattr(session, "session_id", None)
+        seen: set[str] = set()
+        for key in previous:
+            if not key or key == replaced_by or key in still_held or key in seen:
+                continue
+            seen.add(key)
+            try:
+                record(
+                    SUPERSEDED,
+                    key,
+                    replaced_by=replaced_by,
+                    session_id=session_id,
+                    reason=reason,
+                )
+            except Exception as exc:  # noqa: BLE001 -- bookkeeping never fails a request
+                logger.warning(
+                    "Could not record superseded key %s for session %s (%s): %s",
+                    storage.redact_key(key),
+                    session_id,
+                    reason,
+                    type(exc).__name__,
+                )
+                continue
+            recorded.append(key)
+    except Exception as exc:  # noqa: BLE001 -- bookkeeping never fails a request
+        logger.warning(
+            "Could not record superseded keys (%s): %s", reason, type(exc).__name__
+        )
+    return recorded

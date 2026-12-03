@@ -34,7 +34,7 @@ from typing import Any
 
 from audiomind.config import settings
 from audiomind.processing.mix_engine import build_mix
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, r2_ledger, storage
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 
 logger = logging.getLogger(__name__)
@@ -282,7 +282,13 @@ def _record_mix_on_session(
         # send the resolver into a guaranteed 400 instead of falling back to R2.
         if local_path and Path(local_path).exists():
             session.mix_path = str(local_path)
+        previous = session.mix_r2_key
         session.mix_r2_key = r2_key
+        # The previous mix stays in the bucket; retention needs it on record
+        # (Bloque 2 U4). Never raises.
+        r2_ledger.record_superseded(
+            session, [previous], replaced_by=r2_key, reason="mix_replaced"
+        )
         session.mix_metadata = analysis.get("mix_metadata")
         session.mix_analysis = {**analysis, "mix_status": "completed"}
         session.mix_status = "completed"
