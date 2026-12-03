@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
 from audiomind.api.license import require_license
-from audiomind.api.upload import sessions
+from audiomind.api.session_access import OwnedSession
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
 
@@ -22,6 +22,7 @@ router = APIRouter()
 @router.post("/session/{session_id}/split")
 async def split_session(
     session_id: str,
+    session: OwnedSession,
     model: str = "htdemucs",
     _: object = Depends(require_license),
 ) -> dict[str, Any]:
@@ -34,9 +35,6 @@ async def split_session(
 
     Returns metadata about the separated stems.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
@@ -63,11 +61,8 @@ async def split_session(
 
 
 @router.get("/session/{session_id}/stems")
-async def list_stems(session_id: str) -> dict[str, Any]:
+async def list_stems(session_id: str, session: OwnedSession) -> dict[str, Any]:
     """List available stems for a session."""
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     stems_dir = settings.output_dir / session_id / "stems"
     if not stems_dir.exists():
@@ -92,7 +87,9 @@ async def list_stems(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/stems-manifest")
-async def stems_manifest(session_id: str) -> dict[str, Any]:
+async def stems_manifest(
+    session_id: str, session: OwnedSession
+) -> dict[str, Any]:
     """Manifest of available stems for a session.
 
     Returns exactly which stems (vocals, drums, bass, other) exist on disk
@@ -100,9 +97,6 @@ async def stems_manifest(session_id: str) -> dict[str, Any]:
     should consult this before attempting to load any stem, avoiding blind
     404s.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     stems_dir = settings.output_dir / session_id / "stems"
     available: dict[str, Any] = {}
@@ -131,7 +125,9 @@ async def stems_manifest(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/stem/{stem_name}")
-async def get_stem_audio(session_id: str, stem_name: str) -> FileResponse:
+async def get_stem_audio(
+    session_id: str, session: OwnedSession, stem_name: str
+) -> FileResponse:
     """Serve an individual stem WAV file."""
     if stem_name not in STEM_NAMES:
         raise HTTPException(
@@ -139,9 +135,6 @@ async def get_stem_audio(session_id: str, stem_name: str) -> FileResponse:
             detail=f"Unknown stem '{stem_name}'. Choose from: {', '.join(STEM_NAMES)}",
         )
 
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     stem_path = settings.output_dir / session_id / "stems" / f"{stem_name}.wav"
     if not stem_path.exists():

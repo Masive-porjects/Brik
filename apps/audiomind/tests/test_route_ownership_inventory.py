@@ -91,6 +91,10 @@ OWNED: dict[str, str] = {
     "GET /api/session/{session_id}/download/{format}": OWNED_SESSION,
     "POST /api/session/{session_id}/mix": OWNED_SESSION,
     "GET /api/session/{session_id}/audio/mix": OWNED_SESSION,
+    "POST /api/session/{session_id}/split": OWNED_SESSION,
+    "GET /api/session/{session_id}/stems": OWNED_SESSION,
+    "GET /api/session/{session_id}/stems-manifest": OWNED_SESSION,
+    "GET /api/session/{session_id}/stem/{stem_name}": OWNED_SESSION,
 }
 
 PUBLIC_ALLOWLIST: dict[str, str] = {
@@ -101,10 +105,6 @@ PUBLIC_ALLOWLIST: dict[str, str] = {
 }
 
 PENDING: dict[str, str] = {
-    "POST /api/session/{session_id}/split": "splitter",
-    "GET /api/session/{session_id}/stems": "splitter",
-    "GET /api/session/{session_id}/stems-manifest": "splitter",
-    "GET /api/session/{session_id}/stem/{stem_name}": "splitter",
     "POST /api/agent/chat": "agent",
     "POST /api/jobs/mix/{session_id}": "jobs",
     "POST /api/jobs/agent/{session_id}": "jobs",
