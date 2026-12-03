@@ -231,7 +231,10 @@ def upload_file(
         )
         head = client.head_object(Bucket=settings.r2_bucket, Key=key)
     except Exception as exc:
-        raise StorageError(f"R2 upload failed for {redact_key(key)}: {exc}") from exc
+        logger.debug("R2 upload of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(
+            f"R2 upload failed for {redact_key(key)}: {type(exc).__name__}"
+        ) from exc
 
     size = int(head.get("ContentLength", 0))
     if size <= 0:
@@ -263,7 +266,8 @@ def presigned_url(key: str, expires_in: int = MAX_PRESIGNED_READ_SECONDS) -> str
         )
         return url
     except Exception as exc:
-        raise StorageError(f"Could not presign {redact_key(key)}: {exc}") from exc
+        logger.debug("Presign of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(f"Could not presign {redact_key(key)}: {type(exc).__name__}") from exc
 
 
 def presigned_put_url(
@@ -297,7 +301,10 @@ def presigned_put_url(
         )
         return url
     except Exception as exc:
-        raise StorageError(f"Could not presign PUT for {redact_key(key)}: {exc}") from exc
+        logger.debug("Presign PUT of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(
+            f"Could not presign PUT for {redact_key(key)}: {type(exc).__name__}"
+        ) from exc
 
 
 def download_to(key: str, local_path: str) -> str:
@@ -306,8 +313,10 @@ def download_to(key: str, local_path: str) -> str:
     try:
         client.download_file(settings.r2_bucket, key, local_path)
     except Exception as exc:
-        logger.debug("R2 download of %s failed for key %s", redact_key(key), key)
-        raise StorageError(f"R2 download failed for {redact_key(key)}: {exc}") from exc
+        logger.debug("R2 download of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(
+            f"R2 download failed for {redact_key(key)}: {type(exc).__name__}"
+        ) from exc
     return local_path
 
 
@@ -374,7 +383,8 @@ def list_keys(prefix: str = "", *, page_size: int = 1000) -> list[str]:
     except StorageError:
         raise
     except Exception as exc:
-        raise StorageError(f"R2 listing failed: {type(exc).__name__}: {exc}") from exc
+        logger.debug("R2 listing failed: %s", exc)
+        raise StorageError(f"R2 listing failed: {type(exc).__name__}") from exc
 
 
 def exists(key: str) -> ExistsResult:

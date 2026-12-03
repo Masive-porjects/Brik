@@ -367,10 +367,12 @@ async def _persist_master_to_r2(
     )
     # Owner-scoped and unguessable (R1.22k); the stamped key is the only one
     # ever read back.
-    key = object_keys.session_object_key(
-        session.session_id, session.owner_id, session.is_demo, "masters", filename
-    )
     try:
+        # Inside the try: a missing key secret (fail-closed) must not break
+        # the "never raises" contract after the DSP already finished.
+        key = object_keys.session_object_key(
+            session.session_id, session.owner_id, session.is_demo, "masters", filename
+        )
         await asyncio.to_thread(
             storage.upload_file, str(source), key, content_type="audio/wav"
         )
@@ -378,10 +380,9 @@ async def _persist_master_to_r2(
         # Local pointers keep their values: the master is deliverable on THIS
         # container, and a redeploy may then lose it (an honest 404 later).
         logger.warning(
-            "Master %s for session %s was not persisted to R2 key %s: %s",
+            "Master %s for session %s was not persisted to R2: %s",
             source.name,
             session.session_id,
-            storage.redact_key(key),
             exc,
         )
         return None
@@ -497,8 +498,8 @@ async def _resolve_master_file(
             status_code=404,
             detail=(
                 f"The {label} of session {session.session_id} is not recoverable: "
-                f"its local file is missing and the R2 key {key!r} holds an empty "
-                "object. Re-run POST /session/{id}/process."
+                "its local file is missing and its stored copy is empty. "
+                "Re-run POST /session/{id}/process."
             ),
         )
 

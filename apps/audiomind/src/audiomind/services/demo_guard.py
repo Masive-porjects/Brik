@@ -269,10 +269,13 @@ def evict_owned_local_cache(
 
     Closes the R1.22b backlog item: runs ONLY when the session's original is
     confirmed in R2 (``original_r2_key`` set AND ``storage.exists`` answers
-    ``PRESENT``; ``ABSENT`` or ``UNKNOWN`` evicts nothing). Then each local
-    file is removed only if every pointer the session holds to it has a key
-    that R2 confirms: the original, ``mastered_path``, each preset master and
-    ``mix_path``. Stems, previews and references have no durable copy and stay.
+    ``PRESENT``; ``ABSENT`` or ``UNKNOWN`` evicts nothing), and then removes
+    ONLY the local original. The original is written once at upload, so its
+    key always names the same bytes. Masters, preset masters and the mix are
+    never evicted: their keys can be stale (a failed re-upload keeps the
+    previous key, a preset switch-back does not re-stamp ``master_r2_key``),
+    so "the key exists in R2" does not prove the local file is restorable
+    (review #3, findings 1-2). Stems, previews and references stay too.
 
     The in-memory entry stays (there is no reload-on-miss path, so removing it
     would make the session unreachable until a restart), and neither the
@@ -292,24 +295,15 @@ def evict_owned_local_cache(
     if not _confirmed(session.original_r2_key):
         return []
 
-    # Every pointer to a local file, with the key that can restore it.
-    pointers: list[tuple[str | None, str | None]] = [
-        (session.original_path, session.original_r2_key),
-        (session.mastered_path, session.master_r2_key),
-        (session.mix_path, session.mix_r2_key),
-    ]
-    pointers.extend(
-        (entry.output_path, entry.r2_key) for entry in session.preset_masters.values()
-    )
     restorable: dict[Path, bool] = {}
-    for path, key in pointers:
-        if not path:
-            continue
-        local = Path(path).resolve()
-        ok = restorable.get(local, True) and (
-            key == session.original_r2_key or _confirmed(key)
-        )
-        restorable[local] = ok
+    if session.original_path:
+        original = Path(session.original_path).resolve()
+        # A file the original shares with any other pointer stays: that
+        # pointer's own key may not restore it.
+        others = [session.mastered_path, session.mix_path]
+        others.extend(entry.output_path for entry in session.preset_masters.values())
+        shared = any(p and Path(p).resolve() == original for p in others)
+        restorable[original] = not shared
 
     removed: list[Path] = []
     for local, ok in restorable.items():

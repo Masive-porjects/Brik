@@ -121,24 +121,25 @@ async def _persist_album_master_to_r2(
     source = Path(path)
     if not source.exists():
         return
-    key = object_keys.session_object_key(
-        session.session_id,
-        session.owner_id,
-        session.is_demo,
-        "masters",
-        f"{session.session_id}_mastered.wav",
-    )
     try:
+        # Inside the try: a missing key secret (fail-closed) must not fail a
+        # finished album.
+        key = object_keys.session_object_key(
+            session.session_id,
+            session.owner_id,
+            session.is_demo,
+            "masters",
+            f"{session.session_id}_mastered.wav",
+        )
         # Off the event loop: a blocking PUT would stall the single worker.
         await asyncio.to_thread(
             storage.upload_file, str(source), key, content_type="audio/wav"
         )
     except Exception as exc:
         logger.warning(
-            "Album master %s for session %s was not persisted to R2 key %s: %s",
+            "Album master %s for session %s was not persisted to R2: %s",
             source.name,
             session.session_id,
-            storage.redact_key(key),
             exc,
         )
         return

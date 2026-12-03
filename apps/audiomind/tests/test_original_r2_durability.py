@@ -593,3 +593,108 @@ def test_album_route_rehydrates_the_original_after_a_restart(
     assert [s for s, _ in resolved] == [sid]
     assert Path(resolved[0][1].original_path or "").exists()
     assert r2.downloads == [stored_key]
+
+
+# ── Review #3 regressions ───────────────────────────────────────────────
+
+
+def test_eviction_never_removes_masters_or_mixes(
+    env: Path, r2: FakeR2, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #3 findings 1-2: a master or mix key can be stale (failed re-upload,
+    preset switch-back), so "the key exists in R2" does not prove the local
+    file is restorable. Only the original, written once, is evicted."""
+    from audiomind.models.audio import PresetMasterEntry
+
+    monkeypatch.setattr(settings, "session_ttl_minutes", 60)
+    resp = _upload(_wav_bytes(), AUTH)
+    sid = resp.json()["session_id"]
+    _wait_until_settled(sid)
+    session = sessions[sid]
+    original = Path(str(session.original_path))
+    stale = "scope/sid/uuid/masters/old_mastered.wav"
+    r2.objects[stale] = b"old master bytes"
+    files = {}
+    for name in ("current_master", "preset_a", "mix"):
+        path = env / "outputs" / f"{name}.wav"
+        path.write_bytes(b"only local copy")
+        files[name] = path
+    session.mastered_path = str(files["current_master"])
+    session.master_r2_key = stale
+    session.preset_masters["a"] = PresetMasterEntry(
+        preset_id="a", status="ready", output_path=str(files["preset_a"]), r2_key=stale
+    )
+    session.mix_path = str(files["mix"])
+    session.mix_r2_key = stale
+    _idle(sid)
+
+    demo_guard.prune_expired_sessions(now=100000)
+
+    assert not original.exists()
+    assert all(path.exists() for path in files.values())
+
+
+class _LeakyS3:
+    """boto3 error texts embed the bucket, the key and the local path."""
+
+    def __init__(self, key: str) -> None:
+        self.text = f"Failed to upload /app/outputs/x.wav to bucket/{key}: denied"
+
+    def upload_file(self, *_a: Any, **_k: Any) -> None:
+        raise RuntimeError(self.text)
+
+    def download_file(self, *_a: Any, **_k: Any) -> None:
+        raise RuntimeError(self.text)
+
+    def generate_presigned_url(self, *_a: Any, **_k: Any) -> str:
+        raise RuntimeError(self.text)
+
+
+def test_storage_errors_never_carry_the_full_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review #3 finding 3/5: StorageError text reaches job.error and WARNING logs."""
+    key = "0123456789abcdef0123456789abcdef/sid/uuid/mixes/mix.wav"
+    _configure_r2(monkeypatch, True)
+    monkeypatch.setattr(storage, "get_s3_client", lambda: _LeakyS3(key))
+    calls = (
+        lambda: storage.upload_file(__file__, key),
+        lambda: storage.download_to(key, "unused.wav"),
+        lambda: storage.presigned_url(key),
+    )
+    for call in calls:
+        with pytest.raises(StorageError) as caught:
+            call()
+        assert key not in str(caught.value)
+        assert "bucket/" not in str(caught.value)
+
+
+def test_empty_master_object_404_does_not_name_the_key(env: Path, r2: FakeR2) -> None:
+    """Review #3 finding 4."""
+    from fastapi import HTTPException
+
+    key = "0123456789abcdef0123456789abcdef/s1/uuid/masters/s1_mastered.wav"
+    r2.objects[key] = b""
+    session = SessionData(session_id="s1", owner_id=DEV_USER_ID, master_r2_key=key)
+
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(mastering._resolve_master_file(session, None, missing_detail="none"))
+
+    assert caught.value.status_code == 404
+    assert key not in str(caught.value.detail)
+
+
+def test_master_persistence_never_raises_without_the_key_secret(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review #3 finding 10: the documented "never raises" contract holds when
+    R2 is configured but AUDIOMIND_OBJECT_KEY_SECRET is missing."""
+    from audiomind.api import batch
+
+    _configure_r2(monkeypatch, True)
+    monkeypatch.setattr(settings, "object_key_secret", "")
+    master = env / "outputs" / "m.wav"
+    master.write_bytes(b"master")
+    session = SessionData(session_id="s1", owner_id=DEV_USER_ID)
+
+    assert asyncio.run(mastering._persist_master_to_r2(session, master)) is None
+    asyncio.run(batch._persist_album_master_to_r2(session, master))
+    assert session.master_r2_key is None
