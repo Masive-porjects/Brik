@@ -30,14 +30,36 @@ import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from audiomind.config import settings
 from audiomind.processing.mix_engine import build_mix
-from audiomind.services import demo_guard, object_keys, r2_ledger, storage
+from audiomind.services import (
+    demo_guard,
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+)
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
+from audiomind.services.session_fencing import FenceToken
 
 logger = logging.getLogger(__name__)
+
+#: Session fence captured at submit time, per job id, handed to the runner
+#: (Bloque 2b). A reset or delete between submit and the end of the run then
+#: keeps the mix from being published onto the session. Popped by the runner.
+_submit_fences: dict[str, FenceToken] = {}
+_submit_fences_lock = threading.Lock()
+
+
+def _session_fence(session_id: str) -> FenceToken | None:
+    """Snapshot the session's fence now; ``None`` when it is not in memory."""
+    from audiomind.api.upload import sessions
+
+    session = sessions.get(session_id)
+    return session_fencing.snapshot(session) if session is not None else None
 
 #: One heartbeat thread per running job would be wasteful; a single daemon
 #: per process keeps every job's lease fresh while the DSP is in flight.
@@ -92,6 +114,10 @@ def submit_mix_job(
     """
     store = get_job_store()
     record = store.create("mix", session_id=session_id)
+    token = _session_fence(session_id)
+    if token is not None:
+        with _submit_fences_lock:
+            _submit_fences[record.job_id] = token
     logger.info("Mix job %s queued for session %s", record.job_id, session_id)
     return record
 
@@ -105,6 +131,12 @@ def run_mix_job(job_id: str, session_id: str, options: MixJobOptions) -> None:
     """
     store = get_job_store()
     stop = threading.Event()
+    # The fence from submit time; a job run without a submit (tests, a retry)
+    # fences from now on.
+    with _submit_fences_lock:
+        token = _submit_fences.pop(job_id, None)
+    if token is None:
+        token = _session_fence(session_id)
     store.update(job_id, progress=_RUNNING_PROGRESS, stage="split")
     heartbeat = threading.Thread(
         target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
@@ -124,7 +156,9 @@ def run_mix_job(job_id: str, session_id: str, options: MixJobOptions) -> None:
             logger.warning("Progress update failed for job %s", job_id)
 
     try:
-        _delivered = _execute(job_id, session_id, options, progress_cb=_progress)
+        _delivered = _execute(
+            job_id, session_id, options, progress_cb=_progress, token=token
+        )
         store.update(
             job_id,
             status=JobStatus.COMPLETED,
@@ -134,7 +168,7 @@ def run_mix_job(job_id: str, session_id: str, options: MixJobOptions) -> None:
         logger.info("Mix job %s completed", job_id)
     except Exception as exc:
         logger.exception("Mix job %s failed", job_id)
-        _mark_mix_failed(session_id)
+        _mark_mix_failed(session_id, token=token)
         store.update(
             job_id,
             status=JobStatus.ERROR,
@@ -161,6 +195,7 @@ def _execute(
     options: MixJobOptions,
     *,
     progress_cb: Callable[[float, str], None] | None = None,
+    token: FenceToken | None = None,
 ) -> dict[str, Any]:
     """Run the DSP chain on the gated pool, then upload the result.
 
@@ -205,6 +240,7 @@ def _execute(
         local_path=result.get("mix_path"),
         r2_key=delivered["r2_key"],
         analysis=delivered["analysis"],
+        token=token,
     )
     return delivered
 
@@ -250,6 +286,7 @@ def _record_mix_on_session(
     local_path: str | None,
     r2_key: str,
     analysis: dict[str, Any],
+    token: FenceToken | None = None,
 ) -> None:
     """Publish the delivered mix onto the session so mastering can consume it.
 
@@ -266,6 +303,12 @@ def _record_mix_on_session(
     Never raises: the audio is already in R2 by the time this runs, so failing
     the job over session bookkeeping would throw away a finished mix. The key
     is in the job payload regardless, so the client can still fetch it.
+
+    Fencing (Bloque 2b): ``token`` is the job's session fence. After a reset,
+    a delete, or for a session of another owner behind the same id, nothing
+    is written: the mix stays in the job payload only, and its key is
+    recorded in the ledger as superseded (``stale_fence``) so retention sees
+    an object no session points at. ``None`` is the unfenced legacy caller.
     """
     try:
         from audiomind.api.upload import sessions
@@ -276,22 +319,43 @@ def _record_mix_on_session(
             logger.warning(
                 "Mix for session %s was delivered but the session is gone", session_id
             )
+            if token is not None:
+                r2_ledger.record_superseded(
+                    SimpleNamespace(session_id=session_id),
+                    [r2_key],
+                    replaced_by=None,
+                    reason="stale_fence",
+                )
             return
         # Only record a local pointer that actually resolves. The container can
         # be replaced between the upload and this write, and a dead path would
         # send the resolver into a guaranteed 400 instead of falling back to R2.
-        if local_path and Path(local_path).exists():
-            session.mix_path = str(local_path)
-        previous = session.mix_r2_key
-        session.mix_r2_key = r2_key
+        local_ok = bool(local_path and Path(local_path).exists())
+        with session_fencing.hold(token, session) as fence:
+            previous = session.mix_r2_key
+            if fence.entry:
+                if local_ok:
+                    session.mix_path = str(local_path)
+                session.mix_r2_key = r2_key
+                session.mix_metadata = analysis.get("mix_metadata")
+                session.mix_analysis = {**analysis, "mix_status": "completed"}
+                session.mix_status = "completed"
+        if not fence.entry:
+            logger.info(
+                "Session %s moved on (reset, delete or another owner): the "
+                "delivered mix %s was not published",
+                session_id,
+                storage.redact_key(r2_key),
+            )
+            r2_ledger.record_superseded(
+                session, [r2_key], replaced_by=None, reason="stale_fence"
+            )
+            return
         # The previous mix stays in the bucket; retention needs it on record
         # (Bloque 2 U4). Never raises.
         r2_ledger.record_superseded(
             session, [previous], replaced_by=r2_key, reason="mix_replaced"
         )
-        session.mix_metadata = analysis.get("mix_metadata")
-        session.mix_analysis = {**analysis, "mix_status": "completed"}
-        session.mix_status = "completed"
         demo_guard.touch(session_id)
         save_sessions(sessions)
         logger.info(
@@ -308,14 +372,15 @@ def _record_mix_on_session(
         )
 
 
-def _mark_mix_failed(session_id: str) -> None:
+def _mark_mix_failed(session_id: str, *, token: FenceToken | None = None) -> None:
     """Record a failed mix on the session so the client gate stops waiting.
 
     ``mix_path`` / ``mix_analysis`` / ``mix_r2_key`` are intentionally left
     alone: they describe the last DELIVERED mix, which stays downloadable after
     a failed re-mix. Same contract as the sync endpoint's failure branch.
 
-    Never raises -- it runs inside the job's own ``except``.
+    Never raises -- it runs inside the job's own ``except``. A job fenced off
+    by a reset or delete (``token``) leaves the session alone.
     """
     try:
         from audiomind.api.upload import sessions
@@ -324,8 +389,11 @@ def _mark_mix_failed(session_id: str) -> None:
         session = sessions.get(session_id)
         if session is None:
             return
-        session.mix_status = "failed"
-        save_sessions(sessions)
+        with session_fencing.hold(token, session) as fence:
+            if fence.entry:
+                session.mix_status = "failed"
+        if fence.entry:
+            save_sessions(sessions)
     except Exception:
         logger.exception(
             "Could not mark the mix failed on session %s", session_id

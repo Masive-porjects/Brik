@@ -28,9 +28,10 @@ from pathlib import Path
 from typing import Any
 
 from audiomind.config import settings
+from audiomind.services import session_fencing
 
 _lock = threading.Lock()
-_flights: dict[tuple[str, str], Future[None]] = {}
+_flights: dict[tuple[str, str], Future[Any]] = {}
 
 # Heavy-DSP execution counter: incremented ONLY where the real pipeline
 # runs (mastering._run_preset_job). Cache hits, pre-built copies, and
@@ -66,8 +67,8 @@ class DemoDurationError(Exception):
 
 
 def get_or_create_flight(
-    session_id: str, preset_id: str, job_fn: Callable[[], None]
-) -> Future[None]:
+    session_id: str, preset_id: str, job_fn: Callable[[], Any]
+) -> Future[Any]:
     """Return the in-flight Future for (session, preset), creating it once.
 
     The map is read AND written under ``_lock``, so concurrent ``/process``
@@ -75,7 +76,8 @@ def get_or_create_flight(
     is removed in the Future's done callback.
 
     ``job_fn`` is submitted to ``DSP_THREAD_POOL`` only when no Future
-    exists yet.
+    exists yet. Its return value is the Future's result, shared by every
+    caller that joined the flight.
     """
     with _lock:
         existing = _flights.get((session_id, preset_id))
@@ -254,6 +256,9 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
             continue  # owned: memory and durable row always stay
         _remove_session_files(session_id, _prerender_cache)
         sessions.pop(session_id, None)
+        # A render still in flight for this session must never publish into
+        # it (or into a later session behind the same id).
+        session_fencing.forget(session_id)
         _activity.pop(session_id, None)
         mark_deleted(session_id)
         pruned.append(session_id)

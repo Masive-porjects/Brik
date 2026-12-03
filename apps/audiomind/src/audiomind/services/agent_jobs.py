@@ -45,11 +45,26 @@ from audiomind.processing.agentic_loop import (
     DecisionRecord,
     ToolResult,
 )
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, session_fencing, storage
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 from audiomind.services.narrative import build_narrative
+from audiomind.services.session_fencing import FenceToken
 
 logger = logging.getLogger(__name__)
+
+#: Session fence captured when an agent job is submitted, per job id
+#: (Bloque 2b): a reset or delete before the run ends keeps the treatment
+#: and the change report off the session. Popped by the runner.
+_submit_fences: dict[str, FenceToken] = {}
+_submit_fences_lock = threading.Lock()
+
+
+def _session_fence(session_id: str) -> FenceToken | None:
+    """Snapshot the session's fence now; ``None`` when it is not in memory."""
+    from audiomind.api.upload import sessions
+
+    session = sessions.get(session_id)
+    return session_fencing.snapshot(session) if session is not None else None
 
 #: Progress while the loop runs. Not a guess at a percentage: the run is
 #: genuinely not finished, so it reports nothing accomplished.
@@ -90,6 +105,10 @@ def submit_agent_job(session_id: str, *, prompt: str | None = None) -> JobRecord
     """
     store = get_job_store()
     record = store.create("agent", session_id=session_id, meta={"prompt": prompt})
+    token = _session_fence(session_id)
+    if token is not None:
+        with _submit_fences_lock:
+            _submit_fences[record.job_id] = token
     logger.info("Agent job %s queued for session %s", record.job_id, session_id)
     return record
 
@@ -393,6 +412,10 @@ def run_agent_job(
     """
     store = get_job_store()
     stop = threading.Event()
+    with _submit_fences_lock:
+        token = _submit_fences.pop(job_id, None)
+    if token is None:
+        token = _session_fence(session_id)
     store.update(job_id, progress=_RUNNING_PROGRESS, stage=_RUNNING_STAGE)
     heartbeat = threading.Thread(
         target=_heartbeat_loop, args=(store, job_id, stop), daemon=True
@@ -411,9 +434,9 @@ def run_agent_job(
             transport=transport,
             on_stems_completed=publish_stems,
         )
-        _remember_treatment(state)
+        _remember_treatment(state, token=token)
         result = build_agent_result(state, _deliver(state))
-        result["change_report"] = _change_report_block(state)
+        result["change_report"] = _change_report_block(state, token=token)
         store.update(
             job_id,
             status=JobStatus.COMPLETED,
@@ -618,7 +641,7 @@ def _active_master_metrics(state: AgentState) -> dict[str, Any] | None:
     return _master_metrics(master_runs[-1].payload) if master_runs else None
 
 
-def _remember_treatment(state: AgentState) -> None:
+def _remember_treatment(state: AgentState, *, token: FenceToken | None = None) -> None:
     """Persist the treatment so the next run continues instead of restarting.
 
     A second pass of the same session is a NEW job: ``_execute`` builds a fresh
@@ -629,6 +652,9 @@ def _remember_treatment(state: AgentState) -> None:
     Best-effort by contract, like ``_deliver``: the audio is already rendered and
     the metrics already computed, so a persistence hiccup must not fail a
     finished run. The failure is logged and the run still reports completed.
+
+    Fencing (Bloque 2b): a session reset or deleted since ``token`` (or of
+    another owner behind the same id) is left alone.
     """
     from audiomind.api.upload import sessions
     from audiomind.session_store import save_sessions
@@ -641,12 +667,21 @@ def _remember_treatment(state: AgentState) -> None:
         # La sesión guarda SU copia: el loop conserva la suya y una mutación
         # futura de ``state.intent`` no puede reescribir en silencio lo que ya
         # quedó persistido como punto de partida del próximo barrido.
-        session.agent_intent = state.intent.model_copy(deep=True)
+        intent = state.intent.model_copy(deep=True)
         # A run that never mastered keeps the previous measurements: the last
         # master that actually happened is still the last one that happened.
         metrics = _active_master_metrics(state)
-        if metrics is not None:
-            session.agent_master_metrics = metrics
+        with session_fencing.hold(token, session) as fence:
+            if fence.entry:
+                session.agent_intent = intent
+                if metrics is not None:
+                    session.agent_master_metrics = metrics
+        if not fence.entry:
+            logger.info(
+                "Session %s moved on: the agent treatment was not published",
+                state.session_id,
+            )
+            return
         save_sessions(sessions)
     except Exception as exc:  # noqa: BLE001 — never fail a finished run here
         logger.warning(
@@ -720,7 +755,9 @@ def _upload(
     }
 
 
-def _change_report_block(state: AgentState) -> dict[str, Any]:
+def _change_report_block(
+    state: AgentState, *, token: FenceToken | None = None
+) -> dict[str, Any]:
     """Compute, publish and mirror the before/after change report (S6).
 
     The job's completion never depends on the report: measurement and the
@@ -766,8 +803,13 @@ def _change_report_block(state: AgentState) -> dict[str, Any]:
 
     if session is not None:
         try:
-            session.change_report = payload
-            save_sessions(runtime_sessions)
+            # Fenced like the treatment: a reset or delete since the job's
+            # token keeps the mirror off the session.
+            with session_fencing.hold(token, session) as fence:
+                if fence.entry:
+                    session.change_report = payload
+            if fence.entry:
+                save_sessions(runtime_sessions)
         except Exception:  # noqa: BLE001 -- the mirror is best-effort
             logger.warning(
                 "Agent job %s: the session mirror of the change report failed",

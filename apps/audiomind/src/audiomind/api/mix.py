@@ -33,7 +33,14 @@ from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
 from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
-from audiomind.services import demo_guard, object_keys, r2_ledger, storage
+from audiomind.services import (
+    demo_guard,
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+)
+from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
 logger = logging.getLogger(__name__)
@@ -129,7 +136,9 @@ class MixRequest(BaseModel):
         return value
 
 
-async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
+async def _persist_mix_to_r2(
+    session: SessionData, mix_path: str, *, token: FenceToken | None = None
+) -> str | None:
     """Store a delivered synchronous mix in R2 and point ``mix_r2_key`` at it.
 
     Best-effort, the same policy as the master twin
@@ -141,9 +150,13 @@ async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
 
     The key comes from ``object_keys`` (owner-scoped, unguessable) and is the
     only one read back (``_hydrate_mix_from_r2``).
+
+    Fencing (Bloque 2b): every pointer write is checked against ``token``
+    after the upload. A reset or delete since the token leaves the session
+    alone and records the uploaded key as superseded (``stale_fence``).
+    ``None`` is the unfenced legacy caller.
     """
     key: str | None = None
-    previous = session.mix_r2_key
     try:
         key = object_keys.session_object_key(
             session.session_id,
@@ -162,13 +175,29 @@ async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
             storage.redact_key(key),
             type(exc).__name__,
         )
-        session.mix_r2_key = None
+        with session_fencing.hold(token, session) as fence:
+            previous = session.mix_r2_key if fence.entry else None
+            if fence.entry:
+                session.mix_r2_key = None
         # The stale mix stays in the bucket with nothing pointing at it.
         r2_ledger.record_superseded(
             session, [previous], replaced_by=None, reason="mix_upload_failed"
         )
         return None
-    session.mix_r2_key = key
+    with session_fencing.hold(token, session) as fence:
+        previous = session.mix_r2_key
+        if fence.entry:
+            session.mix_r2_key = key
+    if not fence.entry:
+        logger.info(
+            "Session %s moved on: the mix upload %s was not published",
+            session.session_id,
+            storage.redact_key(key),
+        )
+        r2_ledger.record_superseded(
+            session, [key], replaced_by=None, reason="stale_fence"
+        )
+        return None
     r2_ledger.record_superseded(
         session, [previous], replaced_by=key, reason="mix_replaced"
     )
@@ -265,6 +294,10 @@ async def mix_session(
     # guards above are request rejections — they leave the state untouched.
     session.mix_status = "processing"
     save_sessions(sessions)
+    # Fencing (Bloque 2b): a reset or delete while the mix renders keeps its
+    # result off the session. The request still answers with the rendered
+    # mix (200); only the session state is left alone.
+    token = session_fencing.snapshot(session)
 
     try:
         result = await asyncio.get_running_loop().run_in_executor(
@@ -274,8 +307,11 @@ async def mix_session(
         # The mix failed: the live state must say so (the previous
         # ``mix_path`` / ``mix_analysis``, if any, stay untouched — they
         # describe the last SUCCESSFUL mix and remain downloadable).
-        session.mix_status = "failed"
-        save_sessions(sessions)
+        with session_fencing.hold(token, session) as fence:
+            if fence.entry:
+                session.mix_status = "failed"
+        if fence.entry:
+            save_sessions(sessions)
         raise HTTPException(status_code=500, detail=f"Mix failed: {str(e)}") from e
 
     # The session payload mirrors the header: analysis + full-mix fields +
@@ -288,13 +324,21 @@ async def mix_session(
         "mix_status": "completed",
     }
     # Persist mix_metadata for adaptive mastering (Mix→Master handshake)
-    session.mix_metadata = result.get("mix_metadata")
-    session.mix_path = result["mix_path"]
-    session.mix_analysis = payload
-    session.mix_status = "completed"
-    await _persist_mix_to_r2(session, str(result["mix_path"]))
-    demo_guard.touch(session_id)
-    save_sessions(sessions)
+    with session_fencing.hold(token, session) as fence:
+        if fence.entry:
+            session.mix_metadata = result.get("mix_metadata")
+            session.mix_path = result["mix_path"]
+            session.mix_analysis = payload
+            session.mix_status = "completed"
+    if fence.entry:
+        await _persist_mix_to_r2(session, str(result["mix_path"]), token=token)
+        demo_guard.touch(session_id)
+        save_sessions(sessions)
+    else:
+        logger.info(
+            "Session %s moved on while its mix rendered: the mix was not published",
+            session_id,
+        )
 
     return FileResponse(
         result["mix_path"],

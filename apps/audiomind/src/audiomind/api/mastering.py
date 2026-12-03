@@ -43,7 +43,14 @@ from audiomind.models.audio import (
 # low-memory deployments (Railway 1GB) — see OOM/timeout mitigation.
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.processing.validation import validate_master
-from audiomind.services import demo_guard, object_keys, r2_ledger, storage
+from audiomind.services import (
+    demo_guard,
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+)
+from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
 
@@ -321,11 +328,38 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
     return str(target)
 
 
+def _publish_active(
+    session: SessionData, token: FenceToken | None, **fields: Any
+) -> bool:
+    """Set ACTIVE-master fields only while ``token`` still owns the session.
+
+    The check and every assignment happen under the fence lock with no
+    ``await`` in between, so a reset or a newer master request cannot land
+    in the middle. Returns whether the fields were published.
+    """
+    with session_fencing.hold(token, session) as verdict:
+        if not verdict.active:
+            return False
+        for name, value in fields.items():
+            setattr(session, name, value)
+        return True
+
+
+def _log_fenced(what: str, session: SessionData) -> None:
+    logger.info(
+        "Session %s moved on (reset, delete or a newer master request): "
+        "the %s was not published",
+        session.session_id,
+        what,
+    )
+
+
 async def _persist_master_to_r2(
     session: SessionData,
     path: str | Path | None,
     *,
     preset_id: str | None = None,
+    token: FenceToken | None = None,
 ) -> str | None:
     """Upload a mastered WAV to R2 and record the durable key on the session.
 
@@ -350,6 +384,18 @@ async def _persist_master_to_r2(
 
     The PUT runs on a worker thread. Sites 2/3/5 are async and a blocking
     upload would stall the single event-loop worker of the container.
+
+    Fencing (Bloque 2b): ``token`` is the publisher's fence, checked AFTER the
+    upload, right before the stamp. ``master_r2_key`` needs the active fence
+    (no reset/delete and no newer master request since the token); the preset
+    entry's ``r2_key`` only needs the entry fence. A key nothing may point at
+    is recorded in the ledger as superseded (``stale_fence``). ``None`` is the
+    unfenced legacy caller.
+
+    A FAILED upload clears the pointers it would have stamped (same fences):
+    the old key names the PREVIOUS bytes, and re-hydrating it after a restart
+    would silently serve the wrong master (review #3). The old key is recorded
+    as superseded (``upload_failed``), mirroring ``api/mix.py``.
     """
     if not path:
         return None
@@ -385,17 +431,22 @@ async def _persist_master_to_r2(
             session.session_id,
             exc,
         )
+        cleared = _stamp_master_keys(session, None, preset_id=preset_id, token=token)
+        if cleared and any(cleared):
+            r2_ledger.record_superseded(
+                session, cleared, replaced_by=None, reason="upload_failed"
+            )
+            save_sessions(sessions)
         return None
 
-    previous: list[str | None] = [session.master_r2_key]
-    if preset_id:
-        # Only stamp an entry that already exists: inventing a pending one
-        # would advertise a master the client never received.
-        entry = session.preset_masters.get(preset_id)
-        if entry is not None:
-            previous.append(entry.r2_key)
-            entry.r2_key = key
-    session.master_r2_key = key
+    previous = _stamp_master_keys(session, key, preset_id=preset_id, token=token)
+    if previous is None:
+        _log_fenced("master upload", session)
+        # Nothing points at the uploaded object: retention must see it.
+        r2_ledger.record_superseded(
+            session, [key], replaced_by=None, reason="stale_fence"
+        )
+        return None
     # The replaced objects stay in the bucket; retention needs them on record
     # (Bloque 2 U4). Never raises.
     r2_ledger.record_superseded(
@@ -404,6 +455,37 @@ async def _persist_master_to_r2(
     save_sessions(sessions)
     logger.info("Master for session %s persisted to R2 key %s", session.session_id, storage.redact_key(key))
     return key
+
+
+def _stamp_master_keys(
+    session: SessionData,
+    key: str | None,
+    *,
+    preset_id: str | None,
+    token: FenceToken | None,
+) -> list[str | None] | None:
+    """Point the master pointers at ``key`` (``None`` clears them), fenced.
+
+    ``master_r2_key`` needs the ACTIVE fence; the ``preset_id`` entry (only an
+    entry that already exists: inventing a pending one would advertise a
+    master the client never received) needs the entry fence. Returns the keys
+    the stamped pointers held before, or ``None`` when the fence let nothing
+    through. Never awaits.
+    """
+    previous: list[str | None] = []
+    stamped = False
+    with session_fencing.hold(token, session) as verdict:
+        if preset_id and verdict.entry:
+            entry = session.preset_masters.get(preset_id)
+            if entry is not None:
+                previous.append(entry.r2_key)
+                entry.r2_key = key
+                stamped = True
+        if verdict.active:
+            previous.append(session.master_r2_key)
+            session.master_r2_key = key
+            stamped = True
+    return previous if stamped else None
 
 
 def _master_hydration_target(session: SessionData, preset_id: str | None) -> Path:
@@ -764,6 +846,21 @@ def _retry_once_on_lufs_miss(
     return result, False
 
 
+class _PresetRender(NamedTuple):
+    """What one preset render produced, shared by every caller of the flight.
+
+    The DSP thread fills the preset ENTRY itself (entry fence); the ACTIVE
+    pointers are published by each awaiting request with its own token, so
+    only the newest master request of the session makes it the active one.
+    """
+
+    output_path: str
+    master_result: MasterResultMetrics
+    validation: ValidationReport | None
+    mastering_report: MasteringReport
+    params: MasteringParameters
+
+
 async def _process_preset_on_demand(
     session: SessionData,
     session_id: str,
@@ -771,6 +868,7 @@ async def _process_preset_on_demand(
     preset_id: str,
     master_input: MasterInput,
     analysis: AnalysisResult | None,
+    token: FenceToken | None = None,
 ) -> SessionData:
     """Run (or join) the single-flighted heavy DSP job for one preset.
 
@@ -781,7 +879,9 @@ async def _process_preset_on_demand(
     * CASE 2 — preset already completed with an existing file: return the
       session state for that preset. NO DSP. Only valid for the ORIGINAL
       source: that cache holds masters of the uploaded track, so a mix
-      master always runs the engine (see ``master_input``).
+      master always runs the engine (see ``master_input``). The switch-back
+      re-stamps ``master_r2_key`` from the entry's own key, so the durable
+      pointer always names the bytes ``mastered_path`` serves.
     * CASE 3 — flight in progress for (session, preset): await the SAME
       Future; never a second heavy pipeline.
     * CASE 4 — flight in progress for a DIFFERENT preset: the new job
@@ -789,9 +889,14 @@ async def _process_preset_on_demand(
       (``max_concurrent_dsp=1`` serializes). The HTTP call may wait —
       that is documented demo behavior, never a 500.
 
+    Fencing (Bloque 2b): ``token`` is this request's active fence. When the
+    session moved on while the job ran (a reset, a delete, a newer master
+    request), the request still answers 200 with the CURRENT session, but
+    publishes nothing: the newer state wins.
+
     Errors keep the legacy mapping: ``InputQcError`` → 422 (the session
     keeps its current state); anything else → 500 with the session marked
-    ERROR.
+    ERROR (only while this request still owns the session).
     """
     # CASE 2 — already-mastered preset with a file on disk: serve it.
     entry = session.preset_masters.get(preset_id)
@@ -802,21 +907,37 @@ async def _process_preset_on_demand(
         and entry.output_path
         and Path(entry.output_path).exists()
     ):
-        session.mastered_path = entry.output_path
-        session.master_result = entry.master_result
-        session.validation = entry.validation
-        session.status = ProcessingStatus.COMPLETED
-        session.progress = 1.0
-        session.error = None
+        previous_key = session.master_r2_key
+        switched = _publish_active(
+            session,
+            token,
+            mastered_path=entry.output_path,
+            master_result=entry.master_result,
+            validation=entry.validation,
+            # The durable pointer follows the local one: the entry's key (or
+            # none) names exactly these bytes; the previous key does not.
+            master_r2_key=entry.r2_key,
+            status=ProcessingStatus.COMPLETED,
+            progress=1.0,
+            error=None,
+        )
+        if switched:
+            r2_ledger.record_superseded(
+                session, [previous_key], replaced_by=entry.r2_key, reason="master_switched"
+            )
+            if previous_key != entry.r2_key:
+                save_sessions(sessions)
+        else:
+            _log_fenced("preset switch", session)
         return session
 
     output_path = (
         settings.output_dir / f"{session_id}_{preset_id}_mastered.wav"
     ).resolve()
 
-    def _job() -> None:
+    def _job() -> _PresetRender:
         with demo_guard.gate():
-            _run_preset_job(
+            return _run_preset_job(
                 session=session,
                 session_id=session_id,
                 params=params,
@@ -824,12 +945,16 @@ async def _process_preset_on_demand(
                 output_path=output_path,
                 master_input=master_input,
                 analysis=analysis,
+                token=token,
             )
 
+    _publish_active(
+        session, token, status=ProcessingStatus.PROCESSING, progress=0.0
+    )
     # CASE 1 / CASE 3 — create or join the shared flight future.
     future = demo_guard.get_or_create_flight(session_id, preset_id, _job)
     try:
-        await asyncio.wrap_future(future)
+        render: _PresetRender = await asyncio.wrap_future(future)
     except Exception as e:
         from audiomind.processing.engine import InputQcError
 
@@ -837,18 +962,72 @@ async def _process_preset_on_demand(
             # Request rejection, not a processing failure: the session
             # keeps its current state (mirrors the legacy path).
             raise HTTPException(status_code=422, detail=str(e)) from e
-        session.status = ProcessingStatus.ERROR
-        session.error = f"Processing failed: {str(e)}"
-        raise HTTPException(status_code=500, detail=session.error) from e
+        detail = f"Processing failed: {str(e)}"
+        _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+        raise HTTPException(status_code=500, detail=detail) from e
+
+    published = _publish_preset_render(session, preset_id, render, token)
+    if not published:
+        _log_fenced(f"preset '{preset_id}' master", session)
+    save_sessions(sessions)
 
     # The job ran in a worker thread, so the durable R2 pointer is written
-    # here, from async context. The preset entry and ``mastered_path`` share
-    # one file here, so this single call stamps BOTH keys from ONE upload.
-    if session.preset_masters.get(preset_id) is not None:
-        entry_path = session.preset_masters[preset_id].output_path
-        if entry_path and session.mastered_path == entry_path:
-            await _persist_master_to_r2(session, entry_path, preset_id=preset_id)
+    # here, from async context. When this request published the render, the
+    # preset entry and ``mastered_path`` share one file, so this single call
+    # stamps BOTH keys from ONE upload. A request superseded by a newer master
+    # request still makes its finished preset entry durable (entry fence); a
+    # reset or delete stops it here, before any upload.
+    current = session.preset_masters.get(preset_id)
+    if current is not None and current.output_path == render.output_path:
+        if token is None or session_fencing.may_publish_entry(token, session):
+            await _persist_master_to_r2(
+                session, render.output_path, preset_id=preset_id, token=token
+            )
     return session
+
+
+def _publish_preset_render(
+    session: SessionData,
+    preset_id: str,
+    render: _PresetRender,
+    token: FenceToken | None,
+) -> bool:
+    """Make ``render`` the active master if ``token`` still owns the session.
+
+    The entry is (re)filled too: a request that joined a flight started
+    before a reset still owns the session, but the job's own entry write was
+    fenced off by that reset. Never awaits.
+    """
+    with session_fencing.hold(token, session) as verdict:
+        if not verdict.active:
+            return False
+        entry = session.preset_masters.get(preset_id)
+        if (
+            entry is None
+            or entry.status != "completed"
+            or entry.output_path != render.output_path
+        ):
+            session.preset_masters[preset_id] = PresetMasterEntry(
+                preset_id=preset_id,
+                output_path=render.output_path,
+                master_result=render.master_result,
+                validation=render.validation,
+                status="completed",
+                progress=1.0,
+                created_at=time.time(),
+            )
+        # Legacy pointers stay in sync so existing consumers keep working:
+        # mastered_path is the "last processed / currently selected
+        # available master" pointer.
+        session.mastered_path = render.output_path
+        session.master_result = render.master_result
+        session.validation = render.validation
+        session.mastering_report = render.mastering_report
+        session.parameters = render.params
+        session.status = ProcessingStatus.COMPLETED
+        session.progress = 1.0
+        session.error = None
+        return True
 
 
 def _run_preset_job(
@@ -859,7 +1038,8 @@ def _run_preset_job(
     output_path: Path,
     master_input: MasterInput,
     analysis: AnalysisResult | None,
-) -> None:
+    token: FenceToken | None = None,
+) -> _PresetRender:
     """Heavy DSP + bookkeeping for one preset (runs in a gated pool thread).
 
     Analysis is produced here when the upload-time background analysis is
@@ -867,6 +1047,11 @@ def _run_preset_job(
     defaults, mirroring the legacy /process path). ``master_input`` decides
     WHICH file is read and analyzed, so the preset master is always a
     master of the selected source.
+
+    Only the preset ENTRY is written here, under the entry fence of the
+    request that started the flight (a reset or delete since then fences it
+    off). The active pointers are published by the awaiting requests
+    (:func:`_publish_preset_render`), each with its own token.
     """
     # Meter: this is the ONLY place the heavy pipeline runs, so the count
     # is the authoritative "DSP executions" evidence for demo validation.
@@ -883,18 +1068,24 @@ def _run_preset_job(
         except Exception:
             pass  # analysis is optional; the engine handles None safely
 
-    entry = session.preset_masters.setdefault(
-        preset_id, PresetMasterEntry(preset_id=preset_id)
-    )
-    entry.status = "processing"
-    entry.progress = 0.0
-    entry.error = None
-    session.status = ProcessingStatus.PROCESSING
-    session.progress = 0.0
+    with session_fencing.hold(token, session) as verdict:
+        if verdict.entry:
+            entry = session.preset_masters.setdefault(
+                preset_id, PresetMasterEntry(preset_id=preset_id)
+            )
+            entry.status = "processing"
+            entry.progress = 0.0
+            entry.error = None
 
     def update_progress(pct: float) -> None:
-        session.progress = max(0.0, min(1.0, pct))
-        entry.progress = max(0.0, min(1.0, pct))
+        value = max(0.0, min(1.0, pct))
+        with session_fencing.hold(token, session) as verdict:
+            if not verdict.entry:
+                return
+            session.progress = value
+            current = session.preset_masters.get(preset_id)
+            if current is not None:
+                current.progress = value
 
     try:
         result = process_audio(
@@ -927,54 +1118,57 @@ def _run_preset_job(
         master_result = _master_result_from_engine(result)
         validation: ValidationReport | None = None
         try:
-            verdict = validate_master(
+            verdict_dict = validate_master(
                 master_result, preset_entry, analysis
             )
-            if verdict is not None:
+            if verdict_dict is not None:
                 if retried:
-                    verdict["retry_applied"] = True
-                    verdict["note"] = (
+                    verdict_dict["retry_applied"] = True
+                    verdict_dict["note"] = (
                         "Reintento automático con menor intensidad; "
                         "se conservó el intento más cercano al objetivo."
                     )
-                validation = ValidationReport(**verdict)
+                validation = ValidationReport(**verdict_dict)
         except Exception:
             validation = None
 
-        entry.output_path = str(output_path)
-        entry.master_result = master_result
-        entry.validation = validation
-        entry.status = "completed"
-        entry.progress = 1.0
-        entry.created_at = time.time()
-
-        # Legacy pointers stay in sync so existing consumers keep working:
-        # mastered_path is the "last processed / currently selected
-        # available master" pointer.
-        session.mastered_path = str(output_path)
-        session.master_result = master_result
-        session.validation = validation
-        session.mastering_report = _mastering_report_from_engine(result)
-        session.parameters = params
-        session.status = ProcessingStatus.COMPLETED
-        session.progress = 1.0
-        session.error = None
+        render = _PresetRender(
+            output_path=str(output_path),
+            master_result=master_result,
+            validation=validation,
+            mastering_report=_mastering_report_from_engine(result),
+            params=params,
+        )
+        with session_fencing.hold(token, session) as verdict:
+            if verdict.entry:
+                entry = session.preset_masters.setdefault(
+                    preset_id, PresetMasterEntry(preset_id=preset_id)
+                )
+                entry.output_path = render.output_path
+                entry.master_result = master_result
+                entry.validation = validation
+                entry.status = "completed"
+                entry.progress = 1.0
+                entry.created_at = time.time()
     except Exception as e:
         # The async wrapper maps InputQcError → 422 keeping the session
-        # state untouched (REQUEST rejection); other failures are marked
-        # on both the per-preset entry and the session (→ 500).
+        # state untouched (REQUEST rejection); other failures are marked on
+        # the per-preset entry here and on the session by the request that
+        # still owns it (→ 500).
         from audiomind.processing.engine import InputQcError
 
         if not isinstance(e, InputQcError):
-            entry.status = "error"
-            entry.error = str(e)
-            entry.progress = 0.0
-            session.status = ProcessingStatus.ERROR
-            session.error = f"Processing failed: {str(e)}"
+            with session_fencing.hold(token, session) as verdict:
+                failed = session.preset_masters.get(preset_id)
+                if verdict.entry and failed is not None:
+                    failed.status = "error"
+                    failed.error = str(e)
+                    failed.progress = 0.0
         raise
 
     demo_guard.touch(session_id)
     save_sessions(sessions)
+    return render
 
 
 @router.post(
@@ -1044,6 +1238,14 @@ async def process_session(
             ),
         )
 
+    # Fencing (Bloque 2b): this request is now the newest master request of
+    # the session. Every ACTIVE-pointer write below is checked against this
+    # token right before it lands, so an older request still rendering, or a
+    # reset/delete arriving while THIS one renders, can never publish over
+    # the newer state. A superseded request still answers 200 with the
+    # current session; it just publishes nothing.
+    token = session_fencing.acquire(session)
+
     # Analysis of the SELECTED input. ``session.analysis`` always describes
     # the UPLOADED original (compare-reference, validation and metrics read
     # it), so a mix run analyzes the mix into a LOCAL and leaves the session
@@ -1056,9 +1258,9 @@ async def process_session(
                 _dsp_executor, analyze_audio, master_input.input_path
             )
         except Exception as e:
-            session.status = ProcessingStatus.ERROR
-            session.error = f"Analysis failed: {str(e)}"
-            raise HTTPException(status_code=500, detail=session.error) from e
+            detail = f"Analysis failed: {str(e)}"
+            _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+            raise HTTPException(status_code=500, detail=detail) from e
 
     output_path = settings.output_dir / f"{session_id}_mastered.wav"
     output_path = output_path.resolve()
@@ -1082,42 +1284,51 @@ async def process_session(
         # A mastered WAV is always > 1 KiB; smaller files are broken stubs
         # and must never be served as a master.
         if prebuilt_file.exists() and prebuilt_file.stat().st_size > 1024:
-            # Copy pre-built master into session output dir
-            shutil.copy2(prebuilt_file, output_path)
-            session.mastered_path = str(output_path)
-            session.parameters = params
-            session.status = ProcessingStatus.COMPLETED
-            session.progress = 1.0
-            session.error = None
             # Best-effort measurements on the cached file (nulls on failure)
-            session.master_result = _measure_master_file(output_path)
+            master_result = _measure_master_file(prebuilt_file)
             # Layer 2 verdict — cache hits are never reprocessed, so a
             # warning here only informs (retry_recommended, no auto-retry).
+            validation = session.validation
             preset_entry = _resolve_preset_entry(preset_id)
             if preset_entry is not None:
                 try:
                     verdict = validate_master(
-                        session.master_result, preset_entry, session.analysis
+                        master_result, preset_entry, session.analysis
                     )
                     if verdict is not None:
-                        session.validation = ValidationReport(**verdict)
+                        validation = ValidationReport(**verdict)
                 except Exception:
-                    session.validation = None  # never break a cache hit
-            # Record the per-preset result so ?preset_id= lookups and the
-            # per-preset download/audio endpoints work for this session.
-            session.preset_masters[preset_id] = PresetMasterEntry(
-                preset_id=preset_id,
-                output_path=str(output_path),
-                master_result=session.master_result,
-                validation=session.validation,
-                status="completed",
-                progress=1.0,
-                created_at=time.time(),
-            )
+                    validation = None  # never break a cache hit
+            with session_fencing.hold(token, session) as fence:
+                if not fence.active:
+                    _log_fenced("pre-built master", session)
+                    return session
+                # Copy pre-built master into session output dir
+                shutil.copy2(prebuilt_file, output_path)
+                session.mastered_path = str(output_path)
+                session.parameters = params
+                session.status = ProcessingStatus.COMPLETED
+                session.progress = 1.0
+                session.error = None
+                session.master_result = master_result
+                session.validation = validation
+                # Record the per-preset result so ?preset_id= lookups and the
+                # per-preset download/audio endpoints work for this session.
+                session.preset_masters[preset_id] = PresetMasterEntry(
+                    preset_id=preset_id,
+                    output_path=str(output_path),
+                    master_result=session.master_result,
+                    validation=session.validation,
+                    status="completed",
+                    progress=1.0,
+                    created_at=time.time(),
+                )
             save_sessions(sessions)
             # The entry and ``mastered_path`` are the SAME file (the copy
             # above), so one upload stamps both durable keys.
-            await _persist_master_to_r2(session, output_path, preset_id=preset_id)
+            await _persist_master_to_r2(
+                session, output_path, preset_id=preset_id, token=token
+            )
             return session
 
     # ── Pre-render cache: serve dynamically pre-rendered master ── */
@@ -1132,33 +1343,39 @@ async def process_session(
             # A mastered WAV is always > 1 KiB; smaller files are broken
             # stubs and must never be served as a master.
             if cached_path.exists() and cached_path.stat().st_size > 1024:
-                shutil.copy2(cached_path, output_path)
-                session.mastered_path = str(output_path)
-                session.parameters = params
-                session.status = ProcessingStatus.COMPLETED
-                session.progress = 1.0
-                session.error = None
-                session.master_result = entry.get("master_result")
-                session.validation = entry.get("validation")
-                # Record the per-preset result pointing at the PRERENDER
-                # output file so ?preset_id= lookups work later; the legacy
-                # copy-to-{session_id}_mastered.wav + mastered_path behavior
-                # above is unchanged.
-                session.preset_masters[preset_id] = PresetMasterEntry(
-                    preset_id=preset_id,
-                    output_path=entry.get("output_path"),
-                    master_result=entry.get("master_result"),
-                    validation=entry.get("validation"),
-                    status="completed",
-                    progress=1.0,
-                    created_at=time.time(),
-                )
+                with session_fencing.hold(token, session) as fence:
+                    if not fence.active:
+                        _log_fenced("pre-rendered master", session)
+                        return session
+                    shutil.copy2(cached_path, output_path)
+                    session.mastered_path = str(output_path)
+                    session.parameters = params
+                    session.status = ProcessingStatus.COMPLETED
+                    session.progress = 1.0
+                    session.error = None
+                    session.master_result = entry.get("master_result")
+                    session.validation = entry.get("validation")
+                    # Record the per-preset result pointing at the PRERENDER
+                    # output file so ?preset_id= lookups work later; the legacy
+                    # copy-to-{session_id}_mastered.wav + mastered_path behavior
+                    # above is unchanged.
+                    session.preset_masters[preset_id] = PresetMasterEntry(
+                        preset_id=preset_id,
+                        output_path=entry.get("output_path"),
+                        master_result=entry.get("master_result"),
+                        validation=entry.get("validation"),
+                        status="completed",
+                        progress=1.0,
+                        created_at=time.time(),
+                    )
                 save_sessions(sessions)
                 # Durability is recorded for the SESSION copy (the prerender
                 # artifact itself is shared by every session of that upload),
                 # and the entry is pointed at that same key so a later
                 # ?preset_id= lookup re-hydrates identical bytes.
-                await _persist_master_to_r2(session, output_path, preset_id=preset_id)
+                await _persist_master_to_r2(
+                    session, output_path, preset_id=preset_id, token=token
+                )
                 return session
 
     # ── Preset-aware on-demand processing (client demo mode) ──
@@ -1174,6 +1391,7 @@ async def process_session(
             preset_id=preset_id,
             master_input=master_input,
             analysis=selected_analysis,
+            token=token,
         )
 
     # Use background analysis if already done; skip re-analysis entirely
@@ -1186,27 +1404,34 @@ async def process_session(
         and not session.analysis
         and session.status != ProcessingStatus.ANALYZING
     ):
-        session.status = ProcessingStatus.ANALYZING
+        _publish_active(session, token, status=ProcessingStatus.ANALYZING)
         try:
             session.analysis = await asyncio.get_running_loop().run_in_executor(
                 _dsp_executor, analyze_audio, master_input.input_path
             )
             selected_analysis = session.analysis
         except Exception as e:
-            session.status = ProcessingStatus.ERROR
-            session.error = f"Analysis failed: {str(e)}"
-            raise HTTPException(status_code=500, detail=session.error) from e
+            detail = f"Analysis failed: {str(e)}"
+            _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+            raise HTTPException(status_code=500, detail=detail) from e
 
     # Process
-    session.status = ProcessingStatus.PROCESSING
-    session.progress = 0.0
+    _publish_active(session, token, status=ProcessingStatus.PROCESSING, progress=0.0)
 
     def update_progress(pct: float) -> None:
-        session.progress = max(0.0, min(1.0, pct))
+        _publish_active(session, token, progress=max(0.0, min(1.0, pct)))
 
-    def _run_processing() -> None:
-        """CPU-bound work executed in a thread so the event loop stays free."""
+    def _run_processing() -> bool:
+        """CPU-bound work executed in a thread so the event loop stays free.
+
+        Returns whether the master was published. Every render of this
+        endpoint writes the SAME ``{session_id}_mastered.wav``, so a request
+        that is already superseded when it gets a DSP slot does not render
+        at all: it would overwrite the newer master's bytes.
+        """
         with demo_guard.gate():
+            if not session_fencing.may_publish_active(token, session):
+                return False
             result = process_audio(
                 input_path=master_input.input_path,
                 output_path=output_path,
@@ -1214,7 +1439,7 @@ async def process_session(
                 analysis_result=selected_analysis,
                 progress_cb=update_progress,
             )
-            session.mastered_path = result["output_path"]
+            published: dict[str, Any] = {"mastered_path": result["output_path"]}
 
             # ── Layer 2 gate: validate against the active preset, with at
             # most ONE auto-retry at reduced intensity on LUFS misses. All
@@ -1237,9 +1462,9 @@ async def process_session(
                 except Exception:
                     retried = False
                 try:
-                    session.master_result = _master_result_from_engine(result)
+                    published["master_result"] = _master_result_from_engine(result)
                     verdict = validate_master(
-                        session.master_result, preset_entry, selected_analysis
+                        published["master_result"], preset_entry, selected_analysis
                     )
                     if verdict is not None:
                         if retried:
@@ -1248,22 +1473,23 @@ async def process_session(
                                 "Reintento automático con menor intensidad; "
                                 "se conservó el intento más cercano al objetivo."
                             )
-                        session.validation = ValidationReport(**verdict)
+                        published["validation"] = ValidationReport(**verdict)
                 except Exception:
-                    session.validation = None
+                    published["validation"] = None
             else:
-                session.master_result = _master_result_from_engine(result)
+                published["master_result"] = _master_result_from_engine(result)
 
             # Delivery compliance report (Compliance Phase 1) — same engine
             # result mapped onto the report model.
-            session.mastering_report = _mastering_report_from_engine(result)
+            published["mastering_report"] = _mastering_report_from_engine(result)
 
-            session.parameters = params
-            session.status = ProcessingStatus.COMPLETED
-            session.progress = 1.0
+            published["parameters"] = params
+            published["status"] = ProcessingStatus.COMPLETED
+            published["progress"] = 1.0
+            return _publish_active(session, token, **published)
 
     try:
-        await asyncio.get_running_loop().run_in_executor(
+        was_published = await asyncio.get_running_loop().run_in_executor(
             demo_guard.DSP_THREAD_POOL, _run_processing
         )
     except Exception as e:
@@ -1275,16 +1501,20 @@ async def process_session(
             # the client gets a 422 with the strict-mode reason. The
             # generic 500 below stays for real DSP failures.
             raise HTTPException(status_code=422, detail=str(e)) from e
-        session.status = ProcessingStatus.ERROR
-        session.error = f"Processing failed: {str(e)}"
-        raise HTTPException(status_code=500, detail=session.error) from e
+        detail = f"Processing failed: {str(e)}"
+        _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+        raise HTTPException(status_code=500, detail=detail) from e
+
+    if not was_published:
+        _log_fenced("master", session)
+        return session
 
     demo_guard.touch(session_id)
     save_sessions(sessions)
     # ``_run_processing`` is a worker thread, so the R2 pointer is written from
     # async context here. Upload failure never fails the request: the local
     # master is already written and deliverable on this container.
-    await _persist_master_to_r2(session, session.mastered_path)
+    await _persist_master_to_r2(session, session.mastered_path, token=token)
     return session
 
 
@@ -1401,13 +1631,20 @@ async def get_prerendered(
     if entry and entry["status"] == "completed" and entry.get("output_path"):
         path = Path(entry["output_path"])
         if path.exists() and path.stat().st_size > 0:
-            # Also update the session so the rest of the app sees it
-            session.mastered_path = str(path)
-            session.master_result = entry.get("master_result")
-            session.validation = entry.get("validation")
+            # Also update the session so the rest of the app sees it. This
+            # request becomes the newest master request (fencing): a render
+            # still in flight can no longer publish over it.
+            token = session_fencing.acquire(session)
+            _publish_active(
+                session,
+                token,
+                mastered_path=str(path),
+                master_result=entry.get("master_result"),
+                validation=entry.get("validation"),
+            )
             # Keep the durable pointer in step with the pointer this
             # endpoint just published.
-            await _persist_master_to_r2(session, path)
+            await _persist_master_to_r2(session, path, token=token)
             return FileResponse(str(path), media_type="audio/wav", filename=path.name)
 
     raise HTTPException(
@@ -1512,6 +1749,12 @@ async def reset_session_master(session_id: str, session: OwnedSession) -> Sessio
     session as ``completed``.
     """
 
+    # Fence off every render still in flight for this session (Bloque 2b):
+    # none of them may publish a master, a preset entry or a mix after this.
+    # It runs BEFORE the pointers are cleared, so a render that already got
+    # through its fence check has finished stamping (the fence lock) and its
+    # pointers are cleared below with the rest.
+    session_fencing.invalidate(session_id)
     # Every master pointer the reset drops, recorded as superseded below
     # (Bloque 2 U4): the objects stay in the bucket with nothing pointing at
     # them.

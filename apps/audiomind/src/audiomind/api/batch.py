@@ -67,7 +67,8 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import object_keys, r2_ledger, storage
+from audiomind.services import object_keys, r2_ledger, session_fencing, storage
+from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
 
@@ -104,7 +105,7 @@ logger = logging.getLogger(__name__)
 
 
 async def _persist_album_master_to_r2(
-    session: SessionData, path: str | Path
+    session: SessionData, path: str | Path, *, token: FenceToken | None = None
 ) -> None:
     """Record a durable R2 pointer for one album track's master.
 
@@ -117,6 +118,12 @@ async def _persist_album_master_to_r2(
 
     The key is stamped on the session; the single ``save_sessions(sessions)``
     at the end of the request persists every track at once.
+
+    Fencing (Bloque 2b): ``master_r2_key`` is stamped only while ``token``
+    still owns the session's active master (``None`` = unfenced legacy
+    caller). A fenced-off upload is recorded in the ledger as superseded
+    (``stale_fence``). A FAILED upload clears the old key, which names the
+    previous bytes, and records it as superseded (``upload_failed``).
     """
     source = Path(path)
     if not source.exists():
@@ -142,9 +149,28 @@ async def _persist_album_master_to_r2(
             session.session_id,
             exc,
         )
+        with session_fencing.hold(token, session) as fence:
+            stale = session.master_r2_key if fence.active else None
+            if stale:
+                session.master_r2_key = None
+        if stale:
+            r2_ledger.record_superseded(
+                session, [stale], replaced_by=None, reason="upload_failed"
+            )
         return
-    previous = session.master_r2_key
-    session.master_r2_key = key
+    with session_fencing.hold(token, session) as fence:
+        previous = session.master_r2_key
+        if fence.active:
+            session.master_r2_key = key
+    if not fence.active:
+        logger.info(
+            "Session %s moved on: the album master upload was not published",
+            session.session_id,
+        )
+        r2_ledger.record_superseded(
+            session, [key], replaced_by=None, reason="stale_fence"
+        )
+        return
     r2_ledger.record_superseded(
         session, [previous], replaced_by=key, reason="album_master_replaced"
     )
@@ -342,6 +368,10 @@ async def process_album(
         output_path = (
             settings.output_dir / f"{sid}_album_mastered.wav"
         ).resolve()
+        # This track's request is now the newest master request of its
+        # session (fencing): a reset, a delete or a newer master request
+        # while it renders keeps its result from being published.
+        token = session_fencing.acquire(session)
         try:
             result = await asyncio.get_running_loop().run_in_executor(
                 _dsp_executor, _run_track_processing, session, params, output_path
@@ -361,17 +391,33 @@ async def process_album(
             continue
 
         # Replace semantics — mirrors POST /api/session/{id}/process.
-        session.mastered_path = result.get("output_path") or str(output_path)
-        session.parameters = params
-        session.master_result = _master_result_from_engine(result)
-        session.mastering_report = _mastering_report_from_engine(result)
-        session.status = ProcessingStatus.COMPLETED
-        session.progress = 1.0
-        session.error = None
-        # Durability: ``outputs/`` is on the ephemeral container disk, so the album master
-        # needs its R2 pointer exactly like the single-track path. Failure is
-        # never fatal — the local master stays valid on this container.
-        await _persist_album_master_to_r2(session, session.mastered_path)
+        master_result = _master_result_from_engine(result)
+        mastering_report = _mastering_report_from_engine(result)
+        with session_fencing.hold(token, session) as fence:
+            if fence.active:
+                session.mastered_path = result.get("output_path") or str(output_path)
+                session.parameters = params
+                session.master_result = master_result
+                session.mastering_report = mastering_report
+                session.status = ProcessingStatus.COMPLETED
+                session.progress = 1.0
+                session.error = None
+        if fence.active:
+            # Durability: ``outputs/`` is on the ephemeral container disk, so
+            # the album master needs its R2 pointer exactly like the
+            # single-track path. Failure is never fatal — the local master
+            # stays valid on this container.
+            await _persist_album_master_to_r2(
+                session, str(session.mastered_path), token=token
+            )
+        else:
+            # The track report below still describes this render; the
+            # session keeps the newer state.
+            logger.info(
+                "Session %s moved on while its album track rendered: the "
+                "master was not published",
+                sid,
+            )
 
         output_lufs = result.get("integrated_lufs")
         deviation = (
