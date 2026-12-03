@@ -14,8 +14,12 @@ this Worker owns routing into the 4 vCPU / 12 GiB DSP containers.
 3. Install once in this folder so the workspace root `bun install` of the
    main repo does not pull Wrangler for CI:
    `npm install --prefix . --no-save` or a plain `bun install` here.
-4. Deploy a preview: `npx wrangler deploy` → use the printed
-   `*.workers.dev` URL.
+4. Deploy to develop: `npm run deploy:develop` (`wrangler deploy --env develop`,
+   Worker `waveai-orchestrator-develop`) → use the printed `*.workers.dev` URL.
+   **Never run a bare `wrangler deploy`**: the top-level config is
+   production. Production goes through `npm run deploy:prod`, which asks you
+   to type the Worker name (or `CONFIRM_PROD_DEPLOY=waveai-orchestrator` when
+   non-interactive). See `docs/recovery/decisions.md`.
 5. Smoke: `curl <preview>/__diag` (orchestrator alive) and
    `curl <preview>/health` (proxied into the container). For the full DSP
    smoke, upload the 6 s fixture with `POST /api/upload` then run

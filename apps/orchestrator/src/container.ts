@@ -23,6 +23,7 @@ const FORWARDED_ENV_KEYS = [
   "AUDIOMIND_MAX_FILE_SIZE_MB",
   "AUDIOMIND_SESSION_TTL_MINUTES",
   "AUDIOMIND_DEBUG",
+  "AUDIOMIND_SESSION_STORE_BACKEND",
 ] as const satisfies readonly (keyof Env)[];
 
 /**
