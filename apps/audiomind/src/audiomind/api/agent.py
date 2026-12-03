@@ -37,11 +37,14 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.session_access import session_for
+from audiomind.api.upload import sessions
 from audiomind.intelligence.rag.chunk import Chunk
 from audiomind.intelligence.rag.embed import EmbeddingUnavailableError, OllamaEmbedder
 from audiomind.intelligence.rag.index import RagIndex, SearchMode
@@ -49,12 +52,13 @@ from audiomind.models.audio import (
     AnalysisResult,
     AudioVerdict,
     ReferenceComparison,
+    SessionData,
     TranscriptEntry,
 )
 from audiomind.models.intent_profile import IntentProfile
 from audiomind.processing import prompts
 from audiomind.processing.agentic_loop import default_transport
-from audiomind.session_store import load_sessions, save_sessions
+from audiomind.session_store import save_sessions
 
 if TYPE_CHECKING:  # pragma: no cover - solo anotaciones; el config se importa perezoso
     from audiomind.intelligence.rag.config import RagConfig
@@ -437,13 +441,8 @@ def should_escalate_to_job(user_text: str, state: SessionSnapshot) -> Escalation
 # ── Helpers para el endpoint de chat ────────────────────────────────────────
 
 
-def _build_session_snapshot(session_id: str) -> SessionSnapshot:
-    """Carga la sesión y extrae solo los campos relevantes (~550 tokens)."""
-    sessions = load_sessions()
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Sesión '{session_id}' no encontrada.")
-
+def _build_session_snapshot(session: SessionData) -> SessionSnapshot:
+    """Extrae solo los campos relevantes de la sesión (~550 tokens)."""
     return SessionSnapshot(
         analysis=session.analysis,
         verdict=session.verdict,
@@ -581,21 +580,17 @@ def _merge_transcripts(
 
 
 def _append_to_transcript(
-    session_id: str,
+    session: SessionData,
     user_text: str,
     assistant_text: str,
     escalated: bool = False,
 ) -> None:
     """
     Anexa un par user/assistant al transcript de la sesión y persiste (write-behind).
-    Mantiene FIFO estricto: máximo 20 entradas (10 pares).
+    Mantiene FIFO estricto: máximo 20 entradas (10 pares). Escribe sobre la
+    sesión en memoria (la fuente de lectura) y persiste el store completo.
     """
     from time import time
-
-    sessions = load_sessions()
-    session = sessions.get(session_id)
-    if not session:
-        return
 
     # Asegurar que chat_transcript existe (compatibilidad con sesiones antiguas)
     if not hasattr(session, "chat_transcript") or session.chat_transcript is None:
@@ -617,7 +612,10 @@ def _append_to_transcript(
 
 
 @router.post("/agent/chat", response_model=ChatResponse)
-def chat_with_brik(payload: ChatRequest) -> ChatResponse:
+def chat_with_brik(
+    payload: ChatRequest,
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+) -> ChatResponse:
     """
     Endpoint ligero de chat con Brik.
 
@@ -633,13 +631,10 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
        - NO llama al LLM: el job hará su propio razonamiento.
        - Anexa el turno al transcript con `escalated=True`.
     """
-    # Cargar sesión completa para acceder al transcript persistido
-    sessions = load_sessions()
-    session = sessions.get(payload.session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail=f"Sesión '{payload.session_id}' no encontrada.")
+    # Sesión del llamante (404 si no existe o no es suya), antes de todo lo demás
+    session = session_for(payload.session_id, ctx)
 
-    snapshot = _build_session_snapshot(payload.session_id)
+    snapshot = _build_session_snapshot(session)
     decision = should_escalate_to_job(payload.message, snapshot)
 
     # Persisted transcript from previous turns (for context injection)
@@ -652,7 +647,7 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
             f"con la configuración recomendada. Te aviso cuando termine."
         )
         # Persistir el turno con escalated=True
-        _append_to_transcript(payload.session_id, payload.message, reply, escalated=True)
+        _append_to_transcript(session, payload.message, reply, escalated=True)
         return ChatResponse(reply=reply, escalation=decision)
 
     # ---- Respuesta en chat: una sola llamada a generate_content ----
@@ -666,7 +661,7 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
             f"{_snapshot_to_context_text(snapshot)[:300]}... "
             "¿Querés que lo intente de nuevo en un momento?"
         )
-        _append_to_transcript(payload.session_id, payload.message, fallback, escalated=False)
+        _append_to_transcript(session, payload.message, fallback, escalated=False)
         return ChatResponse(reply=fallback, escalation=decision)
 
     # Construir transcript: persistido + frontend history (máx 10 pares)
@@ -700,7 +695,7 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
             "Tuve un problema al generar la respuesta. "
             "El estado de la sesión no cambió. ¿Probamos de nuevo?"
         )
-        _append_to_transcript(payload.session_id, payload.message, error_reply, escalated=False)
+        _append_to_transcript(session, payload.message, error_reply, escalated=False)
         return ChatResponse(
             reply=error_reply,
             escalation=decision,
@@ -709,7 +704,7 @@ def chat_with_brik(payload: ChatRequest) -> ChatResponse:
     reply = turn.text or "No pude generar una respuesta coherente. ¿Reformulás?"
 
     # Persistir el turno completado
-    _append_to_transcript(payload.session_id, payload.message, reply, escalated=False)
+    _append_to_transcript(session, payload.message, reply, escalated=False)
 
     # Si el router marcó updates_intent, intentamos parsear un IntentProfile del reply
     # (heurística simple: si el reply menciona ejes, el frontend hará merge).

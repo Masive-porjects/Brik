@@ -28,16 +28,25 @@ from audiomind.models.audio import SessionData
 SESSION_NOT_FOUND = "Session not found"
 
 
-def owned_session(
-    session_id: str,
-    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
-) -> SessionData:
-    """The session addressed by the path, if the caller may use it; else 404."""
+def session_for(session_id: str, ctx: UserContext | None) -> SessionData:
+    """The session ``session_id`` if ``ctx`` may use it; else 404.
+
+    For routes that carry the session id in the request body, where the path
+    dependency below cannot reach it. Call it before any other work.
+    """
     session = sessions.get(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail=SESSION_NOT_FOUND)
     require_owner(session.owner_id, ctx, SESSION_NOT_FOUND)
     return session
+
+
+def owned_session(
+    session_id: str,
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+) -> SessionData:
+    """The session addressed by the path, if the caller may use it; else 404."""
+    return session_for(session_id, ctx)
 
 
 OwnedSession = Annotated[SessionData, Depends(owned_session)]

@@ -19,6 +19,7 @@ These tests pin the three things that actually broke or could break:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,6 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import audiomind.api.agent as agent_api
+import audiomind.api.upload as upload_mod
 import audiomind.session_store as session_store
 from audiomind.main import app
 from audiomind.models.audio import SessionData
@@ -50,12 +52,13 @@ class _RecordingTransport:
 
 
 @pytest.fixture(autouse=True)
-def _session_in_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Persist one session the way the app reads it.
+def _session_in_the_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Register one anonymous session the way the app reads it.
 
-    ``chat_with_brik`` loads sessions through ``session_store.load_sessions``,
-    not through the ``api.upload`` dict, so the session has to be written to the
-    backend the harness pins per test (``conftest._sessions_never_leave_tmp_path``).
+    ``chat_with_brik`` reads the ``api.upload`` dict (the read source of truth)
+    and persists the transcript through the write-behind, so the session lives
+    in that dict and is also written to the backend the harness pins per test
+    (``conftest._sessions_never_leave_tmp_path``).
 
     ``_last_digests`` is reset first: it is process-global and survives between
     tests, so a session whose digest a previous test already recorded would be
@@ -63,9 +66,10 @@ def _session_in_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(session_store, "_last_digests", {})
 
-    sessions = load_sessions()
-    sessions[SESSION_ID] = SessionData(session_id=SESSION_ID)
-    save_sessions(sessions)
+    upload_mod.sessions[SESSION_ID] = SessionData(session_id=SESSION_ID)
+    save_sessions(upload_mod.sessions)
+    yield
+    upload_mod.sessions.pop(SESSION_ID, None)
 
 
 def test_the_chat_route_is_registered_under_the_api_prefix() -> None:
@@ -81,7 +85,7 @@ def test_the_chat_route_is_registered_under_the_api_prefix() -> None:
     assert response.status_code == 404
     detail = response.json()["detail"]
     assert detail != "Not Found"
-    assert "no encontrada" in detail
+    assert detail == "Session not found"
 
 
 def test_the_openapi_schema_publishes_the_chat_path() -> None:
@@ -118,6 +122,11 @@ def test_an_explanation_is_answered_in_chat_and_the_turn_is_persisted(
         "text": "¿Por qué el veredicto pide más aire?",
     }
 
+    # The in-memory session (what every later read and save sees) carries the
+    # turn, and so does the backend: a later whole-store save cannot clobber it.
+    live = upload_mod.sessions[SESSION_ID]
+    assert live.chat_transcript[-1].text == "Subo un toque el aire en los agudos."
+    save_sessions(upload_mod.sessions)
     stored = load_sessions()[SESSION_ID]
     assert [entry.role for entry in stored.chat_transcript[-2:]] == [
         "user",

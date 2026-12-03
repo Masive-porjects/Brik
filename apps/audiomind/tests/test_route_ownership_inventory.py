@@ -7,7 +7,10 @@ file until it is classified:
 * ``OWNED``: the route checks the caller against the resource owner. The value
   names the mechanism. ``OWNED_SESSION`` means the ``owned_session``
   dependency, which is verified structurally here and exercised by the cross
-  A/B test below; any other value names the test file that proves ownership.
+  A/B test below. ``OWNED_BODY_SESSION`` means the handler calls
+  ``session_for`` on a session id carried in the body; the route must resolve
+  the caller's identity, and the cross A/B test exercises it too. Any other
+  value names the test file that proves ownership.
 * ``PUBLIC_ALLOWLIST``: the id does not select user data. The value is the
   reason, and it is mandatory.
 * ``PENDING``: known gaps still being closed in R1.22e, one module per commit.
@@ -41,6 +44,12 @@ USER_B = "owner-b"
 
 #: The dependency that loads a session and enforces its owner.
 OWNED_SESSION = "owned_session"
+
+#: The handler calls ``session_for`` with a session id taken from the body.
+OWNED_BODY_SESSION = "session_for"
+
+#: Dependencies that resolve the caller's identity.
+_IDENTITY = {"get_optional_user_context", "get_user_context"}
 
 _SONGSTARTER = "tests/test_songstarter_security.py"
 _JOBS = "tests/test_job_ownership.py"
@@ -95,6 +104,7 @@ OWNED: dict[str, str] = {
     "GET /api/session/{session_id}/stems": OWNED_SESSION,
     "GET /api/session/{session_id}/stems-manifest": OWNED_SESSION,
     "GET /api/session/{session_id}/stem/{stem_name}": OWNED_SESSION,
+    "POST /api/agent/chat": OWNED_BODY_SESSION,
 }
 
 PUBLIC_ALLOWLIST: dict[str, str] = {
@@ -105,7 +115,6 @@ PUBLIC_ALLOWLIST: dict[str, str] = {
 }
 
 PENDING: dict[str, str] = {
-    "POST /api/agent/chat": "agent",
     "POST /api/jobs/mix/{session_id}": "jobs",
     "POST /api/jobs/agent/{session_id}": "jobs",
     "POST /api/jobs/agent/{session_id}/analyze": "jobs",
@@ -187,7 +196,7 @@ def test_every_public_route_has_a_reason() -> None:
 
 def test_owned_evidence_files_exist() -> None:
     root = Path(__file__).resolve().parents[1]
-    files = {m for m in OWNED.values() if m != OWNED_SESSION}
+    files = set(OWNED.values()) - {OWNED_SESSION, OWNED_BODY_SESSION}
     assert sorted(f for f in files if not (root / f).is_file()) == []
 
 
@@ -196,6 +205,15 @@ def test_owned_session_routes_resolve_the_dependency() -> None:
         key
         for key, mechanism in OWNED.items()
         if mechanism == OWNED_SESSION and OWNED_SESSION not in ID_ROUTES[key]
+    ]
+    assert missing == []
+
+
+def test_body_session_routes_resolve_the_caller() -> None:
+    missing = [
+        key
+        for key, mechanism in OWNED.items()
+        if mechanism == OWNED_BODY_SESSION and not (_IDENTITY & ID_ROUTES[key])
     ]
     assert missing == []
 
@@ -263,7 +281,11 @@ def _call(key: str, session_id: str, token: str | None) -> tuple[int, Any]:
     return response.status_code, detail
 
 
-_CROSS_ROUTES = [key for key, mechanism in OWNED.items() if mechanism == OWNED_SESSION]
+_CROSS_ROUTES = [
+    key
+    for key, mechanism in OWNED.items()
+    if mechanism in (OWNED_SESSION, OWNED_BODY_SESSION)
+]
 assert all(_session_scoped(key) for key in _CROSS_ROUTES)
 assert all(_session_scoped(key) for key in PENDING)
 _CROSS_PARAMS = [pytest.param(key, id=key) for key in _CROSS_ROUTES] + [

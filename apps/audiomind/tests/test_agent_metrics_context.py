@@ -28,11 +28,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import audiomind.api.agent as agent_api
+import audiomind.api.upload as upload_mod
 import audiomind.session_store as session_store
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
 from audiomind.processing import prompts
-from audiomind.session_store import load_sessions, save_sessions
 
 client = TestClient(app)
 
@@ -113,11 +113,11 @@ def test_the_chat_prompt_carries_the_metrics_contract(
 ) -> None:
     """The LLM call receives the measured bands, not a stripped-down context."""
     monkeypatch.setattr(session_store, "_last_digests", {})
-    sessions = load_sessions()
-    sessions[SESSION_ID] = SessionData(
-        session_id=SESSION_ID, analysis=_analysis()
+    monkeypatch.setitem(
+        upload_mod.sessions,
+        SESSION_ID,
+        SessionData(session_id=SESSION_ID, analysis=_analysis()),
     )
-    save_sessions(sessions)
 
     transport = _RecordingTransport("Diagnostico: medios limpios. Receta: master auto.")
     monkeypatch.setattr(agent_api, "default_transport", lambda: transport)
