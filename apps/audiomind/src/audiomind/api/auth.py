@@ -18,10 +18,11 @@ Development / test fallback
 ``get_supabase_client`` is the single factory every consumer uses, and the
 test harness seals it to return ``None``. When the client is unavailable
 (local dev with no Supabase, or the sealed test suite) there is no auth
-backend to validate against, so the request is attributed to a fixed dev
-identity. Production always has Supabase configured, so that branch is
-unreachable there — the same "dev mode" escape hatch ``require_license``
-already uses for its key check.
+backend to validate against. The request is attributed to a fixed dev
+identity ONLY when ``settings.allow_dev_auth`` is explicitly true. That flag
+defaults to false, so production fails closed with 503 instead of silently
+turning an unvalidatable token into ``DEV_USER_ID``. The test harness sets
+the flag itself; a deployment must never do so.
 
 Note the factory is read via the MODULE (``supabase_client.get_supabase_client``)
 rather than a bound ``from ... import get_supabase_client``. A bound import
@@ -37,6 +38,7 @@ from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
 
+from audiomind.config import settings
 from audiomind.services import supabase_client
 
 #: Identity used only when Supabase is unavailable (local dev + the sealed test
@@ -105,8 +107,17 @@ def get_user_context(
 
     client = supabase_client.get_supabase_client(token)
     if client is None:
-        # Supabase unavailable (local dev or the sealed test suite). Attribute
-        # the request to the fixed dev identity; production never lands here.
+        # No auth backend to validate against. Fail closed unless the
+        # deployment explicitly opted into the dev identity (local dev and
+        # the sealed test harness do; production must not).
+        if not settings.allow_dev_auth:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "Servicio de autenticación no disponible. "
+                    "No se puede validar la credencial."
+                ),
+            )
         return UserContext(user_id=DEV_USER_ID, token=None)
 
     try:
@@ -121,6 +132,21 @@ def get_user_context(
         raise _unauthorized()
 
     return UserContext(user_id=str(resolved.id), token=token)
+
+
+def get_optional_user_context(
+    authorization: str | None = Header(None),
+) -> UserContext | None:
+    """Resolve the caller when credentials are present, otherwise ``None``.
+
+    Used by endpoints that must keep working anonymously (the public demo and
+    the legacy test suite) but should attach ownership when the caller is
+    signed in. A present-but-unvalidatable token still fails closed through
+    :func:`get_user_context`; only a missing header yields ``None``.
+    """
+    if authorization is None:
+        return None
+    return get_user_context(authorization)
 
 
 def require_user(ctx: Annotated[UserContext, Depends(get_user_context)]) -> str:

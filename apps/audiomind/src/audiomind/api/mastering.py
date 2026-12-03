@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from audiomind.api.license import require_license
 from audiomind.api.upload import sessions
 from audiomind.config import settings
+from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import (
     AnalysisResult,
     MasteringParameters,
@@ -1547,27 +1548,18 @@ async def get_reference_audio(session_id: str, preset_id: str) -> FileResponse:
 # registered before ``/audio/{audio_type}`` (literal beats parameter).
 
 
-def _validate_reference_upload(filename: str, content: bytes) -> str:
-    """Validate an external reference upload (suffix + size).
+def _validate_reference_suffix(filename: str) -> str:
+    """Validate the external reference file suffix.
 
-    Same rules as ``upload.upload_audio`` so the two upload surfaces
-    behave identically; kept here because the endpoint lives in the
-    mastering router and upload.py exposes no reusable validator.
+    Same accepted formats as ``upload.upload_audio``; the size limit is
+    enforced while streaming, not here, so no bytes are buffered just to
+    validate them.
     """
     suffix = Path(filename).suffix.lower()
     if suffix not in (".wav", ".mp3"):
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported format '{suffix}'. Only WAV and MP3 are supported.",
-        )
-    size_mb = len(content) / (1024 * 1024)
-    if size_mb > settings.max_file_size_mb:
-        raise HTTPException(
-            status_code=413,
-            detail=(
-                f"File too large ({size_mb:.1f}MB). Maximum is "
-                f"{settings.max_file_size_mb}MB."
-            ),
         )
     return suffix
 
@@ -1596,13 +1588,22 @@ async def upload_reference_file(
     filename = file.filename
     if not filename:
         raise HTTPException(status_code=400, detail="No filename provided")
-    content = await file.read()
-    suffix = _validate_reference_upload(filename, content)
+    suffix = _validate_reference_suffix(filename)
 
     reference_path = (
         settings.upload_dir / f"{session_id}_reference{suffix}"
     ).resolve()
-    reference_path.write_bytes(content)
+    # Stage the stream and swap it in only after it is complete: a failed
+    # upload must never destroy the reference that was already there.
+    staging_path = reference_path.with_name(
+        f"{reference_path.name}.{uuid.uuid4().hex}.part"
+    )
+    try:
+        await stream_upload_to(file, staging_path)
+        staging_path.replace(reference_path)
+    finally:
+        staging_path.unlink(missing_ok=True)
+        await file.close()
 
     # Replace semantics: drop the stale comparison and remove the previous
     # reference file when the suffix changed (e.g. .wav -> .mp3).

@@ -937,6 +937,10 @@ class AudioVerdict(BaseModel):
 
 class SessionData(BaseModel):
     session_id: str
+    # Supabase user UUID that created the session. ``None`` for anonymous
+    # sessions (public demo) and for rows persisted before ownership existed.
+    # Private endpoints treat ``None`` as unowned and deny it in production.
+    owner_id: str | None = None
     status: ProcessingStatus = ProcessingStatus.UPLOADED
     progress: float = 0.0
     original_path: str | None = None

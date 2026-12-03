@@ -1,13 +1,23 @@
 import asyncio
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
+from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.ownership import require_owner
 from audiomind.config import settings
+from audiomind.middleware.body_limit import stream_upload_to
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import demo_guard
+from audiomind.services.audio_formats import (
+    SUPPORTED_FORMATS_TEXT,
+    AudioFormatError,
+    is_supported,
+    needs_transcode,
+    normalize_upload,
+)
 from audiomind.session_store import load_sessions, save_sessions
 
 router = APIRouter()
@@ -21,42 +31,58 @@ _background_tasks: set[asyncio.Future[Any]] = set()
 
 
 @router.post("/upload", response_model=SessionData)
-async def upload_audio(file: UploadFile = File(...)) -> SessionData:
-    """Upload an audio file for mastering analysis."""
-    # Validate file type
+async def upload_audio(
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+    file: UploadFile = File(...),
+) -> SessionData:
+    """Upload an audio file for mastering analysis.
+
+    Auth is optional so the public demo keeps working anonymously. When the
+    caller is signed in, the session records their id as ``owner_id``; private
+    endpoints (SongStarter) use it to deny cross-user access.
+    """
+    # Validate file type against the shared upload policy.
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
     suffix = Path(file.filename).suffix.lower()
-    if suffix not in (".wav", ".mp3"):
+    if not is_supported(suffix):
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported format '{suffix}'. Only WAV and MP3 are supported.",
+            detail=(
+                f"Unsupported format '{suffix}'. Supported: {SUPPORTED_FORMATS_TEXT}."
+            ),
         )
 
-    # Validate file size
-    content = await file.read()
-    size_mb = len(content) / (1024 * 1024)
-    if size_mb > settings.max_file_size_mb:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large ({size_mb:.1f}MB). Maximum is {settings.max_file_size_mb}MB.",
-        )
-
-    # Create session
+    # Create session id and destination before streaming so a failed upload
+    # can always clean up its own partial file.
     session_id = str(uuid.uuid4())
-    filename = f"{session_id}{suffix}"
-    file_path = settings.upload_dir / filename
+    raw_path = (settings.upload_dir / f"{session_id}{suffix}").resolve()
 
-    # Ensure absolute path
-    file_path = file_path.resolve()
-    
-    # Save file
-    file_path.write_bytes(content)
+    # Stream to disk in bounded chunks: the file is never fully buffered in
+    # memory and the exact file limit is enforced as the bytes arrive. The
+    # helper removes the partial file on any failure (including cancellation).
+    try:
+        await stream_upload_to(file, raw_path)
+    finally:
+        await file.close()
+
+    # Containers soundfile cannot read (M4A/AAC/WMA) are decoded once to WAV.
+    # The decode is subprocess-bound, so it runs off the event loop.
+    file_path = raw_path
+    if needs_transcode(suffix):
+        file_path = (settings.upload_dir / f"{session_id}.wav").resolve()
+        try:
+            file_path = await asyncio.to_thread(normalize_upload, raw_path, file_path)
+        except AudioFormatError as exc:
+            raw_path.unlink(missing_ok=True)
+            file_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Create session data
     session = SessionData(
         session_id=session_id,
+        owner_id=ctx.user_id if ctx else None,
         status=ProcessingStatus.UPLOADED,
         original_path=str(file_path),
         original_filename=file.filename,
@@ -64,7 +90,8 @@ async def upload_audio(file: UploadFile = File(...)) -> SessionData:
     sessions[session_id] = session
 
     # Demo duration guard: reject overlength uploads BEFORE any analysis or
-    # DSP. WAV probes the header only (fast); MP3 uses librosa/audioread.
+    # DSP. Every accepted format is read by soundfile (transcoded ones are
+    # already WAV), so the probe is a fast header read.
     # A failed probe never rejects — the defensive checks in /process and
     # /master catch it later (the backend is the authority in the end).
     if settings.demo_max_duration_seconds > 0.0:
@@ -125,11 +152,20 @@ async def upload_audio(file: UploadFile = File(...)) -> SessionData:
 
 
 @router.post("/session/new")
-async def create_session(data: dict[str, Any] | None = None) -> dict[str, str]:
-    """Create a new processing session (used by SongStarter tests)."""
+async def create_session(
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+    data: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Create a new processing session (used by SongStarter tests).
+
+    Auth is optional to keep the legacy anonymous path working, but a signed-in
+    caller owns the new session. SongStarter creates its working session here
+    so the backend can verify ownership before generating or serving audio.
+    """
     session_id = str(uuid.uuid4())
     sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=ctx.user_id if ctx else None,
         status=ProcessingStatus.UPLOADED,
     )
     save_sessions(sessions)
@@ -137,10 +173,14 @@ async def create_session(data: dict[str, Any] | None = None) -> dict[str, str]:
 
 
 @router.get("/session/{session_id}", response_model=SessionData)
-async def get_session(session_id: str) -> SessionData:
+async def get_session(
+    session_id: str,
+    ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
+) -> SessionData:
     """Get session status and data."""
     session = sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    require_owner(session.owner_id, ctx, "Session not found")
     demo_guard.touch(session_id)
     return session

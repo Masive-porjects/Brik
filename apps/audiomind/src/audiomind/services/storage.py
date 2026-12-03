@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from audiomind.config import settings
@@ -33,6 +35,84 @@ _client: Any = None
 
 class StorageError(RuntimeError):
     """Raised when an object store operation cannot be completed."""
+
+
+class DeleteOutcome(StrEnum):
+    """What a :func:`delete_file` call actually established.
+
+    ``FAILED`` is not a synonym for "the object was already gone": it means the
+    provider never confirmed the delete, so the object may still exist.
+    """
+
+    DELETED = "deleted"
+    ABSENT = "absent"
+    FAILED = "failed"
+
+
+class ObjectPresence(StrEnum):
+    """What an :func:`exists` call actually established.
+
+    ``UNKNOWN`` is deliberately distinct from ``ABSENT``: a timeout, a dropped
+    connection, a permission error or a 5xx says nothing about the object.
+    """
+
+    PRESENT = "present"
+    ABSENT = "absent"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteResult:
+    """Outcome of :func:`delete_file`, with the provider reason when it failed.
+
+    ``error`` is ``None`` unless the call failed; it keeps the exception type
+    and the provider's error code so a caller can decide whether to retry
+    instead of parsing a log line.
+    """
+
+    outcome: DeleteOutcome
+    key: str
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ExistsResult:
+    """Outcome of :func:`exists`, with the provider reason when it is unknown."""
+
+    presence: ObjectPresence
+    key: str
+    error: str | None = None
+
+
+# Error codes that mean "this object does not exist". A HEAD response carries no
+# body, so S3 reports ``404`` there instead of ``NoSuchKey``; R2 reports
+# ``NoSuchKey``/``NotFound`` depending on the operation. A missing *bucket* is
+# infrastructure, not absence, and is excluded below.
+_ABSENT_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchObject", "NotFound"})
+_NOT_ABSENT_CODES = frozenset({"NoSuchBucket", "NoSuchBucketPolicy"})
+
+
+def _is_confirmed_absent(exc: BaseException) -> bool:
+    """Whether ``exc`` proves the *object* is gone, not merely that a call failed.
+
+    Duck-typed on purpose: importing botocore here would drag the SDK into
+    import time, which the lazy-client rule in the module docstring forbids and
+    which the test harness relies on.
+    """
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return False
+    error = response.get("Error")
+    if not isinstance(error, dict):
+        return False
+    code = error.get("Code")
+    if isinstance(code, str) and code in _NOT_ABSENT_CODES:
+        return False
+    if isinstance(code, str) and code in _ABSENT_OBJECT_CODES:
+        return True
+    metadata = response.get("ResponseMetadata")
+    status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+    return status == 404
 
 
 def get_s3_client() -> Any:
@@ -207,20 +287,53 @@ def download_to(key: str, local_path: str) -> str:
     return local_path
 
 
-def delete_file(key: str) -> None:
-    """Delete an object. Missing keys are not an error (idempotent delete)."""
-    client = get_s3_client()
+def delete_file(key: str) -> DeleteResult:
+    """Delete an object and report exactly what the provider established.
+
+    S3 and R2 answer ``DELETE`` with 204 whether or not the key existed, so a
+    successful call means "the object is no longer served", not "it was there".
+    ``ABSENT`` is therefore only returned when the provider itself answers
+    with a not-found error, which most providers do not do for ``DELETE``.
+
+    This function never raises and never turns a failure into a success: an
+    unconfigured client, a permission error, a timeout or a 5xx all come back as
+    ``FAILED`` with ``error`` populated, because the object may still exist.
+    """
     try:
+        client = get_s3_client()
         client.delete_object(Bucket=settings.r2_bucket, Key=key)
     except Exception as exc:
-        logger.warning("R2 delete failed for %r: %s", key, exc)
+        if _is_confirmed_absent(exc):
+            logger.info("R2 delete of %r: provider reports it absent", key)
+            return DeleteResult(DeleteOutcome.ABSENT, key)
+        logger.warning(
+            "R2 delete failed for %r: %s: %s", key, type(exc).__name__, exc
+        )
+        return DeleteResult(
+            DeleteOutcome.FAILED, key, f"{type(exc).__name__}: {exc}"
+        )
+    logger.info("Deleted %r from R2", key)
+    return DeleteResult(DeleteOutcome.DELETED, key)
 
 
-def exists(key: str) -> bool:
-    """Whether an object exists in the bucket."""
-    client = get_s3_client()
+def exists(key: str) -> ExistsResult:
+    """Check whether an object exists, distinguishing "absent" from "unknown".
+
+    Only a not-found answer from the provider yields ``ABSENT``. A timeout, a
+    dropped connection, a permission error, a 5xx, an unconfigured client or any
+    unexpected exception yields ``UNKNOWN`` with ``error`` populated: turning
+    those into ``ABSENT`` is what makes a garbage collector delete live audio.
+    """
     try:
+        client = get_s3_client()
         client.head_object(Bucket=settings.r2_bucket, Key=key)
-    except Exception:
-        return False
-    return True
+    except Exception as exc:
+        if _is_confirmed_absent(exc):
+            return ExistsResult(ObjectPresence.ABSENT, key)
+        logger.warning(
+            "R2 existence check failed for %r: %s: %s", key, type(exc).__name__, exc
+        )
+        return ExistsResult(
+            ObjectPresence.UNKNOWN, key, f"{type(exc).__name__}: {exc}"
+        )
+    return ExistsResult(ObjectPresence.PRESENT, key)

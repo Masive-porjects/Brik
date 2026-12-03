@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # License
     license_key: str = ""  # AUDIOMIND_LICENSE_KEY env var
 
+    # Auth fail-closed switch. The fixed DEV identity is reachable only when
+    # this is explicitly true AND Supabase is unavailable. Production must
+    # leave it false: a token that cannot be validated is then a 503, never a
+    # user. Local development without Supabase may set it explicitly.
+    allow_dev_auth: bool = False  # AUDIOMIND_ALLOW_DEV_AUTH
+
     # ── Client demo mode ────────────────────────────────────────────────
     # All demo knobs default to the historic "master all presets" behavior
     # so a deployment that sets no env vars is byte-for-byte the same as

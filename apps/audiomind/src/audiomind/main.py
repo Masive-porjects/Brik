@@ -6,7 +6,6 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.requests import Request
 
 from audiomind.api.agent import router as agent_router
 from audiomind.api.batch import router as batch_router
@@ -19,6 +18,7 @@ from audiomind.api.songstarter import router as songstarter_router
 from audiomind.api.splitter import router as splitter_router
 from audiomind.api.upload import router as upload_router
 from audiomind.config import settings
+from audiomind.middleware.body_limit import BodySizeLimitMiddleware
 from audiomind.services import demo_guard
 
 
@@ -50,13 +50,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Increase upload body limit from default 16MB to match config.
-# ``Request.max_body_size`` is a runtime monkey-patch (Starlette's Request
-# class exposes no such attribute — upload.py reads it at startup to enforce
-# the same limit); the ``# type: ignore[attr-defined]`` documents the
-# intentional deviation while keeping direct attribute assignment.
-Request.max_body_size = settings.max_file_size_mb * 1024 * 1024  # type: ignore[attr-defined]
-app.state.max_body_size = settings.max_file_size_mb * 1024 * 1024
+# Reject oversized upload bodies before FastAPI buffers the whole multipart
+# (routing calls ``await request.form()`` before the endpoint runs). The limit
+# is read per request from settings, so configuration stays authoritative.
+# Registered before CORS: the later-added middleware is outermost, so CORS
+# decorates the early 413 and the browser can read the message.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    path_patterns=(
+        r"^/api/upload$",
+        r"^/api/session/[^/]+/reference-file$",
+    ),
+)
 
 app.add_middleware(
     CORSMiddleware,
