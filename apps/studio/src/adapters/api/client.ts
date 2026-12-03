@@ -1,4 +1,5 @@
 import type { IntentProfile } from "@midimastering/agent";
+import { LICENSE_KEY_STORAGE_KEY } from "./licenseStorage";
 
 export type { IntentProfile };
 
@@ -425,7 +426,7 @@ export function getReferenceAudioUrl(sessionId: string, presetId: string): strin
 export function getStoredLicenseKey(): string | null {
   if (typeof window === "undefined") return null;
   // sessionStorage se borra al cerrar la pestaña — así cada sesión pide la clave
-  return sessionStorage.getItem("waveai_license_key");
+  return sessionStorage.getItem(LICENSE_KEY_STORAGE_KEY);
 }
 
 export function licenseHeaders(): Record<string, string> {

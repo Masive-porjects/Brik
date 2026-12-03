@@ -97,3 +97,15 @@ describe("purgeUserScopedState", () => {
     expect(epochOrder).toBeLessThan(cacheOrder);
   });
 });
+
+describe("shared license key", () => {
+  it("removes the license key so the next user does not inherit it", async () => {
+    window.sessionStorage.setItem("waveai_license_key", "shared-secret");
+    window.sessionStorage.setItem("unrelated-pref", "keep");
+
+    await purgeUserScopedState();
+
+    expect(window.sessionStorage.getItem("waveai_license_key")).toBeNull();
+    expect(window.sessionStorage.getItem("unrelated-pref")).toBe("keep");
+  });
+});

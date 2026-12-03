@@ -8,6 +8,7 @@ import { checkLicense, activateLicense } from "@/lib/api";
 import FloatingNotes from "@/components/FloatingNotes";
 import FloatingGhosts from "@/components/FloatingGhosts";
 import BigGhostWithNotes from "@/components/BigGhostWithNotes";
+import { LICENSE_KEY_STORAGE_KEY } from "@/adapters/api/licenseStorage";
 
 interface LicenseGuardProps {
   children: React.ReactNode;
@@ -99,7 +100,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
       const res = await activateLicense(key);
       if (res.success) {
         // sessionStorage — vive solo en esta pestaña, se borra al cerrar
-        sessionStorage.setItem("waveai_license_key", key);
+        sessionStorage.setItem(LICENSE_KEY_STORAGE_KEY, key);
         setStatus("unlocked");
       }
     } catch (err) {

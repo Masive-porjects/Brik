@@ -1,6 +1,7 @@
 "use client";
 
 import { revokeAllBlobCaches } from "@/adapters/api/blobCache";
+import { LICENSE_KEY_STORAGE_KEY } from "@/adapters/api/licenseStorage";
 import { bumpMediaIdentityEpoch } from "@/adapters/api/mediaSession";
 import { resetAudioPlayer } from "@/features/audio/store/audioPlayerStore";
 import { resetAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
@@ -51,6 +52,9 @@ export async function purgeUserScopedState(sinks: PurgeSinks = {}): Promise<void
   try {
     clearSessionKeys(window.localStorage);
     clearSessionKeys(window.sessionStorage);
+    // The shared license key grants privileges: the next user must not
+    // inherit the previous user's.
+    window.sessionStorage.removeItem(LICENSE_KEY_STORAGE_KEY);
     window.localStorage.removeItem("waveia_last_auth_provider");
   } catch {
     // Storage may be blocked; the remaining sinks still need to be purged.
