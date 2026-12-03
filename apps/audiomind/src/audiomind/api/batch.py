@@ -40,12 +40,14 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.license import require_license
 from audiomind.api.mastering import (
     _dsp_executor,
     _master_result_from_engine,
     _mastering_report_from_engine,
 )
+from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import (
@@ -143,11 +145,15 @@ async def _persist_album_master_to_r2(
     )
 
 
-def _resolve_sessions(session_ids: list[str]) -> list[tuple[str, SessionData]]:
+def _resolve_sessions(
+    session_ids: list[str], ctx: UserContext | None
+) -> list[tuple[str, SessionData]]:
     """Guard: resolve session ids in album order; fail fast on structure.
 
-    400 for an empty list, 404 for an unknown session (naming it), 400 for
-    a session whose original file is missing on disk (naming it). Only
+    400 for an empty list, 404 for an unknown or foreign session (naming it),
+    400 for a session whose original file is missing on disk (naming it).
+    Every id is resolved and authorized before any audio path is checked.
+    Only
     STRUCTURAL problems fail here — per-track measurement/processing
     failures are handled by the endpoints, never here.
     """
@@ -164,16 +170,15 @@ def _resolve_sessions(session_ids: list[str]) -> list[tuple[str, SessionData]]:
     for sid in session_ids:
         session = sessions.get(sid)
         if session is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Session '{sid}' not found.",
-            )
+            raise HTTPException(status_code=404, detail=f"Session '{sid}' not found.")
+        require_owner(session.owner_id, ctx, f"Session '{sid}' not found.")
+        resolved.append((sid, session))
+    for sid, session in resolved:
         if not session.original_path or not Path(session.original_path).exists():
             raise HTTPException(
                 status_code=400,
                 detail=f"Session '{sid}' has no audio file on disk.",
             )
-        resolved.append((sid, session))
     return resolved
 
 
@@ -188,7 +193,9 @@ def _measure_input_lra(session: SessionData) -> float | None:
 
 
 async def _measure_and_negotiate(
-    session_ids: list[str], base_lufs_db: float | None
+    session_ids: list[str],
+    base_lufs_db: float | None,
+    ctx: UserContext | None,
 ) -> tuple[
     list[tuple[str, SessionData]],
     list[float | None],
@@ -202,7 +209,7 @@ async def _measure_and_negotiate(
     failures contribute None to ``lras`` (never aborting the album); the
     negotiation then gives those tracks the album base unchanged.
     """
-    resolved = _resolve_sessions(session_ids)
+    resolved = _resolve_sessions(session_ids, ctx)
     lras: list[float | None] = []
     for _sid, session in resolved:
         try:
@@ -229,6 +236,7 @@ async def _measure_and_negotiate(
 async def negotiate_album_targets(
     req: AlbumNegotiateRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> AlbumNegotiationResult:
     """Measure per-track loudness/LRA and negotiate relative album targets.
 
@@ -238,7 +246,7 @@ async def negotiate_album_targets(
     negotiation never fails the whole album for one bad track.
     """
     resolved, lras, targets, base, median = await _measure_and_negotiate(
-        req.session_ids, req.target_lufs_db
+        req.session_ids, req.target_lufs_db, ctx
     )
 
     tracks: list[AlbumNegotiationTrack] = []
@@ -291,6 +299,7 @@ def _run_track_processing(
 async def process_album(
     req: AlbumProcessRequest,
     _: object = Depends(require_license),  # noqa: B008 — repo-wide FastAPI convention
+    ctx: UserContext | None = Depends(get_optional_user_context),  # noqa: B008
 ) -> AlbumProcessResult:
     """Master a batch of sessions toward negotiated relative targets.
 
@@ -307,7 +316,7 @@ async def process_album(
     continues with the remaining tracks.
     """
     resolved, lras, targets, base, median = await _measure_and_negotiate(
-        req.session_ids, req.target_lufs_db
+        req.session_ids, req.target_lufs_db, ctx
     )
 
     tracks: list[AlbumProcessTrack] = []

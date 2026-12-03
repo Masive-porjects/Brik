@@ -1,9 +1,9 @@
 """Route-level session ownership for the upload/session surface.
 
-Slice 1 of the upload-foundation integration enforces ownership on
-``GET /api/session/{id}`` only. The album and mix-preview ownership cases from
-the source lineage arrive with the batch/mix commits, which are deliberately
-out of this slice, so they are not exercised here.
+Covers ``GET /api/session/{id}`` (R1.22) and the album endpoints
+``POST /api/album/negotiate`` and ``POST /api/album/process`` (R1.22d). The
+album report/download and mix-preview cases from the source lineage target
+endpoints that do not exist on develop, so they are not exercised here.
 """
 
 from __future__ import annotations
@@ -103,3 +103,78 @@ def test_get_session_does_not_require_license(auth, monkeypatch: pytest.MonkeyPa
     )
 
     assert response.status_code == 200, response.text
+
+
+# ── Album endpoints (R1.22d) ──────────────────────────────────────────────
+
+_ALBUM_ROUTES = ["/api/album/negotiate", "/api/album/process"]
+_NO_AUDIO = "has no audio file on disk"
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_rejects_another_users_session_as_not_found(auth, path: str) -> None:
+    foreign = _session(USER_A)
+
+    response = client.post(
+        path, json={"session_ids": [foreign]}, headers=_headers("tok-b")
+    )
+
+    assert response.status_code == 404, response.text
+    assert foreign in response.json()["detail"]
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_authorizes_every_session_before_touching_any(auth, path: str) -> None:
+    own = _session(USER_B)
+    foreign = _session(USER_A)
+    before = upload_mod.sessions[foreign].model_copy(deep=True)
+
+    response = client.post(
+        path, json={"session_ids": [own, foreign]}, headers=_headers("tok-b")
+    )
+
+    # A foreign id anywhere in the album is a 404, raised before the disk
+    # check that would otherwise answer 400 for the caller's own track.
+    assert response.status_code == 404, response.text
+    assert upload_mod.sessions[foreign] == before
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_lets_the_owner_reach_the_structural_checks(auth, path: str) -> None:
+    own = _session(USER_A)
+
+    response = client.post(
+        path, json={"session_ids": [own]}, headers=_headers("tok-a")
+    )
+
+    # Ownership passed; the next guard is the missing audio file.
+    assert response.status_code == 400, response.text
+    assert _NO_AUDIO in response.json()["detail"]
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_keeps_anonymous_sessions_anonymous(auth, path: str) -> None:
+    owned = _session(USER_A)
+    anonymous = _session(None)
+
+    anon_on_owned = client.post(path, json={"session_ids": [owned]})
+    anon_on_anon = client.post(path, json={"session_ids": [anonymous]})
+    user_on_anon = client.post(
+        path, json={"session_ids": [anonymous]}, headers=_headers("tok-a")
+    )
+
+    assert anon_on_owned.status_code == 404, anon_on_owned.text
+    assert anon_on_anon.status_code == 400, anon_on_anon.text
+    assert _NO_AUDIO in anon_on_anon.json()["detail"]
+    assert user_on_anon.status_code == 404, user_on_anon.text
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_rejects_an_invalid_token(auth, path: str) -> None:
+    owned = _session(USER_A)
+
+    response = client.post(
+        path, json={"session_ids": [owned]}, headers=_headers("expired-token")
+    )
+
+    assert response.status_code == 401, response.text
