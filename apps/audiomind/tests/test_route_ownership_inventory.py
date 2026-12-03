@@ -74,6 +74,21 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/separate": _PROJECTS,
     "GET /api/projects/{project_id}/state": _PROJECTS,
     "PATCH /api/projects/{project_id}/state": _PROJECTS,
+    "POST /api/session/{session_id}/process": OWNED_SESSION,
+    "POST /api/session/{session_id}/prerender": OWNED_SESSION,
+    "GET /api/session/{session_id}/prerender/status": OWNED_SESSION,
+    "GET /api/session/{session_id}/prerender/{preset_id}": OWNED_SESSION,
+    "POST /api/session/{session_id}/reference/{preset_id}": OWNED_SESSION,
+    "POST /api/session/{session_id}/reset": OWNED_SESSION,
+    "GET /api/session/{session_id}/audio/reference/{preset_id}": OWNED_SESSION,
+    "POST /api/session/{session_id}/reference-file": OWNED_SESSION,
+    "POST /api/session/{session_id}/compare-reference": OWNED_SESSION,
+    "GET /api/session/{session_id}/audio/reference-file": OWNED_SESSION,
+    "GET /api/session/{session_id}/audio/{audio_type}": OWNED_SESSION,
+    "GET /api/session/{session_id}/metrics": OWNED_SESSION,
+    "GET /api/session/{session_id}/raw": OWNED_SESSION,
+    "GET /api/session/{session_id}/raw-mastered": OWNED_SESSION,
+    "GET /api/session/{session_id}/download/{format}": OWNED_SESSION,
 }
 
 PUBLIC_ALLOWLIST: dict[str, str] = {
@@ -84,21 +99,6 @@ PUBLIC_ALLOWLIST: dict[str, str] = {
 }
 
 PENDING: dict[str, str] = {
-    "POST /api/session/{session_id}/process": "mastering",
-    "POST /api/session/{session_id}/prerender": "mastering",
-    "GET /api/session/{session_id}/prerender/status": "mastering",
-    "GET /api/session/{session_id}/prerender/{preset_id}": "mastering",
-    "POST /api/session/{session_id}/reference/{preset_id}": "mastering",
-    "POST /api/session/{session_id}/reset": "mastering",
-    "GET /api/session/{session_id}/audio/reference/{preset_id}": "mastering",
-    "POST /api/session/{session_id}/reference-file": "mastering",
-    "POST /api/session/{session_id}/compare-reference": "mastering",
-    "GET /api/session/{session_id}/audio/reference-file": "mastering",
-    "GET /api/session/{session_id}/audio/{audio_type}": "mastering",
-    "GET /api/session/{session_id}/metrics": "mastering",
-    "GET /api/session/{session_id}/raw": "mastering",
-    "GET /api/session/{session_id}/raw-mastered": "mastering",
-    "GET /api/session/{session_id}/download/{format}": "mastering",
     "POST /api/session/{session_id}/mix": "mix",
     "GET /api/session/{session_id}/audio/mix": "mix",
     "POST /api/session/{session_id}/split": "splitter",

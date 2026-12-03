@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from audiomind.api.license import require_license
+from audiomind.api.session_access import OwnedSession, owned_session
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.middleware.body_limit import stream_upload_to
@@ -972,6 +973,7 @@ def _run_preset_job(
 async def process_session(
     session_id: str,
     params: MasteringParameters,
+    session: OwnedSession,
     preset_id: str | None = Query(default=None, description="Preset ID for pre-built lookup"),
     source: MasterSource | None = Query(
         default=None,
@@ -1005,9 +1007,6 @@ async def process_session(
     so they are shortcuts for the original source only; a mix master
     always runs the engine. Response shape is unchanged.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     # Which file this run consumes (raises 400 on source=mix without a
     # recoverable mix) — resolved before ANY read so the existence check,
@@ -1281,16 +1280,17 @@ async def process_session(
 
 
 @router.post("/session/{session_id}/prerender")
-async def trigger_prerender(session_id: str, _: object = Depends(require_license)) -> dict[str, Any]:
+async def trigger_prerender(
+    session_id: str,
+    session: OwnedSession,
+    _: object = Depends(require_license),
+) -> dict[str, Any]:
     """Trigger background pre-rendering of all presets for this session.
 
     Launches 8 parallel DSP jobs (one per preset). Each preset's result
     is stored in _prerender_cache and can be served instantly when the
     user selects that preset via GET /prerender/{preset_id}.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
@@ -1335,7 +1335,10 @@ async def trigger_prerender(session_id: str, _: object = Depends(require_license
     }
 
 
-@router.get("/session/{session_id}/prerender/status")
+@router.get(
+    "/session/{session_id}/prerender/status",
+    dependencies=[Depends(owned_session)],
+)
 async def prerender_status(session_id: str) -> dict[str, Any]:
     """Check which presets have been pre-rendered for this session.
 
@@ -1372,7 +1375,9 @@ async def prerender_status(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/prerender/{preset_id}")
-async def get_prerendered(session_id: str, preset_id: str) -> FileResponse:
+async def get_prerendered(
+    session_id: str, session: OwnedSession, preset_id: str
+) -> FileResponse:
     """Serve a pre-rendered master for instant playback.
 
     If the preset is cached, returns the mastered file immediately.
@@ -1385,14 +1390,12 @@ async def get_prerendered(session_id: str, preset_id: str) -> FileResponse:
         path = Path(entry["output_path"])
         if path.exists() and path.stat().st_size > 0:
             # Also update the session so the rest of the app sees it
-            session = sessions.get(session_id)
-            if session:
-                session.mastered_path = str(path)
-                session.master_result = entry.get("master_result")
-                session.validation = entry.get("validation")
-                # Keep the durable pointer in step with the pointer this
-                # endpoint just published.
-                await _persist_master_to_r2(session, path)
+            session.mastered_path = str(path)
+            session.master_result = entry.get("master_result")
+            session.validation = entry.get("validation")
+            # Keep the durable pointer in step with the pointer this
+            # endpoint just published.
+            await _persist_master_to_r2(session, path)
             return FileResponse(str(path), media_type="audio/wav", filename=path.name)
 
     raise HTTPException(
@@ -1407,6 +1410,7 @@ async def get_prerendered(session_id: str, preset_id: str) -> FileResponse:
 )
 async def render_reference(
     session_id: str,
+    session: OwnedSession,
     preset_id: str,
     _: object = Depends(require_license),
 ) -> ReferenceRenderResult:
@@ -1419,9 +1423,6 @@ async def render_reference(
     ``{session_id}_reference_{preset_id}.wav`` exists it is returned
     immediately without re-rendering.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if preset_id not in PRESET_CHAINS:
         raise HTTPException(status_code=400, detail=f"Unknown preset '{preset_id}'")
@@ -1474,7 +1475,7 @@ async def render_reference(
 
 
 @router.post("/session/{session_id}/reset")
-async def reset_session_master(session_id: str) -> SessionData:
+async def reset_session_master(session_id: str, session: OwnedSession) -> SessionData:
     """Revert the mastered state, leaving only the uploaded original.
 
     Clears every master pointer and per-preset output and returns the
@@ -1494,9 +1495,6 @@ async def reset_session_master(session_id: str) -> SessionData:
     downloadable from its stable URL); running the mix again re-marks the
     session as ``completed``.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     session.mastered_path = None
     # The durable R2 pointer goes with the local one: a reset means the user
@@ -1519,11 +1517,10 @@ async def reset_session_master(session_id: str) -> SessionData:
 
 
 @router.get("/session/{session_id}/audio/reference/{preset_id}")
-async def get_reference_audio(session_id: str, preset_id: str) -> FileResponse:
+async def get_reference_audio(
+    session_id: str, session: OwnedSession, preset_id: str
+) -> FileResponse:
     """Serve the rendered Crudo reference WAV for playback."""
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if preset_id not in PRESET_CHAINS:
         raise HTTPException(status_code=400, detail=f"Unknown preset '{preset_id}'")
@@ -1570,6 +1567,7 @@ def _validate_reference_suffix(filename: str) -> str:
 )
 async def upload_reference_file(
     session_id: str,
+    session: OwnedSession,
     file: UploadFile = File(...),
     _: object = Depends(require_license),
 ) -> ReferenceUploadResult:
@@ -1581,9 +1579,6 @@ async def upload_reference_file(
     ``reference_path``/``reference_filename`` (the original uploaded
     name, mirroring ``original_filename``).
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     filename = file.filename
     if not filename:
@@ -1625,7 +1620,11 @@ async def upload_reference_file(
     "/session/{session_id}/compare-reference",
     response_model=ReferenceComparison,
 )
-async def compare_reference(session_id: str, _: object = Depends(require_license)) -> ReferenceComparison:
+async def compare_reference(
+    session_id: str,
+    session: OwnedSession,
+    _: object = Depends(require_license),
+) -> ReferenceComparison:
     """Compare the mastered output against the uploaded external reference.
 
     Pure measurement (spectral diff + loudness/brightness profile); no
@@ -1635,9 +1634,6 @@ async def compare_reference(session_id: str, _: object = Depends(require_license
     decode surface as ``status="error"`` in the payload rather than a
     hard failure.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.reference_path or not Path(session.reference_path).exists():
         raise HTTPException(
@@ -1681,11 +1677,10 @@ async def compare_reference(session_id: str, _: object = Depends(require_license
 
 
 @router.get("/session/{session_id}/audio/reference-file")
-async def get_reference_file_audio(session_id: str) -> FileResponse:
+async def get_reference_file_audio(
+    session_id: str, session: OwnedSession
+) -> FileResponse:
     """Serve the uploaded external reference file for playback."""
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.reference_path or not Path(session.reference_path).exists():
         raise HTTPException(
@@ -1708,6 +1703,7 @@ async def get_reference_file_audio(session_id: str) -> FileResponse:
 @router.get("/session/{session_id}/audio/{audio_type}")
 async def get_audio(
     session_id: str,
+    session: OwnedSession,
     audio_type: str,
     preset_id: str | None = Query(default=None),
 ) -> FileResponse:
@@ -1719,9 +1715,6 @@ async def get_audio(
     A master whose local file was lost with the container is re-hydrated
     from its durable R2 pointer first, so playback survives a redeploy.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if audio_type == "original":
         path = session.original_path
@@ -1747,7 +1740,9 @@ async def get_audio(
 
 
 @router.get("/session/{session_id}/metrics")
-async def get_session_metrics(session_id: str) -> dict[str, Any]:
+async def get_session_metrics(
+    session_id: str, session: OwnedSession
+) -> dict[str, Any]:
     """Full measurement bundle for the adaptive agent (metrics contract).
 
     Everything echoes the session's own measured values; nothing is
@@ -1757,9 +1752,6 @@ async def get_session_metrics(session_id: str) -> dict[str, Any]:
     response degrades with ``profile: null`` and a reason instead of
     failing the whole contract.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
@@ -1826,7 +1818,7 @@ async def get_session_metrics(session_id: str) -> dict[str, Any]:
 
 
 @router.get("/session/{session_id}/raw")
-async def get_raw_audio(session_id: str) -> dict[str, Any]:
+async def get_raw_audio(session_id: str, session: OwnedSession) -> dict[str, Any]:
     """Return raw PCM audio data as JSON for Web Audio API.
 
     Returns:
@@ -1835,9 +1827,6 @@ async def get_raw_audio(session_id: str) -> dict[str, Any]:
     - channels: number of channels
     - duration: duration in seconds
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
@@ -1861,6 +1850,7 @@ async def get_raw_audio(session_id: str) -> dict[str, Any]:
 @router.get("/session/{session_id}/raw-mastered")
 async def get_raw_mastered_audio(
     session_id: str,
+    session: OwnedSession,
     preset_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     """Return raw PCM audio data of the mastered version.
@@ -1870,9 +1860,6 @@ async def get_raw_mastered_audio(
     master lost with the container is re-hydrated from R2 first, so the
     waveform comparison keeps working after a redeploy.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     path = await _resolve_master_file(
         session, preset_id, missing_detail="No mastered audio available"
@@ -1897,6 +1884,7 @@ async def get_raw_mastered_audio(
 @router.get("/session/{session_id}/download/{format}")
 async def download_audio(
     session_id: str,
+    session: OwnedSession,
     format: str,
     preset_id: str | None = Query(default=None),
     _: object = Depends(require_license),
@@ -1909,9 +1897,6 @@ async def download_audio(
     lost with the container is re-hydrated from R2 first, so a master the
     user already paid for stays downloadable after a redeploy.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
 
     source = str(
         await _resolve_master_file(
