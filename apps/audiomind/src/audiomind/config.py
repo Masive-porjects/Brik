@@ -193,6 +193,15 @@ class Settings(BaseSettings):
             "R2_BUCKET_NAME",
         ),
     )
+    # Server secret for the opaque owner scope of R2 keys (Bloque 2 U2): the
+    # first key segment is HMAC-SHA256(owner_id) under this secret, so keys
+    # never carry a user id in clear. ENV-ONLY, at least 32 characters. When R2
+    # is configured (a real deployment) and this is missing or short, building
+    # a key fails closed (StorageError) instead of falling back to the clear
+    # owner id. Rotating it only changes the scope of NEW keys: readers use the
+    # key stored on the session/job, so existing objects stay readable.
+    object_key_secret: str = ""
+
     # INERT since R1.22k: no response is built from it. Session audio is only
     # served through presigned URLs (15 min at most) or authenticated API
     # routes, never through a permanent public bucket URL. Kept so existing

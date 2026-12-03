@@ -32,7 +32,7 @@ import audiomind.api.upload as upload_mod
 from audiomind.api import batch, jobs, mastering
 from audiomind.config import settings
 from audiomind.models.audio import SessionData
-from audiomind.services import agent_jobs, mix_jobs, storage
+from audiomind.services import agent_jobs, mix_jobs, object_keys, storage
 
 OWNER = "8b0d9c1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e"
 MAX_URL_SECONDS = 15 * 60
@@ -72,7 +72,10 @@ def _session(owner_id: str | None, *, is_demo: bool = False) -> SessionData:
 
 def _assert_unguessable(key: str, scope: str, session_id: str) -> None:
     parts = key.split("/")
-    assert parts[0] == scope, key
+    # Owner keys carry the opaque owner scope, never the id in clear (U2).
+    expected = scope if scope in {"demo", "legacy"} else object_keys.owner_scope(scope)
+    assert parts[0] == expected, key
+    assert OWNER not in key, key
     assert parts[1] == session_id, key
     # The third segment is a fresh UUID4: unknowable from the session id.
     assert uuid.UUID(parts[2]).version == 4, key

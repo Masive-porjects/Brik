@@ -15,6 +15,9 @@ const FORWARDED_ENV_KEYS = [
   "AUDIOMIND_R2_ACCESS_KEY_ID",
   "AUDIOMIND_R2_SECRET_ACCESS_KEY",
   "AUDIOMIND_R2_BUCKET",
+  // Opaque owner scope of R2 keys (HMAC secret). Without it the backend
+  // refuses to build keys while R2 is configured (fail closed).
+  "AUDIOMIND_OBJECT_KEY_SECRET",
   "GEMINI_API_KEY",
   // Operational config (wrangler.jsonc "vars").
   "AUDIOMIND_PRERENDER_MODE",

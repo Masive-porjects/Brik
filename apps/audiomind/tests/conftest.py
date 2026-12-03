@@ -57,6 +57,7 @@ from typing import Any
 
 import pytest
 
+from audiomind.config import settings
 from audiomind.services import storage
 from audiomind.services.storage import StorageError
 
@@ -194,6 +195,12 @@ def _never_touch_real_storage(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
         )
 
     monkeypatch.setattr(storage, "get_s3_client", _unconfigured)
+    # The developer .env may configure R2, which makes key building fail
+    # closed without AUDIOMIND_OBJECT_KEY_SECRET (Bloque 2 U2). Tests get a
+    # fixed test-only secret; a test of the fail-closed path clears it.
+    monkeypatch.setattr(
+        settings, "object_key_secret", "test-only-object-key-secret-0123456789abcdef"
+    )
     yield
 
 

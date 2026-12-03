@@ -17,6 +17,7 @@ export interface Env {
   AUDIOMIND_R2_ACCESS_KEY_ID?: string;
   AUDIOMIND_R2_SECRET_ACCESS_KEY?: string;
   AUDIOMIND_R2_BUCKET?: string;
+  AUDIOMIND_OBJECT_KEY_SECRET?: string;
 
   // LLM panel inside the container.
   GEMINI_API_KEY?: string;
