@@ -3,8 +3,10 @@
 Retention rules pinned here:
 
 * The idle TTL only prunes sessions explicitly marked ``is_demo`` that have
-  no owner. Owned sessions and legacy rows (``owner_id`` NULL, not marked
-  demo) are skipped entirely: files, in-memory entry and durable row survive.
+  no owner. Legacy rows (``owner_id`` NULL, not marked demo) and owned
+  sessions without a confirmed original in R2 are skipped entirely: files,
+  in-memory entry and durable row survive. (Owned sessions WITH a confirmed
+  original only lose local files: ``test_original_r2_durability.py``.)
 * ``save_sessions`` no longer turns "absent from the in-memory dict" into a
   delete. Only ids explicitly marked with ``mark_deleted`` reach
   ``delete_many``.
@@ -24,7 +26,6 @@ import soundfile as sf
 from fastapi.testclient import TestClient
 
 from audiomind import session_store
-from audiomind.api import upload as upload_mod
 from audiomind.api.auth import DEV_USER_ID
 from audiomind.api.upload import sessions
 from audiomind.config import settings
@@ -224,12 +225,16 @@ class TestRejectedUploadCleanup:
             calls["marked"].append((sid,))
             real_mark(sid)
 
-        monkeypatch.setattr(upload_mod, "delete_owned", owned)
-        monkeypatch.setattr(upload_mod, "mark_deleted", mark)
+        monkeypatch.setattr(session_store, "delete_owned", owned)
+        monkeypatch.setattr(session_store, "mark_deleted", mark)
         monkeypatch.setattr(settings, "demo_max_duration_seconds", 1.0)
         return calls
 
-    def test_f_authenticated_rejected_upload_uses_delete_owned(
+    # Slice 2 contract: the duration guard runs BEFORE the session exists
+    # (and before any R2 write), so a rejected upload has nothing to delete.
+    # These replaced the R1.22b checks that the cleanup of an already-created
+    # session went through ``delete_owned`` / ``mark_deleted``.
+    def test_f_authenticated_rejected_upload_creates_nothing(
         self,
         fresh_store: FileSessionBackend,
         tmp_path: Path,
@@ -240,15 +245,13 @@ class TestRejectedUploadCleanup:
         )
 
         assert resp.status_code == 422
-        assert len(spies["owned"]) == 1
-        sid, owner = spies["owned"][0]
-        assert owner == DEV_USER_ID
+        assert spies["owned"] == []
         assert spies["marked"] == []
-        assert sid not in sessions
-        assert sid not in _persisted(fresh_store)
-        assert list(settings.upload_dir.glob(f"{sid}*")) == []
+        assert sessions == {}
+        assert _persisted(fresh_store) == {}
+        assert list(settings.upload_dir.iterdir()) == []
 
-    def test_f_anonymous_rejected_upload_is_marked_for_deletion(
+    def test_f_anonymous_rejected_upload_creates_nothing(
         self,
         fresh_store: FileSessionBackend,
         tmp_path: Path,
@@ -258,8 +261,10 @@ class TestRejectedUploadCleanup:
 
         assert resp.status_code == 422
         assert spies["owned"] == []
-        assert len(spies["marked"]) == 1
-        assert spies["marked"][0][0] not in sessions
+        assert spies["marked"] == []
+        assert sessions == {}
+        assert _persisted(fresh_store) == {}
+        assert list(settings.upload_dir.iterdir()) == []
 
 
 # ── (g) delete_owned ────────────────────────────────────────────────────

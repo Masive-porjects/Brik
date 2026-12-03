@@ -48,6 +48,7 @@ from audiomind.api.mastering import (
     _mastering_report_from_engine,
 )
 from audiomind.api.ownership import require_owner
+from audiomind.api.session_access import ensure_original_local
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import (
@@ -180,6 +181,9 @@ def _resolve_sessions(
         )
         resolved.append((sid, session))
     for sid, session in resolved:
+        # After a container restart the original lives only in R2: bring it
+        # back from the stored key, as session_for does for every other route.
+        ensure_original_local(session)
         if not session.original_path or not Path(session.original_path).exists():
             raise HTTPException(
                 status_code=400,

@@ -143,7 +143,7 @@ def test_agent_output_key_is_owner_scoped(captured, tmp_path, kind: str) -> None
 
 def test_no_writer_builds_a_key_from_the_session_id_alone() -> None:
     """The legacy prefixes must not come back through a new call site."""
-    legacy = re.compile(r'build_key\(\s*"(mixes|masters|reports)"')
+    legacy = re.compile(r'build_key\(\s*"(mixes|masters|reports|originals)"')
     offenders = [
         f"{path.relative_to(REPO)}: {match.group(0)}"
         for path in (REPO / "src").rglob("*.py")

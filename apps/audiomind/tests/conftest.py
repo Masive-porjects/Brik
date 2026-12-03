@@ -195,6 +195,13 @@ def _never_touch_real_storage(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
         )
 
     monkeypatch.setattr(storage, "get_s3_client", _unconfigured)
+    # The developer .env may configure R2, and ``POST /api/upload`` stores the
+    # original in R2 whenever ``settings.r2_is_configured`` (Slice 2), so an
+    # outcome would depend on that file. The suite's default world is "R2 not
+    # configured", matching the client stub above; a test that needs R2 sets
+    # these fields (and stubs the storage helpers) itself.
+    for field in ("r2_endpoint", "r2_access_key_id", "r2_secret_access_key", "r2_bucket"):
+        monkeypatch.setattr(settings, field, "")
     # The developer .env may configure R2, which makes key building fail
     # closed without AUDIOMIND_OBJECT_KEY_SECRET (Bloque 2 U2). Tests get a
     # fixed test-only secret; a test of the fail-closed path clears it.

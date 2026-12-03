@@ -13,7 +13,8 @@ without touching any DSP code:
   1GB Railway box).
 * ``touch`` / ``prune_expired_sessions`` — per-session activity timestamps
   and a tolerant TTL janitor (enabled only when
-  ``session_ttl_minutes > 0``).
+  ``session_ttl_minutes > 0``). Idle demo sessions are pruned; idle owned
+  sessions only lose the LOCAL copies that R2 can restore (Slice 2).
 """
 
 from __future__ import annotations
@@ -210,11 +211,13 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
     under ``uploads/`` and ``outputs/`` are removed.
 
     Only explicit demo sessions (``is_demo`` and no owner) are pruned (R1.22b).
-    Owned sessions and legacy rows not marked demo are skipped entirely:
-    files, memory and durable row all stay. Before Slice 2 the local disk is
-    the only copy of an owned original, so it is never evicted here.
+    Legacy rows not marked demo are skipped entirely. Owned sessions are never
+    pruned: their memory entry and durable row always stay. Since Slice 2 an
+    idle owned session whose original is confirmed in R2 has its LOCAL cache
+    evicted instead (:func:`evict_owned_local_cache`); without that
+    confirmation nothing of it is touched.
 
-    Returns the list of pruned session ids.
+    Returns the list of pruned session ids (evictions are not prunes).
     """
     ttl_minutes = settings.session_ttl_minutes
     if ttl_minutes <= 0:
@@ -232,8 +235,8 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
         session = sessions.get(session_id)
         if session is None:
             continue
-        if not session.is_demo or session.owner_id is not None:
-            continue  # owned or legacy: never pruned by the idle TTL
+        if session.owner_id is None and not session.is_demo:
+            continue  # legacy: never pruned nor evicted by the idle TTL
         if session.status in (
             ProcessingStatus.ANALYZING,
             ProcessingStatus.PROCESSING,
@@ -243,6 +246,12 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
             entry.status == "processing" for entry in session.preset_masters.values()
         ):
             continue
+        if session.owner_id is not None:
+            if session.mix_status != "processing":
+                evict_owned_local_cache(session, _prerender_cache)
+                # Forget the idle mark either way; the next use touches it again.
+                _activity.pop(session_id, None)
+            continue  # owned: memory and durable row always stay
         _remove_session_files(session_id, _prerender_cache)
         sessions.pop(session_id, None)
         _activity.pop(session_id, None)
@@ -251,6 +260,77 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
     if pruned:
         save_sessions(sessions)  # best-effort internally
     return pruned
+
+
+def evict_owned_local_cache(
+    session: Any, prerender_cache: dict[str, dict[str, dict[str, Any]]]
+) -> list[Path]:
+    """Delete the local files of an owned session that R2 can restore.
+
+    Closes the R1.22b backlog item: runs ONLY when the session's original is
+    confirmed in R2 (``original_r2_key`` set AND ``storage.exists`` answers
+    ``PRESENT``; ``ABSENT`` or ``UNKNOWN`` evicts nothing). Then each local
+    file is removed only if every pointer the session holds to it has a key
+    that R2 confirms: the original, ``mastered_path``, each preset master and
+    ``mix_path``. Stems, previews and references have no durable copy and stay.
+
+    The in-memory entry stays (there is no reload-on-miss path, so removing it
+    would make the session unreachable until a restart), and neither the
+    durable row nor any R2 object is ever touched. The evicted files come back
+    on the next use: the original through ``session_access.session_for``, the
+    masters and the mix through their own R2 rehydration.
+
+    Returns the removed paths.
+    """
+    from audiomind.services import storage
+
+    def _confirmed(key: str | None) -> bool:
+        if not key:
+            return False
+        return storage.exists(key).presence is storage.ObjectPresence.PRESENT
+
+    if not _confirmed(session.original_r2_key):
+        return []
+
+    # Every pointer to a local file, with the key that can restore it.
+    pointers: list[tuple[str | None, str | None]] = [
+        (session.original_path, session.original_r2_key),
+        (session.mastered_path, session.master_r2_key),
+        (session.mix_path, session.mix_r2_key),
+    ]
+    pointers.extend(
+        (entry.output_path, entry.r2_key) for entry in session.preset_masters.values()
+    )
+    restorable: dict[Path, bool] = {}
+    for path, key in pointers:
+        if not path:
+            continue
+        local = Path(path).resolve()
+        ok = restorable.get(local, True) and (
+            key == session.original_r2_key or _confirmed(key)
+        )
+        restorable[local] = ok
+
+    removed: list[Path] = []
+    for local, ok in restorable.items():
+        if not ok or not local.exists():
+            continue
+        try:
+            local.unlink()
+        except OSError:
+            continue  # tolerate transient locks; retried on the next idle pass
+        removed.append(local)
+
+    if removed:
+        # The pre-render cache serves files by path; drop entries whose file
+        # is gone so they read as "not pre-rendered" rather than as stale.
+        cache = prerender_cache.get(session.session_id, {})
+        gone = {str(path) for path in removed}
+        for preset_id, entry in list(cache.items()):
+            output = entry.get("output_path")
+            if output and str(Path(output).resolve()) in gone:
+                cache.pop(preset_id, None)
+    return removed
 
 
 def _remove_session_files(

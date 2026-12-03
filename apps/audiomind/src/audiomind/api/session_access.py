@@ -14,9 +14,28 @@ everyone, exactly as ``require_owner`` defines.
 
 ``tests/test_route_ownership_inventory.py`` checks that each route listed as
 owned by this mechanism really resolves it.
+
+Original rehydration (Slice 2)
+------------------------------
+Once a caller has passed the ownership check, :func:`session_for` makes sure
+the session's original is on the local disk: when the local file is gone (a
+container restart, or the janitor's eviction of an owned session's cache) and
+the session has a confirmed ``original_r2_key``, the original is downloaded
+from R2 with exactly that stored key. Doing it here, the one place every
+session-addressed route goes through, covers the original-reading routes and
+the jobs they launch without touching each consumer. The path dependencies
+are plain ``def`` functions, so FastAPI runs the download in its threadpool,
+not on the event loop; a route that calls :func:`session_for` from an
+``async`` body (agent chat) blocks for that one download, once per restart.
+Failure is never fatal here: the consumer keeps its own "no audio file"
+answer.
 """
 from __future__ import annotations
 
+import logging
+import os
+import threading
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
@@ -28,9 +47,84 @@ from audiomind.api.auth import (
 )
 from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
+from audiomind.config import settings
 from audiomind.models.audio import SessionData
+from audiomind.services import storage
+from audiomind.services.audio_formats import is_supported
+from audiomind.session_store import save_sessions
+
+logger = logging.getLogger(__name__)
 
 SESSION_NOT_FOUND = "Session not found"
+
+#: One lock per session id, so concurrent requests download an original once.
+_rehydrate_locks: dict[str, threading.Lock] = {}
+_rehydrate_locks_guard = threading.Lock()
+
+
+def _rehydrate_lock(session_id: str) -> threading.Lock:
+    with _rehydrate_locks_guard:
+        return _rehydrate_locks.setdefault(session_id, threading.Lock())
+
+
+def _original_is_local(session: SessionData) -> bool:
+    return bool(session.original_path) and Path(str(session.original_path)).exists()
+
+
+def ensure_original_local(session: SessionData) -> bool:
+    """Bring the original back from R2 when its local copy is missing.
+
+    Returns ``True`` when the original is on the local disk afterwards. Reads
+    ONLY the stored ``original_r2_key`` (never a key rebuilt from the session
+    id) and writes ONLY to a server-chosen path under ``settings.upload_dir``
+    (never to the persisted ``original_path``, which is data, not a target).
+    Never raises: a failure is logged with the redacted key.
+    """
+    key = session.original_r2_key
+    if _original_is_local(session) or not key:
+        return _original_is_local(session)
+
+    with _rehydrate_lock(session.session_id):
+        if _original_is_local(session):
+            return True  # another request rehydrated it meanwhile
+        suffix = Path(key.rsplit("/", 1)[-1]).suffix.lower()
+        upload_dir = settings.upload_dir.resolve()
+        target = (upload_dir / f"{session.session_id}_original_from_r2{suffix}").resolve()
+        if not is_supported(suffix) or target.parent != upload_dir:
+            logger.warning(
+                "Refusing to rehydrate the original of session %s from %s: "
+                "unexpected key or session id shape",
+                session.session_id,
+                storage.redact_key(key),
+            )
+            return False
+        partial = target.with_name(target.name + ".part")
+        try:
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            storage.download_to(key, str(partial))
+            size = partial.stat().st_size
+            if size <= 0:
+                raise storage.StorageError("R2 returned an empty original")
+            os.replace(partial, target)
+        except (storage.StorageError, OSError) as exc:
+            partial.unlink(missing_ok=True)
+            logger.warning(
+                "Could not rehydrate the original of session %s from %s: %s",
+                session.session_id,
+                storage.redact_key(key),
+                type(exc).__name__,
+            )
+            return False
+
+        session.original_path = str(target)
+        save_sessions(sessions)
+        logger.info(
+            "Rehydrated the original of session %s from %s (%d bytes)",
+            session.session_id,
+            storage.redact_key(key),
+            size,
+        )
+        return True
 
 
 def session_for(session_id: str, ctx: UserContext | None) -> SessionData:
@@ -43,6 +137,9 @@ def session_for(session_id: str, ctx: UserContext | None) -> SessionData:
     if session is None:
         raise HTTPException(status_code=404, detail=SESSION_NOT_FOUND)
     require_owner(session.owner_id, ctx, SESSION_NOT_FOUND, is_demo=session.is_demo)
+    # Only after the ownership check: a caller who may not use the session
+    # never costs a download.
+    ensure_original_local(session)
     return session
 
 

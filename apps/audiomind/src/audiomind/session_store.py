@@ -154,13 +154,18 @@ def delete_owned(session_id: str, owner_id: str) -> bool:
         return True
 
 
-def save_sessions(sessions: dict[str, SessionData]) -> None:
+def save_sessions(sessions: dict[str, SessionData]) -> bool:
     """Persist the sessions that changed since the last write.
 
     Best-effort by contract: a persistence failure is logged, never raised,
     because it must not be the reason an audio request fails. What the backends
     report back decides whether a change is considered done, though -- see the
     digest docstring above.
+
+    Returns ``True`` when every changed session's upsert was CONFIRMED (or
+    nothing changed). Deletes are retried on their own and do not affect the
+    result. Most callers ignore it; a caller that must know whether ONE
+    session landed uses :func:`persist_session_confirmed`.
     """
     global _last_digests, _last_owners
 
@@ -206,7 +211,9 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
         # retries it, instead of being written off as done.
         settled = dict(digests)
 
+        upserts_confirmed = True
         if changed and not backend.upsert_many(changed):
+            upserts_confirmed = False
             for sid in changed:
                 settled.pop(sid, None)
 
@@ -226,3 +233,59 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
 
         _last_digests = settled
         _last_owners = owners
+        return upserts_confirmed
+
+
+def persist_session_confirmed(
+    sessions: dict[str, SessionData], session_id: str
+) -> bool:
+    """Save, then report whether ``session_id`` in its CURRENT form is stored.
+
+    ``True`` only when the digest the backend confirmed matches the session as
+    it is now, so a failed upsert of this session (or one of a batch it was in)
+    reads as ``False``. A session missing from ``sessions`` is never confirmed.
+    """
+    save_sessions(sessions)
+    with _save_lock:
+        session = sessions.get(session_id)
+        if session is None:
+            return False
+        current = _digest(session.model_dump(mode="json"))
+        return _last_digests.get(session_id) == current
+
+
+def forget_session(sessions: dict[str, SessionData], session_id: str) -> bool:
+    """Roll ONE just-created session back: memory and durable row together.
+
+    For a request that created a session and then could not make it durable
+    (the upload's persist failure). ``save_sessions`` cannot do this: a failed
+    upsert never records a digest, so absence alone would never delete a row
+    that may have landed anyway (a timeout after the commit).
+
+    The in-memory ``pop`` happens INSIDE ``_save_lock``: popping first would let
+    a concurrent ``save_sessions`` read the session between the delete and the
+    pop and resurrect the row. Owned sessions go through the backend's
+    ``delete_owned`` with their own owner, anonymous ones through
+    ``delete_many``; either way the backend's ownership filter still applies.
+
+    Deliberately bypasses the ``_load_complete`` pruning guard: this is a
+    targeted delete of a session the caller just created, not a prune over an
+    incomplete view.
+
+    Returns ``True`` only when the backend CONFIRMED the delete. ``False``
+    means the row may still exist and the caller must say so.
+    """
+    backend = get_session_backend()  # outside the lock, same order as save_sessions
+
+    with _save_lock:
+        session = sessions.pop(session_id, None)
+        owner_id = session.owner_id if session is not None else _last_owners.get(session_id)
+        if owner_id:
+            ok = backend.delete_owned(session_id, owner_id)
+        else:
+            ok = backend.delete_many([session_id])
+        if ok:
+            _last_digests.pop(session_id, None)
+            _last_owners.pop(session_id, None)
+            _pending_deletes.discard(session_id)
+        return ok

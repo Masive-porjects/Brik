@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -23,15 +24,19 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
 from audiomind.api.license import require_license
+from audiomind.api.mastering import _hydrate_mix_from_r2
 from audiomind.api.session_access import OwnedSession
 from audiomind.api.upload import sessions
 from audiomind.config import settings
+from audiomind.models.audio import SessionData
 from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
 from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.splitter import STEM_NAMES
 from audiomind.processing.stem_balance import TRIM_STEM_RANGE
-from audiomind.services import demo_guard
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.session_store import save_sessions
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -122,6 +127,49 @@ class MixRequest(BaseModel):
                     f"[{TRIM_STEM_RANGE[0]}, {TRIM_STEM_RANGE[1]}]"
                 )
         return value
+
+
+async def _persist_mix_to_r2(session: SessionData, mix_path: str) -> str | None:
+    """Store a delivered synchronous mix in R2 and point ``mix_r2_key`` at it.
+
+    Best-effort, the same policy as the master twin
+    (``mastering._persist_master_to_r2``): the mix is already on the local disk
+    and delivered, and R2 is the insurance that survives a restart, so an R2
+    failure never fails the request. It does clear ``mix_r2_key``, though: the
+    old key points at an OLDER mix, and rehydrating it after a restart would
+    silently serve the wrong audio. No durable copy means an honest 404 later.
+
+    The key comes from ``object_keys`` (owner-scoped, unguessable) and is the
+    only one read back (``_hydrate_mix_from_r2``).
+    """
+    key: str | None = None
+    try:
+        key = object_keys.session_object_key(
+            session.session_id,
+            session.owner_id,
+            session.is_demo,
+            "mixes",
+            f"{session.session_id}_mix.wav",
+        )
+        await asyncio.to_thread(
+            storage.upload_file, mix_path, key, content_type="audio/wav"
+        )
+    except Exception as exc:
+        logger.warning(
+            "Mix of session %s was not persisted to R2 key %s: %s",
+            session.session_id,
+            storage.redact_key(key),
+            type(exc).__name__,
+        )
+        session.mix_r2_key = None
+        return None
+    session.mix_r2_key = key
+    logger.info(
+        "Mix of session %s persisted to R2 key %s",
+        session.session_id,
+        storage.redact_key(key),
+    )
+    return key
 
 
 @router.post("/session/{session_id}/mix")
@@ -236,6 +284,7 @@ async def mix_session(
     session.mix_path = result["mix_path"]
     session.mix_analysis = payload
     session.mix_status = "completed"
+    await _persist_mix_to_r2(session, str(result["mix_path"]))
     demo_guard.touch(session_id)
     save_sessions(sessions)
 
@@ -261,11 +310,20 @@ async def get_mix_audio(
     even after a page reload. ``X-Mix-Status`` reports the live mix state
     so a player can tell a delivered mix from a failed one without a
     second request to ``GET /session/{id}``.
+
+    When the local file is gone (a restart, or the janitor's eviction of an
+    owned session's cache), the mix is re-downloaded from the stored
+    ``mix_r2_key``; no durable copy is an honest 404.
     """
-    if not session.mix_path or not Path(session.mix_path).exists():
-        raise HTTPException(status_code=404, detail="Mix not found for this session")
+    mix_path = session.mix_path
+    if not mix_path or not Path(mix_path).exists():
+        mix_path = await _hydrate_mix_from_r2(session)
+        if not mix_path:
+            raise HTTPException(
+                status_code=404, detail="Mix not found for this session"
+            )
     return FileResponse(
-        session.mix_path,
+        mix_path,
         media_type="audio/wav",
         filename=f"{session_id}_mix.wav",
         headers={"X-Mix-Status": session.mix_status},

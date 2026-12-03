@@ -941,6 +941,7 @@ class AudioVerdict(BaseModel):
 #: whose response model is SessionData must pass this as
 #: ``response_model_exclude`` (a test walks the app to enforce it).
 SESSION_RESPONSE_EXCLUDE: dict[str, Any] = {
+    "original_r2_key": True,
     "master_r2_key": True,
     "mix_r2_key": True,
     "preset_masters": {"__all__": {"r2_key"}},
@@ -961,6 +962,13 @@ class SessionData(BaseModel):
     progress: float = 0.0
     original_path: str | None = None
     original_filename: str | None = None
+    # Durable R2 pointer for the uploaded original (Slice 2, R1.23).
+    # ``original_path`` is only a local cache on the ephemeral container disk;
+    # this key, set only after the object was confirmed in R2, is what brings
+    # the original back after a restart. ``None`` for local-only uploads (R2
+    # not configured) and for sessions created before Slice 2. Persisted,
+    # never exposed (``SESSION_RESPONSE_EXCLUDE``).
+    original_r2_key: str | None = None
     reference_path: str | None = None
     reference_filename: str | None = None
     reference_comparison: ReferenceComparison | None = None
