@@ -270,9 +270,20 @@ class TestMixEndpoint:
         assert resp.content == mix_resp.content, "GET body differs from POST body"
         assert "attachment" in resp.headers.get("content-disposition", "")
 
-    def test_get_mix_audio_without_mix_returns_404(self):
-        """GET /audio/mix for an unknown session → 404."""
+    def test_get_mix_audio_for_unknown_session_returns_404(self):
+        """GET /audio/mix for an unknown session → the uniform session 404."""
         resp = client.get("/api/session/nope-not-a-session/audio/mix")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Session not found"
+
+    def test_get_mix_audio_without_mix_returns_404(self):
+        """GET /audio/mix for a session that has no mix yet → 404."""
+        session_id = str(uuid.uuid4())
+        sessions[session_id] = SessionData(session_id=session_id)
+        try:
+            resp = client.get(f"/api/session/{session_id}/audio/mix")
+        finally:
+            sessions.pop(session_id, None)
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Mix not found for this session"
 

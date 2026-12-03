@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
 from audiomind.api.license import require_license
+from audiomind.api.session_access import OwnedSession
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.character import CHARACTER_PROFILE, is_known_profile
@@ -126,6 +127,7 @@ class MixRequest(BaseModel):
 @router.post("/session/{session_id}/mix")
 async def mix_session(
     session_id: str,
+    session: OwnedSession,
     request: MixRequest | None = None,
     _: None = Depends(require_license),
 ) -> FileResponse:
@@ -162,10 +164,6 @@ async def mix_session(
     last delivered mix). It is also exposed in the ``X-Mix-Result`` header
     and by ``GET /session/{id}``, so the client never has to invent it.
     """
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
@@ -252,6 +250,7 @@ async def mix_session(
 @router.get("/session/{session_id}/audio/mix")
 async def get_mix_audio(
     session_id: str,
+    session: OwnedSession,
     _: None = Depends(require_license),
 ) -> FileResponse:
     """Serve the persisted mix WAV (stable URL for player + download).
@@ -263,8 +262,7 @@ async def get_mix_audio(
     so a player can tell a delivered mix from a failed one without a
     second request to ``GET /session/{id}``.
     """
-    session = sessions.get(session_id)
-    if not session or not session.mix_path or not Path(session.mix_path).exists():
+    if not session.mix_path or not Path(session.mix_path).exists():
         raise HTTPException(status_code=404, detail="Mix not found for this session")
     return FileResponse(
         session.mix_path,
