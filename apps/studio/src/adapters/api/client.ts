@@ -462,6 +462,36 @@ export async function authHeaders(): Promise<Record<string, string>> {
 }
 
 /**
+ * Headers for calls that need an identity (SongStarter).
+ *
+ * Unlike {@link authHeaders}, a failure to READ the session is never treated
+ * as "signed out": `getSession()` throwing or reporting an error means the
+ * identity is unknown, so the call is refused with `ApiError(401)` instead of
+ * going out anonymously (which would, e.g., create an anonymous demo session
+ * for a signed-in user). A session that verifiably does not exist still yields
+ * the license-only headers of an anonymous call.
+ */
+export async function identityHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...licenseHeaders() };
+  let result: Awaited<ReturnType<ReturnType<typeof createClient>["auth"]["getSession"]>>;
+  try {
+    result = await createClient().auth.getSession();
+  } catch {
+    throw new ApiError(IDENTITY_UNVERIFIED, 401);
+  }
+  if (result.error) {
+    throw new ApiError(IDENTITY_UNVERIFIED, 401);
+  }
+  const token = result.data.session?.access_token;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+const IDENTITY_UNVERIFIED = "Session could not be verified";
+
+/**
  * Intenta refrescar la sesión de Supabase después de un 401.
  *
  * Si el refresh tiene éxito (devuelve una sesión con access_token), se actualiza
@@ -1571,7 +1601,7 @@ export interface SavedBeat {
 export async function createSession(): Promise<{ session_id: string }> {
   const res = await fetch(`${API_BASE}/session/new`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: { "Content-Type": "application/json", ...(await identityHeaders()) },
     body: JSON.stringify({}),
   });
   if (!res.ok) {
@@ -1589,7 +1619,7 @@ export async function generateBeat(
     `${API_BASE}/session/${sessionId}/beat/generate`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      headers: { "Content-Type": "application/json", ...(await identityHeaders()) },
       body: JSON.stringify(params),
     },
   );
@@ -1616,7 +1646,7 @@ export async function saveBeat(
   }
   const res = await fetch(`${API_BASE}/beat/save`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: { "Content-Type": "application/json", ...(await identityHeaders()) },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -1628,7 +1658,7 @@ export async function saveBeat(
 
 export async function listBeats(): Promise<SavedBeat[]> {
   const res = await fetch(`${API_BASE}/beats`, {
-    headers: { ...(await authHeaders()) },
+    headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to list beats");
   return res.json();
@@ -1636,7 +1666,7 @@ export async function listBeats(): Promise<SavedBeat[]> {
 
 export async function getBeat(beatId: string): Promise<SavedBeat> {
   const res = await fetch(`${API_BASE}/beat/${beatId}`, {
-    headers: { ...(await authHeaders()) },
+    headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Beat not found");
   return res.json();
@@ -1645,7 +1675,7 @@ export async function getBeat(beatId: string): Promise<SavedBeat> {
 export async function deleteBeat(beatId: string): Promise<{ message: string }> {
   const res = await fetch(`${API_BASE}/beat/${beatId}`, {
     method: "DELETE",
-    headers: { ...(await authHeaders()) },
+    headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to delete beat");
   return res.json();
@@ -1665,7 +1695,7 @@ export async function fetchBeatAudioBlob(
   let url = `${API_BASE}/session/${sessionId}/beat/${beatId}/audio`;
   if (stem) url += `?stem=${encodeURIComponent(stem)}`;
   const res = await fetch(url, {
-    headers: { ...(await authHeaders()) },
+    headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to fetch beat audio");
   return res.blob();
@@ -1681,7 +1711,7 @@ export async function fetchSavedBeatAudioBlob(
   let url = `${API_BASE}/beat/${beatId}/audio`;
   if (stem) url += `?stem=${encodeURIComponent(stem)}`;
   const res = await fetch(url, {
-    headers: { ...(await authHeaders()) },
+    headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to fetch saved beat audio");
   return res.blob();

@@ -645,6 +645,7 @@
     }
   },
   "songstarter": {
+    "identityError": "No pudimos verificar tu sesión. Recarga la página o inicia sesión de nuevo para usar Beats.",
     "title": "Beats",
     "subtitle": "Generador de ideas musicales con Inteligencia Artificial",
     "grooveTitle": "Prueba el groove",

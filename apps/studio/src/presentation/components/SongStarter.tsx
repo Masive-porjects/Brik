@@ -6,6 +6,7 @@ import {
   Trash2, Download, Volume2, VolumeX,
 } from "lucide-react";
 import {
+  ApiError,
   createSession,
   deleteBeat,
   fetchBeatAudioBlob,
@@ -189,6 +190,7 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
   // (sesión nula), SongStarter la crea vía /api/session/new en lugar de
   // inventar un id local que el backend nunca vio.
   const [sessionId, setSessionId] = useState<string | null>(sessionIdProp ?? null);
+  const [identityError, setIdentityError] = useState(false);
 
   // Origen del audio del beat actual: "outputs" para beats recién generados,
   // "projects" para beats cargados de la librería guardada. Cada origen usa un
@@ -208,8 +210,10 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
       try {
         const { session_id } = await createSession();
         setSessionId(session_id);
-      } catch {
-        // No hay sesión: el transporte de audio quedará sin sesionar.
+      } catch (err) {
+        // A signed-in user whose session could not be read is told so,
+        // instead of silently working in an anonymous session.
+        if (err instanceof ApiError && err.status === 401) setIdentityError(true);
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -539,6 +543,19 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
           </p>
         </div>
       </div>
+
+      {identityError && (
+        <div
+          role="alert"
+          className="rounded-xl px-4 py-3 text-sm text-[var(--text-primary)] backdrop-blur-2xl"
+          style={{
+            background: "var(--bg-glass-elevated)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          {t("songstarter.identityError")}
+        </div>
+      )}
 
       {/* ═══════════════════════════════════════════════
            Controls Rack
