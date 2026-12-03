@@ -10,21 +10,24 @@ _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 #: Vercel project and team whose preview deployments may call the API from a
-#: browser. Preview origins look like
-#:   https://<project>-<hash>-<team>.vercel.app
-#:   https://<project>-git-<branch>-<team>.vercel.app
-#: PLACEHOLDER (owner action): the team slug is not recorded anywhere in this
-#: repository. Replace it with the slug from the Vercel dashboard URL
-#: (vercel.com/<team-slug>/wave-ia-studio). The placeholder is upper case on
-#: purpose: browsers send lower-case origins, so until it is replaced no
-#: preview is allowed (fail closed) and no real team can claim the name.
+#: browser. Exactly two preview shapes are accepted (Starlette uses fullmatch):
+#:   deployment   https://<project>-<9 lower-case alphanumerics>-<team>.vercel.app
+#:   branch alias https://<project>-git-<branch>-<team>.vercel.app
+#: The deployment hash has no hyphen, so a foreign team whose slug merely ends
+#: in ours cannot pass that shape. Residual risk (low, accepted): the branch
+#: alias segment allows hyphens, so a foreign team whose slug ends in
+#: "-<our team>" and has a project named like ours could match the alias shape,
+#: and a foreign project could be named after one of our deployment hostnames.
+#: The API authenticates with bearer tokens, not cookies, so a matching origin
+#: still cannot act as a user without stealing that user's token.
 VERCEL_PROJECT_NAME = "wave-ia-studio"
-VERCEL_TEAM_SLUG = "TEAM-SLUG-NOT-SET"
+VERCEL_TEAM_SLUG = "waveiamusic-3974"
 
 
 def vercel_preview_origin_regex(project: str, team: str) -> str:
     """Origins of ``project``'s previews in ``team`` (matched with fullmatch)."""
-    return rf"https://{re.escape(project)}-[a-z0-9-]+-{re.escape(team)}\.vercel\.app"
+    p, t = re.escape(project), re.escape(team)
+    return rf"https://{p}-(?:[a-z0-9]{{9}}|git-[a-z0-9]+(?:-[a-z0-9]+)*)-{t}\.vercel\.app"
 
 
 class Settings(BaseSettings):
@@ -53,6 +56,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = [
         "https://www.brikmusic.online",
         "https://brikmusic.online",
+        "https://wave-ia-studio.vercel.app",
         "http://localhost:3000",
         "http://localhost:5173",
     ]

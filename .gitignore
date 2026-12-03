@@ -91,3 +91,6 @@ apps/studio/next-env.d.ts
 
 # RAG: texto extraido, chunks y embeddings de libros con copyright (repo publico)
 apps/audiomind/.rag/
+
+# Vercel CLI link (project/org ids)
+.vercel/
