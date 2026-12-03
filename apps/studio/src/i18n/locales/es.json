@@ -403,7 +403,7 @@
     "splittingTracks": "Separando pistas...",
     "splitDone": "Separado",
     "splitDoneCount": "Separación completa — 4 stems generados",
-    "firstTimeNotice": "Presioná \"Separar Stems\" para empezar. La primera vez descarga el modelo (~1.9 GB) y puede demorar un minuto.",
+    "firstTimeNotice": "Presiona \"Separar Stems\" para empezar. La primera vez descarga el modelo (~1.9 GB) y puede demorar un minuto.",
     "guideNotice": "Usa los botones de reproducción para escuchar cada stem, los faders para ajustar volumen, Mute/Solo para aislar, y Descargar para guardar.",
     "loadAudioPrompt": "Carga un audio para usar el Splitter.",
     "vocals": "Voz",
@@ -530,7 +530,7 @@
       "completed": "Listo",
       "error": "Error"
     },
-    "composerVerdictHint": "Elegí una ruta en la tarjeta y confirmá.",
+    "composerVerdictHint": "Elige una ruta en la tarjeta y confirma.",
     "restart": "Producir de nuevo",
     "promptLabel": "¿Qué quieres lograr?",
     "promptPlaceholder": "Ej: quiero la voz al frente y más pegada en los graves",
@@ -632,16 +632,16 @@
       "analysisFailed": "No se pudo completar el análisis. Inténtalo de nuevo."
     },
     "chat": {
-      "placeholder": "Escribí tu mensaje...",
+      "placeholder": "Escribe tu mensaje...",
       "send": "Enviar",
       "sending": "Enviando...",
       "escalateToast": "Proceso lanzado en segundo plano",
-      "intentPill": "Intención actualizada — confirmá para aplicar",
-      "noHistory": "Sin conversación previa. Escribí algo para empezar.",
+      "intentPill": "Intención actualizada — confirma para aplicar",
+      "noHistory": "Sin conversación previa. Escribe algo para empezar.",
       "thinking": "Brik está pensando...",
-      "error": "No se pudo enviar el mensaje. Probá de nuevo.",
+      "error": "No se pudo enviar el mensaje. Prueba de nuevo.",
       "escalateError": "No se pudo iniciar el proceso. Intenta de nuevo.",
-      "escalateDescription": "El agente va a ejecutar el trabajo en segundo plano. Seguí chateando mientras tanto."
+      "escalateDescription": "El agente va a ejecutar el trabajo en segundo plano. Sigue chateando mientras tanto."
     }
   },
   "songstarter": {
@@ -734,8 +734,8 @@
     "uploadFailed": "Error al subir el archivo",
     "engineUnreachable": "No se pudo conectar con el motor de audio. Verifica tu conexión o intenta más tarde.",
     "cloudUploadFailed": "El track no se pudo guardar en tu biblioteca. La sesión de mastering sigue disponible, pero no aparecerá en Mis Canciones.",
-    "noMasterAvailable": "No hay master disponible para descargar. Procesá el track primero.",
-    "emptyMaster": "El master descargado está vacío. Probá de nuevo o reprocesá el track."
+    "noMasterAvailable": "No hay master disponible para descargar. Procesa el track primero.",
+    "emptyMaster": "El master descargado está vacío. Prueba de nuevo o reprocesa el track."
   },
   "theme": {
     "toggleDark": "Cambiar a tema oscuro",

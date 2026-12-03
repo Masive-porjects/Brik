@@ -5,6 +5,7 @@ import type { User, AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { audioEngine } from "@/adapters/audio/engine";
 import { purgeUserScopedState } from "@/lib/purgeUserState";
+import { setKnownUserId } from "@/adapters/api/knownUser";
 import type { AuthContextType, UserProfile } from "../types";
 import SignOutModal from "../components/SignOutModal";
 
@@ -145,6 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (isMounted) {
           const activeUser = session?.user ?? null;
+          setKnownUserId(activeUser?.id ?? null);
           setUser(activeUser);
           if (activeUser) {
             await fetchProfile(activeUser.id, activeUser);
@@ -178,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
         }
         authUserIdRef.current = activeUserId;
+        setKnownUserId(activeUserId);
       setUser(activeUser);
       if (activeUser) {
         await fetchProfile(activeUser.id, activeUser);
@@ -213,6 +216,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Clear all user-scoped state before redirect
         setProfile(null);
         setUser(null);
+        setKnownUserId(null);
         setTimeout(() => {
           window.location.href = "/";
         }, 900);

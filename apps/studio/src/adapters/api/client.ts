@@ -1,4 +1,5 @@
 import type { IntentProfile } from "@midimastering/agent";
+import { getKnownUserId } from "./knownUser";
 import { LICENSE_KEY_STORAGE_KEY } from "./licenseStorage";
 
 export type { IntentProfile };
@@ -333,7 +334,7 @@ export async function processAudio(
     // backend string, so the app never dies silently mid-master.
     const retryUpload = (reason: string) =>
       new Error(
-        `${reason} El servidor no pudo completar el procesamiento. Reintentá la subida del archivo para volver a empezar.`,
+        `${reason} El servidor no pudo completar el procesamiento. Vuelve a subir el archivo para empezar de nuevo.`,
       );
     switch (res.status) {
       case 502:
@@ -442,22 +443,42 @@ export function licenseHeaders(): Record<string, string> {
  * resolves the caller to a user, and without it every `/projects/*` call is a
  * 401. `getSession()` reads the stored session and works outside React.
  *
- * Never throws: when Supabase is not configured (local dev) or there is no
- * session, it returns only the license headers so the call still reaches the
- * backend and the dev fallback applies.
+ * With no known user (guest, local dev without Supabase) it never throws: a
+ * missing or unreadable session yields only the license headers, so the call
+ * still reaches the backend anonymously and the dev fallback applies.
+ *
+ * With a known signed-in user ({@link getKnownUserId}) it never degrades to
+ * anonymous: a `getSession()` that throws, reports an error, or comes back
+ * empty is refused with `ApiError(401)` before any request is sent. Sending
+ * the user's own calls without the bearer would turn them into 404s and
+ * prompt a re-upload that orphans the original session (Bloque 2 U6).
  */
 export async function authHeaders(): Promise<Record<string, string>> {
+  return buildIdentityHeaders(getKnownUserId() !== null);
+}
+
+/**
+ * Shared body of {@link authHeaders} and {@link identityHeaders}.
+ * `strict`: a session that cannot be read, or is missing, is an error instead
+ * of an anonymous call.
+ */
+async function buildIdentityHeaders(strict: boolean): Promise<Record<string, string>> {
   const headers: Record<string, string> = { ...licenseHeaders() };
+  let token: string | undefined;
   try {
-    const {
-      data: { session },
-    } = await createClient().auth.getSession();
-    if (session?.access_token) {
-      headers.Authorization = `Bearer ${session.access_token}`;
-    }
+    const result = await createClient().auth.getSession();
+    // A missing or malformed result is a failed read, like an error.
+    if (!result || result.error) throw new Error("session read failed");
+    token = result.data?.session?.access_token;
   } catch {
-    // No browser client (env missing) or getSession failed: proceed without
-    // auth rather than breaking the call, matching the dev/no-session path.
+    if (strict) throw new ApiError(IDENTITY_UNVERIFIED, 401);
+    return headers;
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  } else if (strict && getKnownUserId() !== null) {
+    // A known user whose stored session is gone: identity lost, not a guest.
+    throw new ApiError(IDENTITY_UNVERIFIED, 401);
   }
   return headers;
 }
@@ -470,24 +491,11 @@ export async function authHeaders(): Promise<Record<string, string>> {
  * identity is unknown, so the call is refused with `ApiError(401)` instead of
  * going out anonymously (which would, e.g., create an anonymous demo session
  * for a signed-in user). A session that verifiably does not exist still yields
- * the license-only headers of an anonymous call.
+ * the license-only headers of an anonymous call, unless the browser knows a
+ * user is signed in: then the missing session is refused as well.
  */
 export async function identityHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { ...licenseHeaders() };
-  let result: Awaited<ReturnType<ReturnType<typeof createClient>["auth"]["getSession"]>>;
-  try {
-    result = await createClient().auth.getSession();
-  } catch {
-    throw new ApiError(IDENTITY_UNVERIFIED, 401);
-  }
-  if (result.error) {
-    throw new ApiError(IDENTITY_UNVERIFIED, 401);
-  }
-  const token = result.data.session?.access_token;
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
+  return buildIdentityHeaders(true);
 }
 
 const IDENTITY_UNVERIFIED = "Session could not be verified";

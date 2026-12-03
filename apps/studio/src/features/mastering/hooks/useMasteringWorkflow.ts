@@ -428,7 +428,7 @@ export function useMasteringWorkflow(
           }
           const timeoutMsg = t(
             "errors.analysisTimeout",
-            "El análisis del audio tardó demasiado. Reintentá subiendo el track de nuevo.",
+            "El análisis del audio tardó demasiado. Vuelve a subir el track.",
           );
           setError(timeoutMsg);
           setErrorModal({
