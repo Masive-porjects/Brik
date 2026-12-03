@@ -11,10 +11,14 @@ This probe therefore uses a real ``public.tracks`` row (with its real
 storage, and then asserts the artifact is downloadable.
 
 Writes are scoped to that one track id, which the script generates.
+
+NOTE: ``POST /api/jobs/master`` was removed in R1.22f, so this probe now
+gets 404. It is kept for reference until a project-scoped probe replaces it.
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import time
@@ -31,10 +35,20 @@ from supabase import create_client  # noqa: E402
 
 from audiomind.config import settings  # noqa: E402
 
-BASE = "https://waveia-dev.up.railway.app"
+
+def _base_url() -> str:
+    """Target backend from the mandatory ``BASE_URL`` variable (no default)."""
+    base = os.environ.get("BASE_URL", "").strip().rstrip("/")
+    if not base:
+        sys.exit(
+            "BASE_URL is required, e.g. BASE_URL=https://<worker>.workers.dev. "
+            "There is no default target."
+        )
+    return base
 
 
 def main() -> None:
+    base = _base_url()
     sb = create_client(settings.supabase_url, settings.supabase_service_role_key)
     rows = (
         sb.table("tracks")
@@ -64,7 +78,7 @@ def main() -> None:
     }
 
     started = time.monotonic()
-    res = httpx.post(f"{BASE}/api/jobs/master", json=payload, timeout=1800.0)
+    res = httpx.post(f"{base}/api/jobs/master", json=payload, timeout=1800.0)
     print(f"master sync: HTTP {res.status_code} en {time.monotonic() - started:.0f}s")
     if res.status_code != 200:
         print(res.text[:600].encode("ascii", "replace").decode())

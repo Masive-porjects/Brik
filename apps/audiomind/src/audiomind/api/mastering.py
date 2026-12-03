@@ -329,7 +329,7 @@ async def _persist_master_to_r2(
 
     Returns the key on success and ``None`` on ANY failure. It never raises:
     the master already exists on the local disk, and R2 is only the insurance
-    that survives a Railway redeploy. Turning an R2 outage into a failed
+    that survives a container redeploy. Turning an R2 outage into a failed
     mastering request would be a regression (the user already has the file),
     and silently swallowing it is the documented policy of the mix twin
     ``_record_mix_on_session``.

@@ -1,7 +1,7 @@
 """Cloudflare R2 object storage (S3-compatible).
 
-R2 is the durable home of generated audio. The container filesystem is
-ephemeral on Railway: a WAV written to ``outputs/`` disappears on redeploy,
+R2 is the durable home of generated audio. The container disk is
+ephemeral: a WAV written to ``outputs/`` disappears on redeploy,
 and a mix that "finished" then 404s for the user. R2 keeps the bytes.
 
 Design rules

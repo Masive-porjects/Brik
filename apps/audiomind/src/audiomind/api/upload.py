@@ -23,7 +23,7 @@ from audiomind.session_store import load_sessions, save_sessions
 router = APIRouter()
 
 # Session store — restored from disk so sessions survive restarts/redeploys
-# when a Railway volume is mounted at /app/uploads.
+# when a persistent volume is mounted at /app/uploads.
 sessions: dict[str, SessionData] = load_sessions()
 
 # Strong references to background analysis tasks so they are never GC'd

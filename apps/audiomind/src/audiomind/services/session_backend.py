@@ -3,7 +3,7 @@
 WHY A BACKEND INTERFACE
 -----------------------
 Sessions used to be mirrored to a single ``sessions.json`` file. That file
-lives on Railway's ephemeral disk, so a redeploy erased every session even
+lives on the ephemeral container disk, so a redeploy erased every session even
 though the audio itself was already durable in Cloudflare R2 (§3.1.2, §3.2.1).
 The pointer was the fragile part. This module moves the record to Postgres
 while keeping ``session_store.load_sessions()`` / ``save_sessions()`` exactly

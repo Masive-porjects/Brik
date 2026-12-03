@@ -583,8 +583,8 @@ def build_agent_result(
 
 
 #: Keys of the ``send_to_master`` payload that describe where the file sat, not
-#: how it measures. They are ephemeral on Railway and already delivered as an
-#: asset, so advertising them inside the metrics is the same mistake the mix job
+#: how it measures. They live on the ephemeral container disk and are already
+#: delivered as an asset, so advertising them inside the metrics is the same mistake the mix job
 #: avoids by dropping ``mix_path``.
 _MASTER_LOCATION_KEYS = frozenset({"master_path", "source_path", "active_master_path"})
 
@@ -660,7 +660,7 @@ def _deliver(state: AgentState) -> dict[str, dict[str, Any] | None]:
     """Upload the agent's outputs to R2 and describe how to fetch them.
 
     Mirrors ``mix_jobs._deliver``: the LOCAL path never travels as the
-    deliverable, because it is ephemeral on Railway -- advertising it is how a
+    deliverable, because it is on the ephemeral container disk -- advertising it is how a
     completed job ends up pointing at a file that no longer exists.
 
     R2 absent is NOT fatal here, unlike the mix job. The diagnosis and the

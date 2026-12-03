@@ -823,7 +823,7 @@ class PresetMasterEntry(BaseModel):
     preset_id: str
     output_path: str | None = None
     # Durable R2 pointer for this preset's master. ``output_path`` is a LOCAL
-    # path and Railway has no persistent disk, so a redeploy leaves it dangling;
+    # path on the ephemeral container disk, so a redeploy leaves it dangling;
     # this key is what re-hydrates the WAV from storage.
     r2_key: str | None = None
     master_result: MasterResultMetrics | None = None
@@ -950,7 +950,7 @@ class SessionData(BaseModel):
     reference_comparison: ReferenceComparison | None = None
     mastered_path: str | None = None
     # Durable R2 pointer for ``mastered_path``. Same story as
-    # ``PresetMasterEntry.r2_key``: the local path is ephemeral on Railway, so
+    # ``PresetMasterEntry.r2_key``: the local path is on the ephemeral container disk, so
     # this key is the only thing that survives a redeploy. Independent of the
     # per-preset keys, because ``mastered_path`` is its own pointer.
     master_r2_key: str | None = None
@@ -1001,7 +1001,7 @@ class SessionData(BaseModel):
         description="Metadatos de mezcla serializados (MixMetadata.model_dump()) para master adaptativo"
     )
     # Durable pointer to the delivered mix in Cloudflare R2. ``mix_path`` is a
-    # LOCAL path and Railway has no persistent disk, so a redeploy leaves the
+    # LOCAL path on the ephemeral container disk, so a redeploy leaves the
     # session pointing at a file that no longer exists. This key survives, and
     # the mastering resolver re-downloads the bytes from it when needed. It is
     # the async mix path (``POST /api/jobs/mix/{id}``) that sets it; sessions

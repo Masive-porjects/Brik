@@ -187,7 +187,7 @@ Traduce lenguaje natural → `IntentProfile` (Gemini + Zod), no toca audio. `voc
 > 1. `docs/README.md` (índice central) **no menciona** la landing, ni el flujo de proyectos, ni R2, ni el orquestador Cloudflare (#P20).
 > 2. `docs/reference/specs/` — `01`, `06` y `07` siguen describiendo el Live Engine y HumanMidi; contradicen "dos motores + flujo de proyectos + orquestador" (#P20).
 > 3. `AGENTS.md` (raíz) dice "sesiones del backend en memoria (dict + SessionCache)" — **ya no es verdad** (sesiones durables en Postgres, §3.1), y no menciona el job de backend en CI ni `apps/orchestrator` (#P20).
-> 4. `docs/runbooks/DEPLOY_RUNBOOK.md`, `apps/orchestrator/README.md`, los `railway.json` y varios comentarios de `apps/audiomind/Dockerfile`/scripts aún describen Railway o el spike como estado operativo; hoy son referencias legacy (#P20).
+> 4. *(R1.22g: los runbooks de Railway se movieron a `docs/archive/railway/` y se borraron los `railway.json`/`nixpacks.json`.)* `apps/orchestrator/README.md` y varios comentarios de `apps/audiomind/Dockerfile`/scripts aún describen Railway o el spike como estado operativo; hoy son referencias legacy (#P20).
 
 ---
 

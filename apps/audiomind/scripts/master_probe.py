@@ -1,4 +1,4 @@
-"""Verify the mastering engine end to end against the deployed dev backend.
+"""Verify the mastering engine end to end against the backend at BASE_URL.
 
 The earlier attempts failed with "No input audio source provided" because they
 sent only ``track_id``. ``dsp_worker.run_master_job`` resolves its input in
@@ -14,17 +14,19 @@ never enough. The fix is to hand the worker a real HTTP URL, which
 Uses an object that already exists in R2 (a previously completed mix) as input,
 so this exercises download -> 13-stage DSP -> upload -> persist with no local
 audio and no test fixture in the repo.
+
+NOTE: ``POST /api/jobs/master`` was removed in R1.22f, so this probe now
+gets 404. It is kept for reference until a project-scoped probe replaces it.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 import uuid
 
 import httpx
-
-BASE = "https://waveia-dev.up.railway.app"
 
 # A real master already in the bucket: 25 MiB WAV, produced by a mix job that
 # completed in production. Public read on this bucket is enabled.
@@ -37,7 +39,20 @@ INPUT_KEY = (
 TERMINAL = {"completed", "error", "failed", "cancelled"}
 
 
+
+def _base_url() -> str:
+    """Target backend from the mandatory ``BASE_URL`` variable (no default)."""
+    base = os.environ.get("BASE_URL", "").strip().rstrip("/")
+    if not base:
+        sys.exit(
+            "BASE_URL is required, e.g. BASE_URL=https://<worker>.workers.dev. "
+            "There is no default target."
+        )
+    return base
+
+
 def main() -> None:
+    base = _base_url()
     source = f"{R2_PUBLIC}/{INPUT_KEY}"
 
     head = httpx.head(source, timeout=60.0, follow_redirects=True)
@@ -59,7 +74,7 @@ def main() -> None:
     }
 
     started = time.monotonic()
-    submitted = httpx.post(f"{BASE}/api/jobs/master", json=payload, timeout=1800.0)
+    submitted = httpx.post(f"{base}/api/jobs/master", json=payload, timeout=1800.0)
     elapsed = time.monotonic() - started
     print(f"submit (sync): HTTP {submitted.status_code} en {elapsed:.0f}s")
 

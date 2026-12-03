@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
-// The demo architecture (docs/runbooks/DEMO_DEPLOYMENT_PLAN.md) FORBIDS proxying the
-// mastering backend through Next.js: the browser talks to Railway FastAPI
+// The demo architecture (docs/archive/railway/DEMO_DEPLOYMENT_PLAN.md) FORBIDS proxying
+// the mastering backend through Next.js: the browser talks to the FastAPI backend
 // directly via the absolute NEXT_PUBLIC_API_URL read in
 // src/adapters/api/config.ts. There are deliberately NO rewrites here.
 const nextConfig: NextConfig = {

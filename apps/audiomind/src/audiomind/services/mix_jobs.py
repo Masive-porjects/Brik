@@ -224,7 +224,7 @@ def _deliver(result: dict[str, Any], session_id: str) -> dict[str, Any]:
     """Upload the mix to R2 and describe how to fetch it.
 
     The local ``mix_path`` is kept out of the job result on purpose: it is
-    ephemeral on Railway, so advertising it as the deliverable is how a
+    on the ephemeral container disk, so advertising it as the deliverable is how a
     completed job ends up pointing at a file that no longer exists.
     """
     local_path = result.get("mix_path")
@@ -259,8 +259,8 @@ def _record_mix_on_session(
     ``_resolve_master_input`` silently falls back to mastering the ORIGINAL
     instead of the mix -- a wrong-output bug that reports no error.
 
-    ``r2_key`` is the durable half. ``mix_path`` is a local path and Railway
-    has no persistent disk, so the key is what lets a redeployed container
+    ``r2_key`` is the durable half. ``mix_path`` is a local path on the
+    ephemeral container disk, so the key is what lets a redeployed container
     re-fetch the bytes.
 
     Never raises: the audio is already in R2 by the time this runs, so failing

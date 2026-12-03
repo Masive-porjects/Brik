@@ -70,8 +70,8 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 ### 4. Guías Operativas (`docs/runbooks/`)
 - [`SETUP.md`](runbooks/SETUP.md): Puesta en marcha del entorno local (venv, bun, dependencias y pitfalls reales).
 - [`DOCKER.md`](runbooks/DOCKER.md): Ejecución del stack completo con Docker Compose.
-- [`DEPLOY_RUNBOOK.md`](runbooks/DEPLOY_RUNBOOK.md): Procedimiento de despliegue en Vercel (Frontend) y Railway (Backend).
-- [`DEMO_DEPLOYMENT_PLAN.md`](runbooks/DEMO_DEPLOYMENT_PLAN.md): Plan de despliegue de arquitectura para entornos productivos.
+- Despliegue del backend (Cloudflare): [`apps/orchestrator/README.md`](../apps/orchestrator/README.md) y [`docs/recovery/decisions.md`](recovery/decisions.md).
+- Runbooks de Railway (obsoletos, solo referencia histórica): [`docs/archive/railway/`](archive/railway/).
 
 ---
 
@@ -98,5 +98,5 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 | ¿Dónde están los reportes formales de cierre de cada fase? | [`docs/evidence/reports/`](evidence/reports/) |
 | ¿Cuáles son las reglas de código y comportamiento de IA? | [`.agents/rules/`](../.agents/rules/) y [`AGENTS.md`](../AGENTS.md) |
 | ¿Cómo funciona la cadena DSP y sus parámetros exactos? | [`docs/reference/specs/08_implementacion_llm.md`](reference/specs/08_implementacion_llm.md) |
-| ¿Cómo desplegar en producción? | [`docs/runbooks/DEPLOY_RUNBOOK.md`](runbooks/DEPLOY_RUNBOOK.md) |
+| ¿Cómo desplegar en producción? | [`apps/orchestrator/README.md`](../apps/orchestrator/README.md) y [`docs/recovery/decisions.md`](recovery/decisions.md) |
 | ¿Qué ve el usuario final y cuál es el mapa UX? | [`docs/manual/USER_MANUAL.md`](manual/USER_MANUAL.md) |

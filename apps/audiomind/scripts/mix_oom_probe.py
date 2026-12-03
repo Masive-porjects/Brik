@@ -1,4 +1,4 @@
-"""Exercise /api/session/{id}/mix against the deployed dev backend.
+"""Exercise /api/session/{id}/mix against the backend at BASE_URL.
 
 The mix endpoint runs HTDemucs stem separation, which is where the container
 was being OOM-killed. Reports HTTP status, wall time and the job payload so a
@@ -9,13 +9,13 @@ Read-only against production: it creates one throwaway session.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import time
 
 import httpx
 
-BASE = "https://waveia-dev.up.railway.app"
 SAMPLE = pathlib.Path("samples/mix_probe.wav")
 
 
@@ -38,7 +38,20 @@ def build_probe_tone() -> pathlib.Path:
     return SAMPLE
 
 
+
+def _base_url() -> str:
+    """Target backend from the mandatory ``BASE_URL`` variable (no default)."""
+    base = os.environ.get("BASE_URL", "").strip().rstrip("/")
+    if not base:
+        sys.exit(
+            "BASE_URL is required, e.g. BASE_URL=https://<worker>.workers.dev. "
+            "There is no default target."
+        )
+    return base
+
+
 def main() -> None:
+    base = _base_url()
     sample = SAMPLE if SAMPLE.exists() else build_probe_tone()
     size_mb = sample.stat().st_size / 1048576
     print(f"probe: {sample} ({size_mb:.2f} MiB)")
@@ -48,7 +61,7 @@ def main() -> None:
     # leaves the mix endpoint looking for an upload that belongs to it.
     with sample.open("rb") as handle:
         uploaded = httpx.post(
-            f"{BASE}/api/upload",
+            f"{base}/api/upload",
             files={"file": ("mix_probe.wav", handle, "audio/wav")},
             timeout=180.0,
         )
@@ -61,7 +74,7 @@ def main() -> None:
     started = time.monotonic()
     try:
         response = httpx.post(
-            f"{BASE}/api/session/{session_id}/mix", json={}, timeout=900.0
+            f"{base}/api/session/{session_id}/mix", json={}, timeout=900.0
         )
     except httpx.TimeoutException:
         elapsed = time.monotonic() - started

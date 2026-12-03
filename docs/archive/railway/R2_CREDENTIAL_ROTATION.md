@@ -1,3 +1,7 @@
+> **OBSOLETO — Railway retirado.** Este documento describe el despliegue en Railway, que ya no se usa.
+> El backend corre en Cloudflare Containers (`apps/orchestrator`, ver `docs/recovery/decisions.md`).
+> Se conserva solo como referencia histórica; no sigas sus pasos.
+
 # Guía de Rotación de Credenciales R2 (Cloudflare)
 > **Objetivo:** Generar nuevas claves, validarlas localmente, actualizar Railway y revocar las antiguas **sin downtime**.
 

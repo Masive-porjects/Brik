@@ -1,3 +1,7 @@
+> **OBSOLETO — Railway retirado.** Este documento describe el despliegue en Railway, que ya no se usa.
+> El backend corre en Cloudflare Containers (`apps/orchestrator`, ver `docs/recovery/decisions.md`).
+> Se conserva solo como referencia histórica; no sigas sus pasos.
+
 # DEPLOY_RUNBOOK.md — WaveAI demo deployment (Vercel + Railway)
 
 > **Branch:** `demo/vercel-railway-client` · **Remote:** `waveia` → https://github.com/waveiamusic/WaveIA.git

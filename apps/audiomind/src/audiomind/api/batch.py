@@ -110,7 +110,7 @@ async def _persist_album_master_to_r2(
     Same policy as the single-track twin in ``api/mastering.py``
     (``_persist_master_to_r2``), inlined here because this module must not
     import that async helper just for one call: the album master is already
-    on disk, R2 is only the insurance that survives a Railway redeploy, and
+    on disk, R2 is only the insurance that survives a container redeploy, and
     turning an R2 outage into a failed album request would throw away a
     finished batch. Never raises.
 
@@ -353,7 +353,7 @@ async def process_album(
         session.status = ProcessingStatus.COMPLETED
         session.progress = 1.0
         session.error = None
-        # Durability: ``outputs/`` is ephemeral on Railway, so the album master
+        # Durability: ``outputs/`` is on the ephemeral container disk, so the album master
         # needs its R2 pointer exactly like the single-track path. Failure is
         # never fatal — the local master stays valid on this container.
         await _persist_album_master_to_r2(session, session.mastered_path)

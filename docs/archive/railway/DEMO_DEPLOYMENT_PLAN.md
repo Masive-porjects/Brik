@@ -1,3 +1,7 @@
+> **OBSOLETO — Railway retirado.** Este documento describe el despliegue en Railway, que ya no se usa.
+> El backend corre en Cloudflare Containers (`apps/orchestrator`, ver `docs/recovery/decisions.md`).
+> Se conserva solo como referencia histórica; no sigas sus pasos.
+
 # DEMO_DEPLOYMENT_PLAN.md — Despliegue del demo (arquitectura aprobada)
 
 > **Fecha:** 2026-09-11

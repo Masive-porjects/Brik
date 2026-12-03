@@ -4,7 +4,8 @@ Runs the real pipeline over HTTP against production, so no local DSP is
 involved: session -> upload -> read-back -> master job -> R2 output -> mix.
 
 Usage:
-  <repo>\\.venv\\Scripts\\python.exe apps\\audiomind\\scripts\\e2e_flow_probe.py <base-url> [...]
+  <repo>\\.venv\\Scripts\\python.exe apps\\audiomind\\scripts\\e2e_flow_probe.py [<base-url> ...]
+  (without arguments it uses the mandatory BASE_URL variable)
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -194,8 +196,20 @@ def probe(base: str) -> bool:
     return ok
 
 
+
+def _base_url() -> str:
+    """Target backend from the mandatory ``BASE_URL`` variable (no default)."""
+    base = os.environ.get("BASE_URL", "").strip().rstrip("/")
+    if not base:
+        sys.exit(
+            "BASE_URL is required, e.g. BASE_URL=https://<worker>.workers.dev. "
+            "There is no default target."
+        )
+    return base
+
+
 def main() -> int:
-    targets = sys.argv[1:] or ["https://waveia-dev.up.railway.app", "https://waveia-production.up.railway.app"]
+    targets = sys.argv[1:] or [_base_url()]
     results: dict[str, bool] = {}
     for base in targets:
         try:
