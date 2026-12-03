@@ -1,0 +1,292 @@
+"""R1.22e: every route that takes a resource id is owned or explicitly public.
+
+The inventory walks the live app, so a new route that accepts an id (path,
+query or body parameter named ``id`` or ending in ``_id``/``_ids``) fails this
+file until it is classified:
+
+* ``OWNED``: the route checks the caller against the resource owner. The value
+  names the mechanism. ``OWNED_SESSION`` means the ``owned_session``
+  dependency, which is verified structurally here and exercised by the cross
+  A/B test below; any other value names the test file that proves ownership.
+* ``PUBLIC_ALLOWLIST``: the id does not select user data. The value is the
+  reason, and it is mandatory.
+* ``PENDING``: known gaps still being closed in R1.22e, one module per commit.
+  The cross A/B test runs on them as ``xfail(strict=True)``, so fixing a route
+  without moving it to ``OWNED`` fails the suite. PENDING must end empty.
+"""
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
+
+import audiomind.api.upload as upload_mod
+from audiomind.config import settings
+from audiomind.main import app
+from audiomind.models.audio import SessionData
+from audiomind.services import supabase_client
+
+client = TestClient(app)
+
+USER_A = "owner-a"
+USER_B = "owner-b"
+
+#: The dependency that loads a session and enforces its owner.
+OWNED_SESSION = "owned_session"
+
+_SONGSTARTER = "tests/test_songstarter_security.py"
+_JOBS = "tests/test_job_ownership.py"
+_PROJECTS = "tests/test_projects_api.py"
+
+OWNED: dict[str, str] = {
+    "GET /api/session/{session_id}": "tests/test_session_ownership.py",
+    "POST /api/album/negotiate": "tests/test_session_ownership.py",
+    "POST /api/album/process": "tests/test_session_ownership.py",
+    "POST /api/session/{session_id}/beat/generate": _SONGSTARTER,
+    "GET /api/session/{session_id}/beat/{beat_id}/audio": _SONGSTARTER,
+    "POST /api/beat/save": _SONGSTARTER,
+    "GET /api/beat/{beat_id}": _SONGSTARTER,
+    "GET /api/beat/{beat_id}/audio": _SONGSTARTER,
+    "DELETE /api/beat/{beat_id}": _SONGSTARTER,
+    "GET /api/jobs/master/{job_id}": _JOBS,
+    "GET /api/jobs/mix/{job_id}": _JOBS,
+    "GET /api/jobs/separate/{job_id}": _JOBS,
+    "GET /api/jobs/agent/{job_id}": _JOBS,
+    "GET /api/jobs/agent/{job_id}/events": _JOBS,
+    "GET /api/projects/{project_id}": _PROJECTS,
+    "GET /api/projects/{project_id}/assets": _PROJECTS,
+    "POST /api/projects/{project_id}/assets/presign": _PROJECTS,
+    "PATCH /api/projects/{project_id}/assets/{asset_id}": _PROJECTS,
+    "GET /api/projects/{project_id}/assets/{asset_id}/download": _PROJECTS,
+    "GET /api/projects/{project_id}/document": "tests/test_project_documents.py",
+    "PUT /api/projects/{project_id}/document": "tests/test_project_documents.py",
+    "DELETE /api/projects/{project_id}/document": "tests/test_project_documents.py",
+    "POST /api/projects/{project_id}/jobs/master": "tests/test_project_jobs.py",
+    "POST /api/projects/{project_id}/jobs/mix": "tests/test_project_jobs.py",
+    "POST /api/projects/{project_id}/separate": _PROJECTS,
+    "GET /api/projects/{project_id}/state": _PROJECTS,
+    "PATCH /api/projects/{project_id}/state": _PROJECTS,
+}
+
+PUBLIC_ALLOWLIST: dict[str, str] = {
+    "POST /api/agent/rag/search": (
+        "book_ids select books of the shared, curated Knowledge Core "
+        "(intelligence/rag); no user data is addressed by id."
+    ),
+}
+
+PENDING: dict[str, str] = {
+    "POST /api/session/{session_id}/process": "mastering",
+    "POST /api/session/{session_id}/prerender": "mastering",
+    "GET /api/session/{session_id}/prerender/status": "mastering",
+    "GET /api/session/{session_id}/prerender/{preset_id}": "mastering",
+    "POST /api/session/{session_id}/reference/{preset_id}": "mastering",
+    "POST /api/session/{session_id}/reset": "mastering",
+    "GET /api/session/{session_id}/audio/reference/{preset_id}": "mastering",
+    "POST /api/session/{session_id}/reference-file": "mastering",
+    "POST /api/session/{session_id}/compare-reference": "mastering",
+    "GET /api/session/{session_id}/audio/reference-file": "mastering",
+    "GET /api/session/{session_id}/audio/{audio_type}": "mastering",
+    "GET /api/session/{session_id}/metrics": "mastering",
+    "GET /api/session/{session_id}/raw": "mastering",
+    "GET /api/session/{session_id}/raw-mastered": "mastering",
+    "GET /api/session/{session_id}/download/{format}": "mastering",
+    "POST /api/session/{session_id}/mix": "mix",
+    "GET /api/session/{session_id}/audio/mix": "mix",
+    "POST /api/session/{session_id}/split": "splitter",
+    "GET /api/session/{session_id}/stems": "splitter",
+    "GET /api/session/{session_id}/stems-manifest": "splitter",
+    "GET /api/session/{session_id}/stem/{stem_name}": "splitter",
+    "POST /api/agent/chat": "agent",
+    "POST /api/jobs/mix/{session_id}": "jobs",
+    "POST /api/jobs/agent/{session_id}": "jobs",
+    "POST /api/jobs/agent/{session_id}/analyze": "jobs",
+}
+
+
+# ── route walking ───────────────────────────────────────────────────────
+
+
+def _is_id(name: str) -> bool:
+    return name == "id" or name.endswith("_id") or name.endswith("_ids")
+
+
+def _flatten(routes: list[Any], prefix: str = "") -> Iterator[tuple[str, APIRoute]]:
+    """Yield ``(full_path, route)``; FastAPI 0.143 keeps included routers nested."""
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            yield from _flatten(
+                included.routes, prefix + route.include_context.prefix
+            )
+        elif isinstance(route, APIRoute):
+            yield prefix + route.path, route
+
+
+def _walk(dependant: Dependant, ids: set[str], calls: set[str]) -> None:
+    calls.add(getattr(dependant.call, "__name__", ""))
+    for field in (*dependant.path_params, *dependant.query_params):
+        if _is_id(field.name):
+            ids.add(field.name)
+    for field in dependant.body_params:
+        annotation = field.field_info.annotation
+        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            ids.update(name for name in annotation.model_fields if _is_id(name))
+        elif _is_id(field.name):
+            ids.add(field.name)
+    for sub in dependant.dependencies:
+        _walk(sub, ids, calls)
+
+
+def _id_routes() -> dict[str, set[str]]:
+    """``"METHOD /path"`` -> names of the dependencies it resolves."""
+    found: dict[str, set[str]] = {}
+    for path, route in _flatten(list(app.routes)):
+        ids: set[str] = set()
+        calls: set[str] = set()
+        _walk(route.dependant, ids, calls)
+        if ids:
+            for method in route.methods or ():
+                found[f"{method} {path}"] = calls
+    return found
+
+
+ID_ROUTES = _id_routes()
+
+
+# ── inventory ───────────────────────────────────────────────────────────
+
+
+def test_every_id_route_is_classified() -> None:
+    classified = set(OWNED) | set(PUBLIC_ALLOWLIST) | set(PENDING)
+    assert sorted(set(ID_ROUTES) - classified) == []
+
+
+def test_no_route_is_classified_twice() -> None:
+    assert set(OWNED) & set(PUBLIC_ALLOWLIST) == set()
+    assert set(OWNED) & set(PENDING) == set()
+    assert set(PUBLIC_ALLOWLIST) & set(PENDING) == set()
+
+
+def test_no_stale_entries() -> None:
+    classified = set(OWNED) | set(PUBLIC_ALLOWLIST) | set(PENDING)
+    assert sorted(classified - set(ID_ROUTES)) == []
+
+
+def test_every_public_route_has_a_reason() -> None:
+    assert all(reason.strip() for reason in PUBLIC_ALLOWLIST.values())
+
+
+def test_owned_evidence_files_exist() -> None:
+    root = Path(__file__).resolve().parents[1]
+    files = {m for m in OWNED.values() if m != OWNED_SESSION}
+    assert sorted(f for f in files if not (root / f).is_file()) == []
+
+
+def test_owned_session_routes_resolve_the_dependency() -> None:
+    missing = [
+        key
+        for key, mechanism in OWNED.items()
+        if mechanism == OWNED_SESSION and OWNED_SESSION not in ID_ROUTES[key]
+    ]
+    assert missing == []
+
+
+# ── cross A/B ───────────────────────────────────────────────────────────
+
+#: Placeholder values for path parameters that are not the session id.
+_PATH_FILL = {
+    "preset_id": "universal",
+    "audio_type": "original",
+    "format": "wav",
+    "stem_name": "vocals",
+}
+
+
+#: Request bodies for routes that take the session id in the body.
+_BODIES: dict[str, Any] = {
+    "POST /api/agent/chat": lambda sid: {"session_id": sid, "message": "hola"},
+}
+
+
+def _session_scoped(key: str) -> bool:
+    return "{session_id}" in key or key in _BODIES
+
+
+class _FakeAuth:
+    def get_user(self, token: str) -> Any:
+        user_id = {"tok-a": USER_A, "tok-b": USER_B}.get(token)
+        if user_id is None:
+            raise RuntimeError("invalid JWT")
+        return SimpleNamespace(user=SimpleNamespace(id=user_id))
+
+
+@pytest.fixture
+def owned_by_a(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A session owned by user A, with two real users and no license gate."""
+    fake = SimpleNamespace(auth=_FakeAuth())
+    monkeypatch.setattr(
+        supabase_client, "get_supabase_client", lambda *_a, **_k: fake
+    )
+    monkeypatch.setattr(settings, "license_key", "")
+    snapshot = dict(upload_mod.sessions)
+    upload_mod.sessions.clear()
+    session_id = str(uuid.uuid4())
+    upload_mod.sessions[session_id] = SessionData(
+        session_id=session_id, owner_id=USER_A
+    )
+    yield session_id
+    upload_mod.sessions.clear()
+    upload_mod.sessions.update(snapshot)
+
+
+def _call(key: str, session_id: str, token: str | None) -> tuple[int, Any]:
+    method, template = key.split(" ", 1)
+    path = template.replace("{session_id}", session_id)
+    for name, value in _PATH_FILL.items():
+        path = path.replace("{" + name + "}", value)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    body = _BODIES[key](session_id) if key in _BODIES else None
+    response = client.request(method, path, headers=headers, json=body)
+    try:
+        detail = response.json()
+    except ValueError:
+        detail = response.text
+    return response.status_code, detail
+
+
+_CROSS_ROUTES = [key for key, mechanism in OWNED.items() if mechanism == OWNED_SESSION]
+assert all(_session_scoped(key) for key in _CROSS_ROUTES)
+assert all(_session_scoped(key) for key in PENDING)
+_CROSS_PARAMS = [pytest.param(key, id=key) for key in _CROSS_ROUTES] + [
+    pytest.param(
+        key,
+        id=key,
+        marks=pytest.mark.xfail(
+            strict=True, reason=f"R1.22e pending: {module} module"
+        ),
+    )
+    for key, module in PENDING.items()
+]
+
+
+@pytest.mark.parametrize("key", _CROSS_PARAMS)
+@pytest.mark.parametrize("intruder", ["tok-b", None], ids=["user-b", "anonymous"])
+def test_only_the_owner_reaches_the_session(
+    key: str, intruder: str | None, owned_by_a: str
+) -> None:
+    """B (or an anonymous caller) is told the session does not exist, and that
+    answer differs from what the owner gets on the same request."""
+    intruder_status, intruder_detail = _call(key, owned_by_a, intruder)
+    owner_status, owner_detail = _call(key, owned_by_a, "tok-a")
+
+    assert intruder_status == 404, intruder_detail
+    assert (owner_status, owner_detail) != (intruder_status, intruder_detail)
