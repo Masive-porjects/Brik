@@ -438,7 +438,7 @@ class TestSeparatePoll:
         )
         separate_mod.run_separate_job(outcome.job_id)
 
-        resp = client.get(f"/api/jobs/separate/{outcome.job_id}")
+        resp = client.get(f"/api/jobs/separate/{outcome.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"
@@ -446,7 +446,7 @@ class TestSeparatePoll:
             assert stem["download_url"].startswith("https://r2.example/")
 
     def test_unknown_job_is_404(self, store: InMemoryJobStore) -> None:
-        assert client.get(f"/api/jobs/separate/{uuid.uuid4()}").status_code == 404
+        assert client.get(f"/api/jobs/separate/{uuid.uuid4()}", headers=_auth()).status_code == 404
 
     def test_processing_job_has_no_urls(
         self, store: InMemoryJobStore, fake_db: _FakeClient
@@ -456,6 +456,6 @@ class TestSeparatePoll:
             user_id="user-a", project_id=pid, asset_id=aid,
             media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
         )
-        resp = client.get(f"/api/jobs/separate/{outcome.job_id}")
+        resp = client.get(f"/api/jobs/separate/{outcome.job_id}", headers=_auth())
         assert resp.status_code == 200
         assert resp.json()["status"] == "processing"

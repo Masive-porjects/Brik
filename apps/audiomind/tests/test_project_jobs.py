@@ -538,7 +538,7 @@ class TestProjectPoll:
         record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
         jobs_mod.run_project_mix_job(record.job_id)
 
-        resp = client.get(f"/api/jobs/mix/{record.job_id}")
+        resp = client.get(f"/api/jobs/mix/{record.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"
@@ -556,7 +556,7 @@ class TestProjectPoll:
         record = jobs_mod.submit_project_master_job(pid, "user-a", aid, fake_db, plan)
         jobs_mod.run_project_master_job(record.job_id)
 
-        resp = client.get(f"/api/jobs/master/{record.job_id}")
+        resp = client.get(f"/api/jobs/master/{record.job_id}", headers=_auth())
         assert resp.status_code == 200
         body = resp.json()
         assert body["status"] == "completed"

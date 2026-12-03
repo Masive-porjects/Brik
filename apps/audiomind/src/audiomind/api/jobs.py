@@ -1,18 +1,23 @@
-"""Stateless mastering jobs API router (Fase 6).
+"""Job API router: submit and poll background DSP jobs.
 
-Provides endpoints to trigger background or synchronous DSP mastering jobs
-that read from and write to Supabase Cloud Storage and PostgreSQL.
+Every ``GET /jobs/<kind>/{job_id}`` (and the agent SSE stream) requires an
+authenticated caller and answers 404 unless the job belongs to them. A job
+is owned through ``meta["user_id"]`` (project jobs) or, for session-scoped
+jobs, through the owner of its session. A job with neither is unknown and
+never readable.
+
+The stateless ``POST /jobs/master`` was removed (R1.22f): it trusted a
+client-supplied ``user_id`` and storage path and wrote with the service role.
+Mastering is submitted through ``POST /api/projects/{id}/jobs/master``.
 """
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
 import time
-import traceback
-import uuid
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
@@ -24,6 +29,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.config import settings
 from audiomind.processing.agentic_loop import (
@@ -39,13 +45,13 @@ from audiomind.services.agent_jobs import (
     submit_agent_job,
     submit_analyze_job,
 )
-from audiomind.services.dsp_worker import (
-    MasterJobPayload,
-    execute_master_job,
-    get_job_status,
-    run_async_master_job,
+from audiomind.services.dsp_worker import get_job_status
+from audiomind.services.job_store import (
+    JobRecord,
+    get_job_store,
+    is_stale,
+    public_view,
 )
-from audiomind.services.job_store import get_job_store, is_stale, public_view
 from audiomind.services.mix_jobs import MixJobOptions, run_mix_job, submit_mix_job
 
 logger = logging.getLogger(__name__)
@@ -53,89 +59,42 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-@router.post(
-    "/master",
-    summary="Execute or enqueue a stateless mastering job",
-    response_model=Any,
-)
-async def submit_master_job(
-    payload: MasterJobPayload,
-    background_tasks: BackgroundTasks,
-    _: object = Depends(require_license),
-) -> Any:
-    """Submit a stateless DSP mastering job.
+def _job_owner(record: JobRecord) -> str | None:
+    """Who owns ``record``: its ``meta["user_id"]``, else its session's owner."""
+    owner = (record.meta or {}).get("user_id")
+    if owner:
+        return str(owner)
+    if record.session_id:
+        from audiomind.api.upload import sessions
 
-    Consumes audio from Supabase Storage or signed URL, executes AudioMind's
-    13-stage mastering pipeline, uploads the final master to 'audio-masters',
-    and updates 'public.masters' in Supabase PostgreSQL.
+        session = sessions.get(record.session_id)
+        if session is not None and session.owner_id:
+            return session.owner_id
+    return None
 
-    If `is_async=True`, queues the job for background execution and immediately
-    returns `{ job_id, status: 'processing' }` with HTTP 202.
-    If `is_async=False`, runs synchronously and returns the complete `MasterJobResult`.
 
-    For the async path the job record is written to the job store BEFORE the
-    task is queued. The client polls as soon as it gets the response, so
-    queueing first would leave a window where a fast poll 404s on a job that
-    exists but has not been registered yet.
+def _owned_job(job_id: str, ctx: UserContext, not_found: str) -> JobRecord:
+    """Return the caller's job or raise 404 without revealing it exists.
+
+    A job with no resolvable owner (legacy rows, an evicted session) is
+    treated as unknown and denied rather than guessed.
     """
-    if payload.is_async:
-        store = get_job_store()
-        record = store.create("master", meta={"track_id": payload.track_id})
-        logger.info(
-            "Mastering job %s queued for track %s",
-            record.job_id,
-            payload.track_id,
-        )
-        background_tasks.add_task(run_async_master_job, payload, record.job_id)
-        return {
-            "job_id": record.job_id,
-            "track_id": payload.track_id,
-            "status": "processing",
-            "message": "Mastering job queued in background",
-        }
-
-    # Synchronous execution
-    job_id = f"job_{uuid.uuid4().hex[:12]}"
-    try:
-        result = execute_master_job(payload, job_id=job_id)
-    except Exception as exc:  # noqa: BLE001 -- the HTTP error is the report
-        # Railway only shows the access log line ("500 Internal Server Error")
-        # unless the handler prints the traceback itself. This app configures no
-        # logging handlers, so `print` is the one sink guaranteed to be visible.
-        print(
-            f"--- ERROR EN /api/jobs/master (job={job_id}, "
-            f"track={payload.track_id}) ---"
-        )
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc) or exc.__class__.__name__,
-        ) from exc
-
-    if not result.success:
-        reason = result.error or "Mastering pipeline failed"
-        # A pipeline that reports `success=False` raised nothing, so there is no
-        # traceback: the reason plus the exact inputs it resolved ARE the
-        # diagnosis. Printing them is what makes the next 500 readable.
-        print(
-            f"--- ERROR EN /api/jobs/master (job={job_id}, "
-            f"track={payload.track_id}, "
-            f"input_audio_url={payload.input_audio_url!r}, "
-            f"input_storage_path={payload.input_storage_path!r}) --- {reason}"
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=reason,
-        )
-    return result
+    record = get_job_store().get(job_id)
+    if record is None or _job_owner(record) != ctx.user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found)
+    return record
 
 
 @router.get(
     "/master/{job_id}",
     summary="Query status and result of a mastering job",
 )
-async def get_master_job(job_id: str) -> dict[str, Any]:
+async def get_master_job(
+    job_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> dict[str, Any]:
     """Retrieve the status and results of an asynchronous mastering job."""
+    _owned_job(job_id, ctx, f"Mastering job '{job_id}' not found")
     status_info = get_job_status(job_id)
     if not status_info:
         raise HTTPException(
@@ -281,7 +240,10 @@ async def submit_mix(
     "/mix/{job_id}",
     summary="Query status and result of a mix job",
 )
-async def get_mix_job(job_id: str) -> dict[str, Any]:
+async def get_mix_job(
+    job_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> dict[str, Any]:
     """Report the state of a submitted mix job.
 
     A job whose worker died mid-mix is reported as ``error``: the worker is
@@ -289,13 +251,7 @@ async def get_mix_job(job_id: str) -> dict[str, Any]:
     leave a ``processing`` row that the client polls forever. The lease is
     what makes that orphan detectable.
     """
-    store = get_job_store()
-    record = store.get(job_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Mix job '{job_id}' not found",
-        )
+    record = _owned_job(job_id, ctx, f"Mix job '{job_id}' not found")
     if is_stale(record):
         return {
             **public_view(record),
@@ -358,7 +314,10 @@ _STALE_SEPARATE_ERROR = (
     "/separate/{job_id}",
     summary="Query status and result of a stem-separation job",
 )
-async def get_separate_job(job_id: str) -> dict[str, Any]:
+async def get_separate_job(
+    job_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> dict[str, Any]:
     """Report the state of a submitted separation job.
 
     A job whose worker died is reported as ``error`` via the lease, exactly
@@ -366,13 +325,7 @@ async def get_separate_job(job_id: str) -> dict[str, Any]:
     URL: the R2 presigned URL is never persisted, because any separation older
     than its expiry would otherwise hand the client a 403 on a valid job.
     """
-    store = get_job_store()
-    record = store.get(job_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Separate job '{job_id}' not found",
-        )
+    record = _owned_job(job_id, ctx, f"Separate job '{job_id}' not found")
     if is_stale(record):
         return {
             **public_view(record),
@@ -576,7 +529,10 @@ async def submit_agent_analyze(
     "/agent/{job_id}",
     summary="Query status and result of an agentic mix+master job",
 )
-async def get_agent_job(job_id: str) -> dict[str, Any]:
+async def get_agent_job(
+    job_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> dict[str, Any]:
     """Report the state of a submitted agent job.
 
     A job whose worker died mid-run is reported as ``error`` via the lease,
@@ -587,13 +543,7 @@ async def get_agent_job(job_id: str) -> dict[str, Any]:
     URL minted at completion expires, and a stored one would hand the client a
     403 on a valid job an hour later.
     """
-    store = get_job_store()
-    record = store.get(job_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent job '{job_id}' not found",
-        )
+    record = _owned_job(job_id, ctx, f"Agent job '{job_id}' not found")
     if is_stale(record):
         return {
             **public_view(record),
@@ -607,19 +557,17 @@ async def get_agent_job(job_id: str) -> dict[str, Any]:
     "/agent/{job_id}/events",
     summary="Stream agent job state and completed stems as server-sent events",
 )
-def stream_agent_job(job_id: str) -> StreamingResponse:
+def stream_agent_job(
+    job_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> StreamingResponse:
     """Stream durable job snapshots until the agent run reaches a terminal state.
 
     The job store remains the source of truth. This endpoint only adapts its
     snapshots to SSE; it does not add a second in-process event bus that could
     diverge across container restarts or replicas.
     """
-    record = get_job_store().get(job_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent job '{job_id}' not found",
-        )
+    _owned_job(job_id, ctx, f"Agent job '{job_id}' not found")
 
     def events():
         last_payload: str | None = None

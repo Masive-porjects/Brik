@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 import audiomind.api.jobs as jobs_mod
 import audiomind.api.upload as upload_mod
 import audiomind.session_store as session_store_mod
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
@@ -40,7 +41,10 @@ from audiomind.services.job_store import (
     public_view,
 )
 
-client = TestClient(app)
+# Job reads require an authenticated owner (R1.22f). The harness enables
+# the dev identity, so any bearer resolves to DEV_USER_ID, and the
+# sessions below are owned by it.
+client = TestClient(app, headers={"Authorization": "Bearer test-owner"})
 
 _SR = 44100
 
@@ -70,6 +74,7 @@ def _register_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
     session = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         original_path=str(audio),
         original_filename="orig.wav",
         analysis=AnalysisResult(

@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient
 
 import audiomind.api.upload as upload_mod
 from audiomind.analysis.verdict import build_verdict
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult, SessionData
@@ -37,7 +38,10 @@ from audiomind.processing import agentic_loop as al
 from audiomind.services import agent_jobs, storage
 from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
 
-client = TestClient(app)
+# Job reads require an authenticated owner (R1.22f). The harness enables
+# the dev identity, so any bearer resolves to DEV_USER_ID, and the
+# sessions below are owned by it.
+client = TestClient(app, headers={"Authorization": "Bearer test-owner"})
 
 _SR = 44100
 _STEMS = ("vocals", "drums", "bass", "other")
@@ -120,9 +124,18 @@ def _register_session(tmp_path: Path) -> str:
     sf.write(audio, np.zeros((_SR, 2), dtype=np.float32), _SR)
     upload_mod.sessions[session_id] = SessionData(
         session_id=session_id,
+        owner_id=DEV_USER_ID,
         original_path=str(audio),
         original_filename="orig.wav",
         analysis=_analysis(),
+    )
+    return session_id
+
+
+def _owned_session(session_id: str) -> str:
+    """Register a session owned by the dev identity so its jobs are readable."""
+    upload_mod.sessions[session_id] = SessionData(
+        session_id=session_id, owner_id=DEV_USER_ID
     )
     return session_id
 
@@ -320,7 +333,7 @@ class TestAgentJobRoute:
 
     def test_a_session_without_audio_is_400(self, agent_env):
         session_id = str(uuid.uuid4())
-        upload_mod.sessions[session_id] = SessionData(session_id=session_id)
+        upload_mod.sessions[session_id] = SessionData(session_id=session_id, owner_id=DEV_USER_ID)
 
         resp = client.post(f"/api/jobs/agent/{session_id}", json={})
 
@@ -351,7 +364,7 @@ class TestAgentJobRoute:
 
     def test_agent_job_events_stream_completed_stems_and_terminal_state(self, agent_env):
         record = agent_env.store.create(
-            "agent", session_id="s1", result={"stem_names": ["drums", "bass"]}
+            "agent", session_id=_owned_session("s1"), result={"stem_names": ["drums", "bass"]}
         )
         agent_env.store.update(
             record.job_id,
@@ -373,7 +386,7 @@ class TestAgentJobRoute:
         assert payload["result"]["stem_names"] == ["drums", "bass"]
 
     def test_agent_job_events_close_after_error_snapshot(self, agent_env):
-        record = agent_env.store.create("agent", session_id="s1")
+        record = agent_env.store.create("agent", session_id=_owned_session("s1"))
         agent_env.store.update(
             record.job_id,
             status=JobStatus.ERROR,
@@ -393,7 +406,7 @@ class TestAgentJobRoute:
     def test_agent_job_events_include_each_new_stem_before_completion(
         self, agent_env, monkeypatch
     ):
-        record = agent_env.store.create("agent", session_id="s1")
+        record = agent_env.store.create("agent", session_id=_owned_session("s1"))
         import audiomind.api.jobs as jobs_api
 
         updates = iter(
@@ -439,7 +452,7 @@ class TestAgentJobRoute:
         # The worker is what normally writes the terminal state, so a worker
         # killed mid-run leaves `processing` behind. The lease is what makes
         # that orphan detectable instead of pollable forever.
-        record = agent_env.store.create("agent", session_id="s1")
+        record = agent_env.store.create("agent", session_id=_owned_session("s1"))
         record.lease_expires_at = datetime.now(UTC) - timedelta(hours=1)
 
         body = client.get(f"/api/jobs/agent/{record.job_id}").json()
@@ -657,6 +670,7 @@ class TestAnalyzeJob:
         session_id = str(uuid.uuid4())
         upload_mod.sessions[session_id] = SessionData(
             session_id=session_id,
+            owner_id=DEV_USER_ID,
             original_path=audio,
             original_filename="shaped.wav",
             analysis=None,  # sin análisis previo: el job mide de cero
@@ -676,7 +690,7 @@ class TestAnalyzeJob:
 
     def test_a_session_without_audio_is_400(self, agent_env):
         session_id = str(uuid.uuid4())
-        upload_mod.sessions[session_id] = SessionData(session_id=session_id)
+        upload_mod.sessions[session_id] = SessionData(session_id=session_id, owner_id=DEV_USER_ID)
 
         resp = client.post(f"/api/jobs/agent/{session_id}/analyze")
 
@@ -745,6 +759,7 @@ class TestAnalyzeJob:
         session_id = str(uuid.uuid4())
         upload_mod.sessions[session_id] = SessionData(
             session_id=session_id,
+            owner_id=DEV_USER_ID,
             original_path=str(agent_env.tmp_path / "no-existe.wav"),
         )
 

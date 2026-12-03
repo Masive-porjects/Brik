@@ -5,10 +5,14 @@ dict (``dsp_worker._active_jobs``) that died with the process. After a
 redeploy, ``GET /api/jobs/master/{id}`` returned 404 for a job the client
 had legitimately submitted, and the poller hung forever.
 
-These tests pin the three properties that fix it:
-  1. the submitted job is readable BEFORE the worker starts (no 404 window),
-  2. the response shape is still the one the Studio client consumes,
-  3. a worker that dies leaves a detectable orphan, not a silent "processing".
+These tests pin the properties that fix it:
+  1. the response shape is still the one the Studio client consumes,
+  2. a worker that dies leaves a detectable orphan, not a silent "processing".
+
+The stateless ``POST /api/jobs/master`` was removed (R1.22f); mastering jobs
+are now submitted through ``POST /api/projects/{id}/jobs/master``, which
+registers the owned record before queueing. Here the record is written the
+same way and read back by its authenticated owner.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from audiomind.api.auth import DEV_USER_ID
 from audiomind.main import app
 from audiomind.services import dsp_worker
 from audiomind.services import job_store as job_store_mod
@@ -44,60 +49,35 @@ def store():
 
 @pytest.fixture
 def client() -> Any:
-    return TestClient(app)
+    # The harness enables the dev identity: any bearer resolves to DEV_USER_ID.
+    return TestClient(app, headers={"Authorization": "Bearer test-owner"})
 
 
-@pytest.fixture
-def queued() -> Any:
-    """Neutralise the background worker so only registration is under test.
-
-    ``TestClient`` runs ``BackgroundTasks`` synchronously, so without this the
-    real worker executes inside the submit call and turns every observation
-    into a pipeline failure. Here we are testing that the record exists
-    BEFORE the worker touches it.
-    """
-    with patch("audiomind.api.jobs.run_async_master_job") as stub:
-        yield stub
-
-
-def _submit(client: TestClient, *, is_async: bool = True) -> dict[str, Any]:
-    resp = client.post(
-        "/api/jobs/master",
-        json={
-            "track_id": str(uuid.uuid4()),
-            "input_audio_url": "https://example.com/audio.wav",
-            "preset_id": "universal",
-            "is_async": is_async,
-        },
+def _submit(store: Any) -> dict[str, Any]:
+    """Register an owned, still-processing master job as projects does."""
+    track_id = str(uuid.uuid4())
+    record = store.create(
+        "master", meta={"track_id": track_id, "user_id": DEV_USER_ID}
     )
-    assert resp.status_code == 200, resp.text
-    return resp.json()
+    return {"job_id": record.job_id, "track_id": track_id}
 
 
-class TestSubmitRegistersBeforeQueueing:
-    """The poller must never 404 a job the server already accepted."""
+class TestStatelessSubmitIsGone:
+    def test_post_jobs_master_no_longer_exists(self, client: TestClient) -> None:
+        resp = client.post(
+            "/api/jobs/master",
+            json={"track_id": str(uuid.uuid4()), "user_id": "someone-else"},
+        )
+        assert resp.status_code in (404, 405), resp.text
 
-    def test_job_is_readable_immediately_after_submit(
-        self, client: TestClient, store: Any, queued: Any
+    def test_owned_job_is_readable_while_processing(
+        self, client: TestClient, store: Any
     ) -> None:
-        body = _submit(client)
-        assert body["status"] == "processing"
-
-        # No worker has run: the record still exists, which is the whole point.
+        body = _submit(store)
         status = client.get(f"/api/jobs/master/{body['job_id']}")
         assert status.status_code == 200, status.text
         assert status.json()["status"] == "processing"
         assert status.json()["track_id"] == body["track_id"]
-
-    def test_registered_job_is_actually_in_the_store(
-        self, client: TestClient, store: Any, queued: Any
-    ) -> None:
-        body = _submit(client)
-        record = store.get(body["job_id"])
-        assert record is not None, "submit must write to the job store"
-        assert record.kind == "master"
-        assert record.meta["track_id"] == body["track_id"]
-        assert record.status is JobStatus.PROCESSING
 
     def test_no_module_level_dict_remains(self) -> None:
         """The process-owned dict is the bug; it must not come back."""
@@ -110,9 +90,9 @@ class TestResponseShapeIsPreserved:
     """The client contract is fixed: ``AsyncJobStatus`` in client.ts."""
 
     def test_legacy_fields_are_present_while_processing(
-        self, client: TestClient, store: Any, queued: Any
+        self, client: TestClient, store: Any
     ) -> None:
-        body = _submit(client)
+        body = _submit(store)
         data = client.get(f"/api/jobs/master/{body['job_id']}").json()
         assert set(data) == {
             "job_id",
@@ -132,10 +112,10 @@ class TestResponseShapeIsPreserved:
         assert client.get("/api/jobs/master/nope_123").status_code == 404
 
     def test_reading_a_job_does_not_mutate_it(
-        self, client: TestClient, store: Any, queued: Any
+        self, client: TestClient, store: Any
     ) -> None:
         """A reader must not overwrite a lease a live worker is refreshing."""
-        body = _submit(client)
+        body = _submit(store)
         first = store.get(body["job_id"])
         assert first is not None
         client.get(f"/api/jobs/master/{body['job_id']}")

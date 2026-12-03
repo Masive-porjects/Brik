@@ -1,4 +1,4 @@
-"""Tests for the stateless DSP mastering worker and jobs API (Fase 6)."""
+"""Tests for the DSP mastering worker and the jobs API surface."""
 
 import uuid
 from unittest.mock import MagicMock, patch
@@ -12,7 +12,6 @@ from audiomind.main import app
 from audiomind.models.audio import MasteringParameters
 from audiomind.services.dsp_worker import (
     MasterJobPayload,
-    MasterJobResult,
     build_job_parameters,
     execute_master_job,
 )
@@ -134,7 +133,8 @@ class TestExecuteMasterJob:
 class TestJobsApiEndpoints:
     @pytest.fixture
     def client(self):
-        return TestClient(app)
+        # The harness enables the dev identity: any bearer is DEV_USER_ID.
+        return TestClient(app, headers={"Authorization": "Bearer test-owner"})
 
     def test_jobs_health(self, client):
         resp = client.get("/api/jobs/health")
@@ -143,99 +143,18 @@ class TestJobsApiEndpoints:
         assert data["status"] == "ok"
         assert data["subsystem"] == "dsp-worker"
 
-    @patch("audiomind.api.jobs.execute_master_job")
-    def test_submit_master_job_sync(self, mock_exec, client):
-        track_id = str(uuid.uuid4())
-        mock_exec.return_value = MasterJobResult(
-            success=True,
-            job_id="job_test123",
-            track_id=track_id,
-            master_id="master_abc",
-            status="completed",
-            storage_path="audio-masters/test.wav",
-        )
-
-        resp = client.post(
-            "/api/jobs/master",
-            json={
-                "track_id": track_id,
-                "input_audio_url": "https://example.com/audio.wav",
-                "preset_id": "universal",
-                "is_async": False,
-            },
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["success"] is True
-        assert data["job_id"] == "job_test123"
-        assert data["status"] == "completed"
-
-    @patch("audiomind.api.jobs.execute_master_job")
-    def test_submit_master_job_reports_pipeline_failure(self, mock_exec, client):
-        """`success=False` is a 500 whose detail is the worker's own reason.
-
-        The stateless endpoint resolves its input from `public.tracks`; when the
-        row does not exist the worker returns `success=False` with that message.
-        The client must keep seeing the real reason, not a generic 500 body.
-        """
-        track_id = str(uuid.uuid4())
-        reason = f"No input audio source provided or found for track {track_id}"
-        mock_exec.return_value = MasterJobResult(
-            success=False,
-            job_id="job_fail123",
-            track_id=track_id,
-            master_id="",
-            status="error",
-            error=reason,
-        )
-
-        resp = client.post(
-            "/api/jobs/master",
-            json={
-                "track_id": track_id,
-                "preset_id": "universal",
-                "is_async": False,
-            },
-        )
-
-        assert resp.status_code == 500
-        assert resp.json()["detail"] == reason
-
-    @patch("audiomind.api.jobs.execute_master_job")
-    def test_submit_master_job_reports_exception(self, mock_exec, client):
-        """An exception becomes a 500 carrying its message, not a bare error."""
-        mock_exec.side_effect = RuntimeError("ffmpeg exploded")
-
+    def test_stateless_submit_route_was_removed(self, client):
+        """R1.22f: the stateless submit trusted a client-supplied identity."""
         resp = client.post(
             "/api/jobs/master",
             json={
                 "track_id": str(uuid.uuid4()),
+                "user_id": "someone-else",
                 "input_audio_url": "https://example.com/audio.wav",
                 "is_async": False,
             },
         )
-
-        assert resp.status_code == 500
-        assert resp.json()["detail"] == "ffmpeg exploded"
-
-    @patch("audiomind.api.jobs.run_async_master_job")
-    def test_submit_master_job_async(self, mock_async_run, client):
-
-        track_id = str(uuid.uuid4())
-        resp = client.post(
-            "/api/jobs/master",
-            json={
-                "track_id": track_id,
-                "input_audio_url": "https://example.com/audio.wav",
-                "preset_id": "fuego",
-                "is_async": True,
-            },
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "processing"
-        assert "job_id" in data
-        assert data["track_id"] == track_id
+        assert resp.status_code in (404, 405)
 
     def test_get_master_job_not_found(self, client):
         resp = client.get("/api/jobs/master/job_nonexistent_999")
