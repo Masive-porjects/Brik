@@ -86,6 +86,7 @@ def _register_session(tmp_path: Path) -> str:
     original_path = tmp_path / "input.wav"
     _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[session_id] = SessionData(
+        is_demo=True,
         session_id=session_id,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path),

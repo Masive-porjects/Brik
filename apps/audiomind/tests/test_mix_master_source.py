@@ -135,6 +135,7 @@ def _register_session(tmp_path: Path, session_id: str | None = None) -> str:
     original_path = tmp_path / f"{sid}_input.wav"
     _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[sid] = SessionData(
+        is_demo=True,
         session_id=sid,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path),
@@ -224,7 +225,7 @@ class TestMixStatusTransitions:
     def test_rejected_request_does_not_touch_the_state(self, tmp_path):
         """A guard rejection (no audio) is not a failed mix."""
         session_id = str(uuid.uuid4())
-        sessions[session_id] = SessionData(session_id=session_id)
+        sessions[session_id] = SessionData(is_demo=True, session_id=session_id)
 
         resp = client.post(f"/api/session/{session_id}/mix")
 

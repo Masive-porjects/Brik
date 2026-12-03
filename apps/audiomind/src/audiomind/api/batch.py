@@ -171,7 +171,9 @@ def _resolve_sessions(
         session = sessions.get(sid)
         if session is None:
             raise HTTPException(status_code=404, detail=f"Session '{sid}' not found.")
-        require_owner(session.owner_id, ctx, f"Session '{sid}' not found.")
+        require_owner(
+            session.owner_id, ctx, f"Session '{sid}' not found.", is_demo=session.is_demo
+        )
         resolved.append((sid, session))
     for sid, session in resolved:
         if not session.original_path or not Path(session.original_path).exists():

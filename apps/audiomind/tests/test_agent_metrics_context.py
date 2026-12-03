@@ -116,7 +116,7 @@ def test_the_chat_prompt_carries_the_metrics_contract(
     monkeypatch.setitem(
         upload_mod.sessions,
         SESSION_ID,
-        SessionData(session_id=SESSION_ID, analysis=_analysis()),
+        SessionData(is_demo=True, session_id=SESSION_ID, analysis=_analysis()),
     )
 
     transport = _RecordingTransport("Diagnostico: medios limpios. Receta: master auto.")

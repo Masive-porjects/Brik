@@ -307,6 +307,24 @@ def test_only_the_owner_reaches_the_session(
     assert (owner_status, owner_detail) != (intruder_status, intruder_detail)
 
 
+@pytest.mark.parametrize("key", _CROSS_ROUTES)
+@pytest.mark.parametrize("caller", ["tok-a", None], ids=["user-a", "anonymous"])
+def test_legacy_unowned_session_is_closed_on_every_route(
+    key: str, caller: str | None, owned_by_a: str
+) -> None:
+    """A pre-ownership row (owner_id=None, is_demo=False) is nobody's demo:
+    every session route hides it, from anonymous and signed-in callers alike."""
+    legacy = str(uuid.uuid4())
+    upload_mod.sessions[legacy] = SessionData(session_id=legacy)
+
+    status, detail = _call(key, legacy, caller)
+
+    if caller is None and key in _AUTH_ROUTES:
+        assert status == 401, detail
+    else:
+        assert (status, detail) == (404, {"detail": "Session not found"})
+
+
 @pytest.mark.parametrize("key", _AUTH_ROUTES)
 def test_a_license_alone_no_longer_queues_work(
     key: str, owned_by_a: str

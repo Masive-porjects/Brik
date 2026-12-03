@@ -66,7 +66,7 @@ def _session_in_the_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """
     monkeypatch.setattr(session_store, "_last_digests", {})
 
-    upload_mod.sessions[SESSION_ID] = SessionData(session_id=SESSION_ID)
+    upload_mod.sessions[SESSION_ID] = SessionData(is_demo=True, session_id=SESSION_ID)
     save_sessions(upload_mod.sessions)
     yield
     upload_mod.sessions.pop(SESSION_ID, None)

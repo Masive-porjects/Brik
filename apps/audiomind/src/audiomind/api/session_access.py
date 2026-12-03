@@ -8,8 +8,9 @@ through :data:`OwnedSession` instead of reading the in-memory dict itself::
 The dependency loads the session and applies :func:`require_owner` before the
 handler body runs and before FastAPI validates the request body, so a caller
 who does not own the session gets the same 404 as for a session that does not
-exist, whatever else the request carries. Anonymous sessions stay usable by
-anonymous callers (the public demo), exactly as ``require_owner`` defines.
+exist, whatever else the request carries. Anonymous demo sessions stay usable
+by anonymous callers (the public demo); unowned legacy sessions are closed to
+everyone, exactly as ``require_owner`` defines.
 
 ``tests/test_route_ownership_inventory.py`` checks that each route listed as
 owned by this mechanism really resolves it.
@@ -41,7 +42,7 @@ def session_for(session_id: str, ctx: UserContext | None) -> SessionData:
     session = sessions.get(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail=SESSION_NOT_FOUND)
-    require_owner(session.owner_id, ctx, SESSION_NOT_FOUND)
+    require_owner(session.owner_id, ctx, SESSION_NOT_FOUND, is_demo=session.is_demo)
     return session
 
 

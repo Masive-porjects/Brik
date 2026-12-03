@@ -67,6 +67,7 @@ def _register_session(tmp_path: Path, with_audio: bool = True) -> str:
         original_path = tmp_path / "input.wav"
         _write_tone(original_path, hz=220.0, seconds=1.0)
     sessions[session_id] = SessionData(
+        is_demo=True,
         session_id=session_id,
         status=ProcessingStatus.UPLOADED,
         original_path=str(original_path) if original_path else None,
@@ -279,7 +280,7 @@ class TestMixEndpoint:
     def test_get_mix_audio_without_mix_returns_404(self):
         """GET /audio/mix for a session that has no mix yet → 404."""
         session_id = str(uuid.uuid4())
-        sessions[session_id] = SessionData(session_id=session_id)
+        sessions[session_id] = SessionData(is_demo=True, session_id=session_id)
         try:
             resp = client.get(f"/api/session/{session_id}/audio/mix")
         finally:

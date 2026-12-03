@@ -195,6 +195,6 @@ async def get_session(
     session = sessions.get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    require_owner(session.owner_id, ctx, "Session not found")
+    require_owner(session.owner_id, ctx, "Session not found", is_demo=session.is_demo)
     demo_guard.touch(session_id)
     return session

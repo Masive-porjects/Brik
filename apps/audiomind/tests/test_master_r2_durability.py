@@ -168,6 +168,7 @@ def _register_session(tmp_path: Path, session_id: str | None = None) -> str:
     original = tmp_path / f"{sid}_input.wav"
     original.write_bytes(_wav_bytes())
     sessions[sid] = SessionData(
+        is_demo=True,
         session_id=sid,
         original_path=str(original.resolve()),
         original_filename="mi_tema.wav",

@@ -53,15 +53,17 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _session(owner_id: str | None) -> str:
+def _session(owner_id: str | None, *, is_demo: bool = False) -> str:
     session_id = str(uuid.uuid4())
-    upload_mod.sessions[session_id] = SessionData(session_id=session_id, owner_id=owner_id)
+    upload_mod.sessions[session_id] = SessionData(
+        session_id=session_id, owner_id=owner_id, is_demo=is_demo
+    )
     return session_id
 
 
 def test_get_session_is_available_to_its_owner_and_anonymous_owner(auth) -> None:
     owned = _session(USER_A)
-    anonymous = _session(None)
+    anonymous = _session(None, is_demo=True)
 
     assert client.get(f"/api/session/{owned}", headers=_headers("tok-a")).status_code == 200
     assert client.get(f"/api/session/{anonymous}").status_code == 200
@@ -69,7 +71,7 @@ def test_get_session_is_available_to_its_owner_and_anonymous_owner(auth) -> None
 
 def test_get_session_hides_foreign_and_anonymous_sessions_from_authenticated_user(auth) -> None:
     foreign = _session(USER_A)
-    anonymous = _session(None)
+    anonymous = _session(None, is_demo=True)
 
     foreign_response = client.get(f"/api/session/{foreign}", headers=_headers("tok-b"))
     anonymous_response = client.get(
@@ -85,7 +87,7 @@ def test_get_session_hides_foreign_and_anonymous_sessions_from_authenticated_use
 
 
 def test_get_session_rejects_invalid_supplied_token(auth) -> None:
-    session_id = _session(None)
+    session_id = _session(None, is_demo=True)
 
     response = client.get(
         f"/api/session/{session_id}", headers=_headers("expired-token")
@@ -155,7 +157,7 @@ def test_album_lets_the_owner_reach_the_structural_checks(auth, path: str) -> No
 @pytest.mark.parametrize("path", _ALBUM_ROUTES)
 def test_album_keeps_anonymous_sessions_anonymous(auth, path: str) -> None:
     owned = _session(USER_A)
-    anonymous = _session(None)
+    anonymous = _session(None, is_demo=True)
 
     anon_on_owned = client.post(path, json={"session_ids": [owned]})
     anon_on_anon = client.post(path, json={"session_ids": [anonymous]})
@@ -178,3 +180,38 @@ def test_album_rejects_an_invalid_token(auth, path: str) -> None:
     )
 
     assert response.status_code == 401, response.text
+
+
+# ── Legacy unowned sessions (R1.22j) ──────────────────────────────────────
+# A row persisted before ownership existed loads as owner_id=None and
+# is_demo=False. It is not a demo session: nobody may reach it.
+
+
+def test_legacy_unowned_session_is_hidden_from_everyone(auth) -> None:
+    legacy = _session(None)
+
+    anonymous = client.get(f"/api/session/{legacy}")
+    signed_in = client.get(f"/api/session/{legacy}", headers=_headers("tok-a"))
+
+    assert anonymous.status_code == 404, anonymous.text
+    assert anonymous.json()["detail"] == "Session not found"
+    assert signed_in.status_code == 404, signed_in.text
+
+
+def test_demo_session_stays_open_to_anonymous_callers(auth) -> None:
+    demo = _session(None, is_demo=True)
+
+    assert client.get(f"/api/session/{demo}").status_code == 200
+
+
+@pytest.mark.parametrize("path", _ALBUM_ROUTES)
+def test_album_rejects_legacy_unowned_sessions(auth, path: str) -> None:
+    legacy = _session(None)
+
+    anonymous = client.post(path, json={"session_ids": [legacy]})
+    signed_in = client.post(
+        path, json={"session_ids": [legacy]}, headers=_headers("tok-a")
+    )
+
+    assert anonymous.status_code == 404, anonymous.text
+    assert signed_in.status_code == 404, signed_in.text

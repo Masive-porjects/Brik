@@ -73,6 +73,7 @@ def session_with_analysis(tmp_path) -> str:
     in-memory ``api/upload.sessions`` dict (mastering reads that exact
     object, unlike the agent endpoints which reload from the store)."""
     upload_api.sessions["metrics-session"] = SessionData(
+        is_demo=True,
         session_id="metrics-session",
         original_path=_write_wav(tmp_path),
         analysis=_analysis(),
