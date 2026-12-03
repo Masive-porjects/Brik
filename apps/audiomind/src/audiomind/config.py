@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -6,6 +7,24 @@ from pydantic_settings import BaseSettings
 
 # Path to the backend/ directory (parent of src/)
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+#: Vercel project and team whose preview deployments may call the API from a
+#: browser. Preview origins look like
+#:   https://<project>-<hash>-<team>.vercel.app
+#:   https://<project>-git-<branch>-<team>.vercel.app
+#: PLACEHOLDER (owner action): the team slug is not recorded anywhere in this
+#: repository. Replace it with the slug from the Vercel dashboard URL
+#: (vercel.com/<team-slug>/wave-ia-studio). The placeholder is upper case on
+#: purpose: browsers send lower-case origins, so until it is replaced no
+#: preview is allowed (fail closed) and no real team can claim the name.
+VERCEL_PROJECT_NAME = "wave-ia-studio"
+VERCEL_TEAM_SLUG = "TEAM-SLUG-NOT-SET"
+
+
+def vercel_preview_origin_regex(project: str, team: str) -> str:
+    """Origins of ``project``'s previews in ``team`` (matched with fullmatch)."""
+    return rf"https://{re.escape(project)}-[a-z0-9-]+-{re.escape(team)}\.vercel\.app"
 
 
 class Settings(BaseSettings):
@@ -37,13 +56,13 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://localhost:5173",
     ]
-    # CORS regex net: any *.vercel.app origin reaches the public demo without
-    # re-adding each Vercel project hash on every redeploy (the demo project
-    # keeps changing its .vercel.app hash). The demo service is public anyway
-    # (no license key); this only relaxes browser-origin checks, not transport
-    # access. Set AUDIOMIND_CORS_ORIGIN_REGEX="" to disable and go back to the
-    # exact allowlist only.
-    cors_origin_regex: str = r"https://.*\.vercel\.app"
+    # CORS regex: only the previews of OUR Vercel project in OUR team (see
+    # VERCEL_PROJECT_NAME / VERCEL_TEAM_SLUG). Any other *.vercel.app site can
+    # be deployed by anyone and is refused. Starlette matches with fullmatch.
+    # Set AUDIOMIND_CORS_ORIGIN_REGEX="" to keep the exact allowlist only.
+    cors_origin_regex: str = vercel_preview_origin_regex(
+        VERCEL_PROJECT_NAME, VERCEL_TEAM_SLUG
+    )
 
     # License
     license_key: str = ""  # AUDIOMIND_LICENSE_KEY env var
