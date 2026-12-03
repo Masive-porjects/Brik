@@ -322,8 +322,8 @@ class TestAgentJobRoute:
         second = client.get(f"/api/jobs/agent/{job_id}").json()["result"]["audio"]
 
         assert first["master"]["durable"] is True
-        assert first["master"]["r2_key"].startswith("masters/")
-        assert first["mix"]["r2_key"].startswith("mixes/")
+        assert first["master"]["r2_key"].split("/")[3] == "masters"
+        assert first["mix"]["r2_key"].split("/")[3] == "mixes"
         # A stored URL would 403 an hour later; re-signing is the contract.
         assert first["master"]["url"] != second["master"]["url"]
 
@@ -1126,7 +1126,7 @@ class TestAgentJobChangeReport:
         # The JSON asset lives under the reports/ prefix, durable this time.
         assert block["durable"] is True
         assert block["r2_key"] is not None
-        assert block["r2_key"].startswith("reports/")
+        assert block["r2_key"].split("/")[3:] == ["reports", "change-report.json"]
         assert block["url"] == f"https://r2.example/{block['r2_key']}"
 
         mirror = upload_mod.sessions[session_id].change_report

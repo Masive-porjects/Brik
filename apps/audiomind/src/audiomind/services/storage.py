@@ -218,19 +218,19 @@ def upload_file(
     return key
 
 
-def public_url(key: str) -> str | None:
-    """Public URL of an object, when the bucket exposes one.
+#: Upper bound for every read URL handed to a client (R1.22k). Session audio
+#: is never served through a permanent public URL; a presigned URL that leaks
+#: stops working within this window.
+MAX_PRESIGNED_READ_SECONDS = 15 * 60
 
-    Returns ``None`` for a private bucket; the caller should then serve a
-    presigned URL instead of inventing a link that 403s.
+
+def presigned_url(key: str, expires_in: int = MAX_PRESIGNED_READ_SECONDS) -> str:
+    """Time-limited download URL. Works with a fully private bucket.
+
+    ``expires_in`` is clamped to :data:`MAX_PRESIGNED_READ_SECONDS`: no caller
+    can mint a longer-lived read URL.
     """
-    if not settings.r2_public_url or not key:
-        return None
-    return f"{settings.r2_public_url.rstrip('/')}/{key.lstrip('/')}"
-
-
-def presigned_url(key: str, expires_in: int = 3600) -> str:
-    """Time-limited download URL. Works with a fully private bucket."""
+    expires_in = max(1, min(int(expires_in), MAX_PRESIGNED_READ_SECONDS))
     client = get_s3_client()
     try:
         url: str = client.generate_presigned_url(

@@ -75,10 +75,9 @@ AssetKind = Literal["original", "stem", "master"]
 #: short-lived.
 _PRESIGN_EXPIRES_SECONDS = 900
 
-#: Las URLs de descarga viven más que las de subida: se firman al momento de
-#: reproducir y una sesión reanudada puede quedar en pausa antes de empezar a
-#: buffear. Una hora cubre ese hueco sin dejar la llave suelta todo el día.
-_DOWNLOAD_EXPIRES_SECONDS = 3600
+#: Download URLs follow the global read-URL cap (R1.22k): 15 minutes at most.
+#: ``storage.presigned_url`` clamps any longer request anyway.
+_DOWNLOAD_EXPIRES_SECONDS = 15 * 60
 
 #: content-type → file extension for the deterministic R2 key. Anything
 #: unrecognised falls back to ``bin`` (the key is a pointer, not a player).

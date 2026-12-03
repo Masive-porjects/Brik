@@ -309,6 +309,17 @@ def test_public_view_hides_internal_lease():
 # ── Storage unit tests ──────────────────────────────────────────────────
 
 
+def _stamped_key(key: str | None, session_id: str, kind: str, filename: str) -> str:
+    """The R1.22k key shape: {scope}/{session_id}/{uuid4}/{kind}/{filename}."""
+    import uuid as _uuid
+
+    assert key, "a key must be stamped"
+    scope, sid, nonce, got_kind, got_name = key.split("/")
+    assert scope and sid == session_id and got_kind == kind and got_name == filename, key
+    assert _uuid.UUID(nonce).version == 4, key
+    return key
+
+
 class TestStorageKeys:
     def test_key_is_namespaced_by_session(self):
         key = storage.build_key("mixes", "abc", "abc_mix.wav")
@@ -316,16 +327,6 @@ class TestStorageKeys:
 
     def test_key_strips_slash_noise(self):
         assert storage.build_key("mixes/", "/abc/") == "mixes/abc"
-
-    def test_public_url_is_none_without_configuration(self, monkeypatch):
-        monkeypatch.setattr(settings, "r2_public_url", "")
-        assert storage.public_url("mixes/a.wav") is None
-
-    def test_public_url_joins_cleanly(self, monkeypatch):
-        monkeypatch.setattr(settings, "r2_public_url", "https://cdn.example.com/")
-        assert (
-            storage.public_url("mixes/a.wav") == "https://cdn.example.com/mixes/a.wav"
-        )
 
     def test_unconfigured_r2_fails_loudly(self, monkeypatch):
         """A missing credential must raise, not silently fall back to a temp
@@ -497,8 +498,10 @@ class TestMixJobEndpoints:
         assert result["download_url"] == f"https://r2.example/{key}?sig=fresh"
         assert result["r2_key"] == key
 
-    def test_poll_prefers_the_public_url_over_presigning(self, tmp_path, monkeypatch):
-        """A public URL never expires, so it beats a presign that will rot."""
+    def test_poll_never_hands_out_the_public_url(self, tmp_path, monkeypatch):
+        """Even with a public bucket URL configured, only a presigned URL
+        (15 min at most) goes out: a permanent link would outlive any access
+        decision (R1.22k)."""
         session_id = _register_session(tmp_path, monkeypatch)
         monkeypatch.setattr(jobs_mod, "run_mix_job", lambda *a, **k: None)
         job_id = client.post(f"/api/jobs/mix/{session_id}", json={}).json()["job_id"]
@@ -510,9 +513,13 @@ class TestMixJobEndpoints:
         monkeypatch.setattr(
             settings, "r2_public_url", "https://pub.example", raising=False
         )
+        monkeypatch.setattr(
+            storage, "presigned_url", lambda k, **kw: f"https://r2.example/{k}?sig=fresh"
+        )
 
         result = client.get(f"/api/jobs/mix/{job_id}").json()["result"]
-        assert result["download_url"] == f"https://pub.example/{key}"
+        assert result["download_url"] == f"https://r2.example/{key}?sig=fresh"
+        assert "pub.example" not in str(result)
 
     def test_poll_survives_r2_being_unreachable(self, tmp_path, monkeypatch):
         """A transient R2 outage must not turn a valid completed job into a
@@ -604,7 +611,7 @@ class TestMixJobExecution:
         assert stored.status is JobStatus.COMPLETED
         assert stored.progress == 100
         assert stored.result["download_url"] == "https://r2/x.wav"
-        assert stored.result["r2_key"] == f"mixes/{session_id}/{session_id}_mix.wav"
+        _stamped_key(stored.result["r2_key"], session_id, "mixes", f"{session_id}_mix.wav")
 
     def test_intermediate_progress_reaches_the_job_record(
         self, tmp_path, monkeypatch
@@ -756,9 +763,7 @@ class TestMixJobRegistersTheSession:
         on_disk = session_store_mod.load_sessions()
         reloaded = on_disk[session_id]
         assert reloaded.mix_status == "completed"
-        assert reloaded.mix_r2_key == (
-            f"mixes/{session_id}/{session_id}_mix.wav"
-        )
+        _stamped_key(reloaded.mix_r2_key, session_id, "mixes", f"{session_id}_mix.wav")
         assert reloaded.mix_analysis["mix_status"] == "completed"
 
     def test_r2_key_outlives_the_local_file(self, tmp_path, monkeypatch, delivered):

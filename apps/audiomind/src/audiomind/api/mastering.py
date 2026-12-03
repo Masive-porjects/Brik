@@ -42,7 +42,7 @@ from audiomind.models.audio import (
 # low-memory deployments (Railway 1GB) — see OOM/timeout mitigation.
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.processing.validation import validate_master
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.session_store import save_sessions
 
 
@@ -361,14 +361,13 @@ async def _persist_master_to_r2(
         )
         return None
 
-    key = (
-        storage.build_key(
-            "masters", session.session_id, f"{preset_id}_mastered.wav"
-        )
-        if preset_id
-        else storage.build_key(
-            "masters", session.session_id, f"{session.session_id}_mastered.wav"
-        )
+    filename = (
+        f"{preset_id}_mastered.wav" if preset_id else f"{session.session_id}_mastered.wav"
+    )
+    # Owner-scoped and unguessable (R1.22k); the stamped key is the only one
+    # ever read back.
+    key = object_keys.session_object_key(
+        session.session_id, session.owner_id, session.is_demo, "masters", filename
     )
     try:
         await asyncio.to_thread(

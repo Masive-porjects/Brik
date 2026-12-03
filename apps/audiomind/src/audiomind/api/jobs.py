@@ -261,15 +261,13 @@ async def get_mix_job(
 def _fresh_download(record: Any) -> dict[str, Any]:
     """Re-sign the R2 URL on every read instead of persisting a dead one.
 
-    The presigned URL minted when the job completed expires (1 h by
-    default). If it were stored in the job row, any mix finished more than
-    an hour ago would hand the client a 403 on a job that is perfectly
-    valid — and there would be no way to recover it, because the only copy
-    of the URL was the expired one. So the row keeps the stable ``r2_key``
-    and the URL is minted per request:
-
-    - ``r2_public_url`` configured → stable public URL, never expires.
-    - otherwise → fresh presigned URL for the same key.
+    The presigned URL minted when the job completed expires (15 min at
+    most). If it were stored in the job row, any mix finished earlier would
+    hand the client a 403 on a job that is perfectly valid — and there would
+    be no way to recover it, because the only copy of the URL was the expired
+    one. So the row keeps the stable ``r2_key`` and a fresh presigned URL is
+    minted per request. A permanent public URL is never handed out (R1.22k),
+    even when a public bucket URL is configured.
     """
     if getattr(record, "status", None) != "completed":
         return {}
@@ -281,17 +279,14 @@ def _fresh_download(record: Any) -> dict[str, Any]:
         # A completed row without a key has nothing to re-sign. Returning it
         # untouched is better than inventing a URL that 403s.
         return {}
-    if settings.r2_public_url:
-        url = f"{settings.r2_public_url.rstrip('/')}/{key}"
-    else:
-        try:
-            url = storage.presigned_url(key)
-        except storage.StorageError:
-            # R2 unreachable right now: the row is still valid, we just
-            # cannot sign for it. Better an absent URL the client can
-            # re-request than a 500.
-            logger.warning("Could not re-sign R2 url for %s", key, exc_info=True)
-            return {}
+    try:
+        url = storage.presigned_url(key)
+    except storage.StorageError:
+        # R2 unreachable right now: the row is still valid, we just
+        # cannot sign for it. Better an absent URL the client can
+        # re-request than a 500.
+        logger.warning("Could not re-sign R2 url for %s", key, exc_info=True)
+        return {}
     return {"result": {**result, "download_url": url}}
 
 
@@ -358,10 +353,7 @@ def _fresh_stem_urls(record: Any) -> dict[str, Any]:
             signed.append(stem)
             continue
         try:
-            if settings.r2_public_url:
-                url = f"{settings.r2_public_url.rstrip('/')}/{key}"
-            else:
-                url = storage.presigned_url(key)
+            url = storage.presigned_url(key)
             signed.append({**stem, "download_url": url})
         except storage.StorageError:
             logger.warning("Could not re-sign stem url for %s", key, exc_info=True)
@@ -627,9 +619,7 @@ def _fresh_agent_assets(record: Any) -> dict[str, Any]:
 
 
 def _agent_url(key: str) -> str | None:
-    """Stable public URL when configured, fresh presigned URL otherwise."""
-    if settings.r2_public_url:
-        return f"{settings.r2_public_url.rstrip('/')}/{key}"
+    """Fresh presigned URL (15 min at most); never a permanent public URL."""
     try:
         return storage.presigned_url(key)
     except storage.StorageError:

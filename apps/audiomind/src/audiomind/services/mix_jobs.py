@@ -34,7 +34,7 @@ from typing import Any
 
 from audiomind.config import settings
 from audiomind.processing.mix_engine import build_mix
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 
 logger = logging.getLogger(__name__)
@@ -231,7 +231,7 @@ def _deliver(result: dict[str, Any], session_id: str) -> dict[str, Any]:
     if not local_path:
         raise RuntimeError("Mix pipeline produced no output file")
 
-    key = storage.build_key("mixes", session_id, f"{session_id}_mix.wav")
+    key = object_keys.key_for_session(session_id, "mixes", f"{session_id}_mix.wav")
     storage.upload_file(local_path, key, content_type="audio/wav")
 
     payload = {k: v for k, v in result.items() if k != "mix_path"}

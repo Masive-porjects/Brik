@@ -45,7 +45,7 @@ from audiomind.processing.agentic_loop import (
     DecisionRecord,
     ToolResult,
 )
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 from audiomind.services.narrative import build_narrative
 
@@ -690,7 +690,7 @@ def _upload(
 
     prefix = "mixes" if kind == "mix" else "masters"
     try:
-        key = storage.build_key(prefix, session_id, path.name)
+        key = object_keys.key_for_session(session_id, prefix, path.name)
         storage.upload_file(str(path), key, content_type="audio/wav")
         url = storage.presigned_url(key)
     except storage.StorageError as exc:
@@ -783,7 +783,9 @@ def _change_report_block(state: AgentState) -> dict[str, Any]:
             ) as fh:
                 tmp_name = fh.name
                 json.dump(payload, fh)
-            key = storage.build_key("reports", state.session_id, "change-report.json")
+            key = object_keys.key_for_session(
+                state.session_id, "reports", "change-report.json"
+            )
             storage.upload_file(tmp_name, key, content_type="application/json")
             block.update(
                 r2_key=key, url=storage.presigned_url(key), durable=True

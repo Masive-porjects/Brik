@@ -11,9 +11,10 @@ this order (dsp_worker.py:296):
 never enough. The fix is to hand the worker a real HTTP URL, which
 ``download_storage_file`` accepts verbatim (supabase_client.py:84).
 
-Uses an object that already exists in R2 (a previously completed mix) as input,
-so this exercises download -> 13-stage DSP -> upload -> persist with no local
-audio and no test fixture in the repo.
+The input is an HTTP URL to existing audio, passed in ``INPUT_AUDIO_URL``
+(for example a short-lived presigned URL you mint yourself). No bucket URL or
+object key is kept in the repository: user audio must never be addressable
+from source code.
 
 NOTE: ``POST /api/jobs/master`` was removed in R1.22f, so this probe now
 gets 404. It is kept for reference until a project-scoped probe replaces it.
@@ -27,14 +28,6 @@ import time
 import uuid
 
 import httpx
-
-# A real master already in the bucket: 25 MiB WAV, produced by a mix job that
-# completed in production. Public read on this bucket is enabled.
-R2_PUBLIC = "https://pub-6487bc12fa164ec4ac8ba8fa065acb19.r2.dev"
-INPUT_KEY = (
-    "mixes/26dadea6-37ad-40c1-bdd3-92861abc1704/"
-    "26dadea6-37ad-40c1-bdd3-92861abc1704_mix.wav"
-)
 
 TERMINAL = {"completed", "error", "failed", "cancelled"}
 
@@ -51,9 +44,20 @@ def _base_url() -> str:
     return base
 
 
+def _input_url() -> str:
+    """Input audio from the mandatory ``INPUT_AUDIO_URL`` variable (no default)."""
+    url = os.environ.get("INPUT_AUDIO_URL", "").strip()
+    if not url:
+        sys.exit(
+            "INPUT_AUDIO_URL is required: an HTTP URL to the input audio, e.g. "
+            "a presigned URL. There is no default input."
+        )
+    return url
+
+
 def main() -> None:
     base = _base_url()
-    source = f"{R2_PUBLIC}/{INPUT_KEY}"
+    source = _input_url()
 
     head = httpx.head(source, timeout=60.0, follow_redirects=True)
     head.raise_for_status()

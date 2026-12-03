@@ -370,6 +370,17 @@ class TestUnrecoverableMasters:
 # ── Producers: every pointer that gets set gets a durable key ──────────
 
 
+def _stamped_key(key: str | None, session_id: str, kind: str, filename: str) -> str:
+    """The R1.22k key shape: {scope}/{session_id}/{uuid4}/{kind}/{filename}."""
+    import uuid as _uuid
+
+    assert key, "a key must be stamped"
+    scope, sid, nonce, got_kind, got_name = key.split("/")
+    assert scope and sid == session_id and got_kind == kind and got_name == filename, key
+    assert _uuid.UUID(nonce).version == 4, key
+    return key
+
+
 class TestKeysAreRecorded:
     def test_preset_master_stamps_both_pointers_from_one_upload(
         self, tmp_path, _r2, monkeypatch
@@ -385,8 +396,7 @@ class TestKeysAreRecorded:
         assert entry.output_path == sessions[sid].mastered_path, (
             "the preset path shares one file between both pointers"
         )
-        key = f"masters/{sid}/{_PRESET}_mastered.wav"
-        assert entry.r2_key == key
+        key = _stamped_key(entry.r2_key, sid, "masters", f"{_PRESET}_mastered.wav")
         assert sessions[sid].master_r2_key == key
         # Exactly one PUT for that one object.
         assert _r2.uploads == [(entry.output_path, key)]
@@ -398,9 +408,8 @@ class TestKeysAreRecorded:
         resp = client.post(f"/api/session/{sid}/process", json={})
 
         assert resp.status_code == 200, resp.text
-        key = f"masters/{sid}/{sid}_mastered.wav"
+        key = _stamped_key(sessions[sid].master_r2_key, sid, "masters", f"{sid}_mastered.wav")
         assert _r2.uploads == [(sessions[sid].mastered_path, key)]
-        assert sessions[sid].master_r2_key == key
 
     def test_prerender_serve_stamps_the_legacy_pointer(self, tmp_path, _r2):
         """The pre-render playback route publishes a master pointer too."""
@@ -414,9 +423,8 @@ class TestKeysAreRecorded:
         resp = client.get(f"/api/session/{sid}/prerender/{_PRESET}")
 
         assert resp.status_code == 200, resp.text
-        key = f"masters/{sid}/{sid}_mastered.wav"
+        key = _stamped_key(sessions[sid].master_r2_key, sid, "masters", f"{sid}_mastered.wav")
         assert _r2.uploads == [(str(prerendered), key)]
-        assert sessions[sid].master_r2_key == key
 
     def test_album_process_stamps_the_legacy_pointer(self, tmp_path, _r2, monkeypatch):
         """The album path is the sixth producer (batch.py)."""
@@ -439,9 +447,8 @@ class TestKeysAreRecorded:
         resp = client.post("/api/album/process", json={"session_ids": [sid]})
 
         assert resp.status_code == 200, resp.text
-        key = f"masters/{sid}/{sid}_mastered.wav"
+        key = _stamped_key(sessions[sid].master_r2_key, sid, "masters", f"{sid}_mastered.wav")
         assert _r2.uploads == [(sessions[sid].mastered_path, key)]
-        assert sessions[sid].master_r2_key == key
 
 
 class TestUploadFailureIsNotFatal:

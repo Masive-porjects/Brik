@@ -66,7 +66,7 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import storage
+from audiomind.services import object_keys, storage
 from audiomind.session_store import save_sessions
 
 
@@ -120,8 +120,12 @@ async def _persist_album_master_to_r2(
     source = Path(path)
     if not source.exists():
         return
-    key = storage.build_key(
-        "masters", session.session_id, f"{session.session_id}_mastered.wav"
+    key = object_keys.session_object_key(
+        session.session_id,
+        session.owner_id,
+        session.is_demo,
+        "masters",
+        f"{session.session_id}_mastered.wav",
     )
     try:
         # Off the event loop: a blocking PUT would stall the single worker.

@@ -170,9 +170,11 @@ class Settings(BaseSettings):
             "R2_BUCKET_NAME",
         ),
     )
-    # Public base URL of the bucket (r2.dev or a custom domain). Only used to
-    # build shareable links; a private bucket can still be served through
-    # presigned URLs, which need no public domain at all.
+    # INERT since R1.22k: no response is built from it. Session audio is only
+    # served through presigned URLs (15 min at most) or authenticated API
+    # routes, never through a permanent public bucket URL. Kept so existing
+    # environments that still set it keep validating; do not reintroduce a
+    # reader.
     r2_public_url: str = Field(
         default="",
         validation_alias=AliasChoices(
