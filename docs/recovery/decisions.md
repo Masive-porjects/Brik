@@ -26,3 +26,25 @@ prompt que diga `wrangler deploy` sin `--env develop` está mal y se corrige.
 `touch()` y `prune_expired_sessions()` no hacen nada (`config.py`, `services/demo_guard.py`, `main.py`). Hoy el
 janitor borra sesiones con dueño (archivos, memoria y fila en Postgres); se vuelve a encender solo después de
 R1.22b, que separa evicción de caché de borrado persistente. Producción sigue con 60 (ver backlog).
+
+## D3 — Las sesiones demo anónimas solo las protege su UUID (R1.22e, 2026-12-03)
+
+**Decisión:** una sesión anónima (`owner_id` NULL, `is_demo` True) no tiene dueño que verificar. Cualquier llamante
+anónimo que conozca su `session_id` puede usarla. La única protección es que el id es un UUID v4 imposible de adivinar.
+
+**Por qué:** el demo público funciona sin cuenta. Es aceptable para el demo público porque no hay identidad que
+proteger y el TTL las poda (R1.22b).
+
+**Cómo aplicarlo:** no se trata un `session_id` anónimo como secreto fuerte: no se registra en logs públicos ni se
+expone en URLs compartibles. Todo lo que requiera privacidad real exige sesión iniciada.
+
+## D4 — Un usuario autenticado no puede usar sesiones anónimas (R1.22e, 2026-12-03)
+
+**Decisión:** `require_owner` rechaza con 404 a un llamante autenticado sobre una sesión sin dueño. Las rutas de
+sesión (`owned_session`, `session_for`) heredan esa regla.
+
+**Por qué:** si un usuario autenticado pudiera usar cualquier sesión anónima, iniciar sesión ampliaría el acceso
+en vez de acotarlo, y no habría forma de distinguir el demo propio del ajeno.
+
+**Cómo aplicarlo:** quien sube en el demo y luego inicia sesión empieza de nuevo. Heredar el demo al iniciar sesión
+queda como idea de producto en el backlog.

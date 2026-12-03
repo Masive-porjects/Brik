@@ -11,6 +11,7 @@
 | — | Probes al flujo de projects | Migrar `master_probe.py`, `master_full_flow_probe.py` y `e2e_flow_probe.py` al flujo `POST /projects/{id}/jobs/master` ANTES de la validación alojada. | R1.22f |
 | — | `GEMINI_API_KEY` en develop | Falta en el Worker `waveai-orchestrator-develop`. Se configura cuando se valide el panel LLM; la pone el owner con `wrangler secret put`. | R1.22h |
 | — | Migración `v1-develop` | Se verifica en el primer `deploy:develop` (un rechazo de migración no es destructivo). No hace falta consultar la API. | R1.22h |
+| — | Heredar el demo al iniciar sesión | Idea de producto: al iniciar sesión, reclamar la sesión anónima del navegador (asignarle `owner_id`). Hoy D4 lo impide; requiere un mecanismo de prueba de posesión, no solo el `session_id`. | R1.22e (D4) |
 | — | Filas legacy sin dueño | Filas legacy `owner_id` NULL + `is_demo` False: se conservan; limpieza manual futura con revisión. | R1.22b |
 | — | Runbook de rotación R2 para Cloudflare | `R2_CREDENTIAL_ROTATION.md` se archivó con Railway (sus pasos 3 y 6 actualizan Railway). Falta la versión con `wrangler secret put --env <env>` por Worker. | R1.22g |
 | — | Referencias Railway restantes | Comentarios históricos de medición (RAM 1 GB/8 GB) en `src`, comentarios del `Dockerfile` y migraciones SQL ya aplicadas (no se tocan). | R1.22g |
