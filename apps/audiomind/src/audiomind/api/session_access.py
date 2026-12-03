@@ -20,7 +20,11 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException
 
-from audiomind.api.auth import UserContext, get_optional_user_context
+from audiomind.api.auth import (
+    UserContext,
+    get_optional_user_context,
+    get_user_context,
+)
 from audiomind.api.ownership import require_owner
 from audiomind.api.upload import sessions
 from audiomind.models.audio import SessionData
@@ -49,4 +53,19 @@ def owned_session(
     return session_for(session_id, ctx)
 
 
+def authenticated_owned_session(
+    session_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> SessionData:
+    """Like :func:`owned_session`, but a signed-in caller is mandatory.
+
+    No token is a 401 (``get_user_context``). For routes that queue paid or
+    long work, where the anonymous demo path does not apply.
+    """
+    return session_for(session_id, ctx)
+
+
 OwnedSession = Annotated[SessionData, Depends(owned_session)]
+AuthenticatedOwnedSession = Annotated[
+    SessionData, Depends(authenticated_owned_session)
+]

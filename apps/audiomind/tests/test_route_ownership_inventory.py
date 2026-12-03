@@ -6,16 +6,16 @@ file until it is classified:
 
 * ``OWNED``: the route checks the caller against the resource owner. The value
   names the mechanism. ``OWNED_SESSION`` means the ``owned_session``
-  dependency, which is verified structurally here and exercised by the cross
-  A/B test below. ``OWNED_BODY_SESSION`` means the handler calls
+  dependency and ``OWNED_AUTH_SESSION`` its variant that also requires a
+  signed-in caller; both are verified structurally here and exercised by the
+  cross A/B test below. ``OWNED_BODY_SESSION`` means the handler calls
   ``session_for`` on a session id carried in the body; the route must resolve
   the caller's identity, and the cross A/B test exercises it too. Any other
   value names the test file that proves ownership.
 * ``PUBLIC_ALLOWLIST``: the id does not select user data. The value is the
   reason, and it is mandatory.
-* ``PENDING``: known gaps still being closed in R1.22e, one module per commit.
-  The cross A/B test runs on them as ``xfail(strict=True)``, so fixing a route
-  without moving it to ``OWNED`` fails the suite. PENDING must end empty.
+
+There is no third bucket: a route that is neither owned nor public fails.
 """
 from __future__ import annotations
 
@@ -44,6 +44,12 @@ USER_B = "owner-b"
 
 #: The dependency that loads a session and enforces its owner.
 OWNED_SESSION = "owned_session"
+
+#: Same check, but a signed-in caller is mandatory (no token -> 401).
+OWNED_AUTH_SESSION = "authenticated_owned_session"
+
+#: Mechanisms that are a FastAPI dependency, checked on the route itself.
+_DEPENDENCY_MECHANISMS = {OWNED_SESSION, OWNED_AUTH_SESSION}
 
 #: The handler calls ``session_for`` with a session id taken from the body.
 OWNED_BODY_SESSION = "session_for"
@@ -105,6 +111,9 @@ OWNED: dict[str, str] = {
     "GET /api/session/{session_id}/stems-manifest": OWNED_SESSION,
     "GET /api/session/{session_id}/stem/{stem_name}": OWNED_SESSION,
     "POST /api/agent/chat": OWNED_BODY_SESSION,
+    "POST /api/jobs/mix/{session_id}": OWNED_AUTH_SESSION,
+    "POST /api/jobs/agent/{session_id}": OWNED_AUTH_SESSION,
+    "POST /api/jobs/agent/{session_id}/analyze": OWNED_AUTH_SESSION,
 }
 
 PUBLIC_ALLOWLIST: dict[str, str] = {
@@ -113,13 +122,6 @@ PUBLIC_ALLOWLIST: dict[str, str] = {
         "(intelligence/rag); no user data is addressed by id."
     ),
 }
-
-PENDING: dict[str, str] = {
-    "POST /api/jobs/mix/{session_id}": "jobs",
-    "POST /api/jobs/agent/{session_id}": "jobs",
-    "POST /api/jobs/agent/{session_id}/analyze": "jobs",
-}
-
 
 # ── route walking ───────────────────────────────────────────────────────
 
@@ -175,18 +177,16 @@ ID_ROUTES = _id_routes()
 
 
 def test_every_id_route_is_classified() -> None:
-    classified = set(OWNED) | set(PUBLIC_ALLOWLIST) | set(PENDING)
+    classified = set(OWNED) | set(PUBLIC_ALLOWLIST)
     assert sorted(set(ID_ROUTES) - classified) == []
 
 
 def test_no_route_is_classified_twice() -> None:
     assert set(OWNED) & set(PUBLIC_ALLOWLIST) == set()
-    assert set(OWNED) & set(PENDING) == set()
-    assert set(PUBLIC_ALLOWLIST) & set(PENDING) == set()
 
 
 def test_no_stale_entries() -> None:
-    classified = set(OWNED) | set(PUBLIC_ALLOWLIST) | set(PENDING)
+    classified = set(OWNED) | set(PUBLIC_ALLOWLIST)
     assert sorted(classified - set(ID_ROUTES)) == []
 
 
@@ -196,7 +196,7 @@ def test_every_public_route_has_a_reason() -> None:
 
 def test_owned_evidence_files_exist() -> None:
     root = Path(__file__).resolve().parents[1]
-    files = set(OWNED.values()) - {OWNED_SESSION, OWNED_BODY_SESSION}
+    files = set(OWNED.values()) - _DEPENDENCY_MECHANISMS - {OWNED_BODY_SESSION}
     assert sorted(f for f in files if not (root / f).is_file()) == []
 
 
@@ -204,7 +204,7 @@ def test_owned_session_routes_resolve_the_dependency() -> None:
     missing = [
         key
         for key, mechanism in OWNED.items()
-        if mechanism == OWNED_SESSION and OWNED_SESSION not in ID_ROUTES[key]
+        if mechanism in _DEPENDENCY_MECHANISMS and mechanism not in ID_ROUTES[key]
     ]
     assert missing == []
 
@@ -284,31 +284,39 @@ def _call(key: str, session_id: str, token: str | None) -> tuple[int, Any]:
 _CROSS_ROUTES = [
     key
     for key, mechanism in OWNED.items()
-    if mechanism in (OWNED_SESSION, OWNED_BODY_SESSION)
+    if mechanism in _DEPENDENCY_MECHANISMS | {OWNED_BODY_SESSION}
 ]
 assert all(_session_scoped(key) for key in _CROSS_ROUTES)
-assert all(_session_scoped(key) for key in PENDING)
-_CROSS_PARAMS = [pytest.param(key, id=key) for key in _CROSS_ROUTES] + [
-    pytest.param(
-        key,
-        id=key,
-        marks=pytest.mark.xfail(
-            strict=True, reason=f"R1.22e pending: {module} module"
-        ),
-    )
-    for key, module in PENDING.items()
-]
+
+_AUTH_ROUTES = [k for k, m in OWNED.items() if m == OWNED_AUTH_SESSION]
 
 
-@pytest.mark.parametrize("key", _CROSS_PARAMS)
+@pytest.mark.parametrize("key", _CROSS_ROUTES)
 @pytest.mark.parametrize("intruder", ["tok-b", None], ids=["user-b", "anonymous"])
 def test_only_the_owner_reaches_the_session(
     key: str, intruder: str | None, owned_by_a: str
 ) -> None:
-    """B (or an anonymous caller) is told the session does not exist, and that
-    answer differs from what the owner gets on the same request."""
+    """B is told the session does not exist; an anonymous caller gets the same
+    404, or a 401 where sign-in is mandatory. Either answer differs from what
+    the owner gets on the same request."""
     intruder_status, intruder_detail = _call(key, owned_by_a, intruder)
     owner_status, owner_detail = _call(key, owned_by_a, "tok-a")
 
-    assert intruder_status == 404, intruder_detail
+    expected = 401 if intruder is None and key in _AUTH_ROUTES else 404
+    assert intruder_status == expected, intruder_detail
     assert (owner_status, owner_detail) != (intruder_status, intruder_detail)
+
+
+@pytest.mark.parametrize("key", _AUTH_ROUTES)
+def test_a_license_alone_no_longer_queues_work(
+    key: str, owned_by_a: str
+) -> None:
+    """Even an anonymous session cannot be queued without signing in."""
+    anonymous_session = str(uuid.uuid4())
+    upload_mod.sessions[anonymous_session] = SessionData(
+        session_id=anonymous_session, is_demo=True
+    )
+
+    status, detail = _call(key, anonymous_session, None)
+
+    assert status == 401, detail

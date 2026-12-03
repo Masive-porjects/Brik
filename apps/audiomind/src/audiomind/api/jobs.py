@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
+from audiomind.api.session_access import AuthenticatedOwnedSession
 from audiomind.config import settings
 from audiomind.processing.agentic_loop import (
     Decision,
@@ -177,6 +178,7 @@ class MixJobRequest(BaseModel):
 )
 async def submit_mix(
     session_id: str,
+    session: AuthenticatedOwnedSession,
     background_tasks: BackgroundTasks,
     payload: MixJobRequest | None = None,
     _: object = Depends(require_license),
@@ -192,11 +194,6 @@ async def submit_mix(
     The heavy chain still runs in the same gated pool as the blocking
     endpoint, so the DSP concurrency policy is unchanged.
     """
-    from audiomind.api.upload import sessions
-
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
@@ -415,6 +412,7 @@ class AgentRunRequest(BaseModel):
 )
 async def submit_agent(
     session_id: str,
+    session: AuthenticatedOwnedSession,
     background_tasks: BackgroundTasks,
     payload: AgentRunRequest | None = None,
     _: object = Depends(require_license),
@@ -429,11 +427,6 @@ async def submit_agent(
     The transport is preflighted here: a deployment with no usable LLM
     credential gets a 503 now instead of a job that dies minutes later.
     """
-    from audiomind.api.upload import sessions
-
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
@@ -479,6 +472,7 @@ async def submit_agent(
 )
 async def submit_agent_analyze(
     session_id: str,
+    session: AuthenticatedOwnedSession,
     background_tasks: BackgroundTasks,
     _: object = Depends(require_license),
 ) -> dict[str, Any]:
@@ -498,11 +492,6 @@ async def submit_agent_analyze(
     analyze a long file would block the user from being told anything about it at
     all. The gate stays where it belongs: on the job that actually costs minutes.
     """
-    from audiomind.api.upload import sessions
-
-    session = sessions.get(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
     if not session.original_path or not Path(session.original_path).exists():
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
