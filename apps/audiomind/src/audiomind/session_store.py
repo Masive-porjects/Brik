@@ -20,15 +20,20 @@ turn every one of those ~20 call sites into N upserts, one per session. Hashing
 each session's serialized form and comparing it against the last written value
 means a typical save persists exactly the session that actually changed.
 
-The digest map is also what makes deletion safe: an id present in the last
-written set but absent from the current dict is a session the app dropped (the
-TTL janitor in ``services.demo_guard`` does exactly that), so its row is
-deleted instead of being resurrected by the next load.
+DELETION IS EXPLICIT (R1.22b)
+-----------------------------
+Being absent from the in-memory dict is NOT a reason to delete a row. Only an
+id passed to ``mark_deleted`` (the demo TTL janitor, an anonymous rejected
+upload) reaches ``delete_many``. A session that disappears without a mark is
+logged and kept in the backend; the next load brings it back. An owned session
+is never deleted through a mark either: it is logged and kept, and the only
+way to remove it is ``delete_owned`` with the matching owner. The backends
+enforce the same rule again (``delete_many`` filters ``owner_id IS NULL``).
 
 A digest is advanced only once the backend CONFIRMS the write. A session whose
 upsert failed keeps its stale digest, so the next ``save_sessions`` re-sends it
-rather than assuming it landed. The same holds for a refused delete: it is
-deferred, not forgotten.
+rather than assuming it landed. The same holds for a refused delete: the mark
+stays pending and is retried, not forgotten.
 
 THE PRUNING GUARD
 -----------------
@@ -61,6 +66,13 @@ _save_lock = threading.Lock()
 #: on "what is already persisted".
 _last_digests: dict[str, str] = {}
 
+#: session_id -> owner_id of the last form we handed to the backend (or loaded).
+#: Lets a marked delete refuse an owned session before it reaches the backend.
+_last_owners: dict[str, str | None] = {}
+
+#: Ids explicitly marked for deletion and not yet confirmed deleted.
+_pending_deletes: set[str] = set()
+
 #: False when the last ``load_sessions()`` could not actually read the backend.
 #: While False, deletion is refused.
 _load_complete = False
@@ -88,7 +100,7 @@ def load_sessions() -> dict[str, SessionData]:
     A failed load leaves the digest map alone on purpose -- see the branch
     below.
     """
-    global _last_digests, _load_complete
+    global _last_digests, _last_owners, _load_complete
 
     backend = get_session_backend()
     loaded = backend.load_all()
@@ -109,8 +121,37 @@ def load_sessions() -> dict[str, SessionData]:
         sid: _digest(session.model_dump(mode="json"))
         for sid, session in loaded.items()
     }
+    _last_owners = {sid: session.owner_id for sid, session in loaded.items()}
     _load_complete = True
     return loaded
+
+
+def mark_deleted(session_id: str) -> None:
+    """Mark a session for deletion on the next ``save_sessions``.
+
+    The caller removes it from the in-memory dict; the mark is what authorizes
+    removing the durable row. Owned sessions are refused at save time.
+    """
+    with _save_lock:
+        _pending_deletes.add(session_id)
+
+
+def delete_owned(session_id: str, owner_id: str) -> bool:
+    """Delete one owned session's row, only if ``owner_id`` matches.
+
+    The caller removes the session from the in-memory dict BEFORE calling
+    this, so a concurrent save cannot re-upsert it after the delete.
+    """
+    global _last_digests, _last_owners
+
+    backend = get_session_backend()
+    with _save_lock:
+        if not backend.delete_owned(session_id, owner_id):
+            return False
+        _last_digests.pop(session_id, None)
+        _last_owners.pop(session_id, None)
+        _pending_deletes.discard(session_id)
+        return True
 
 
 def save_sessions(sessions: dict[str, SessionData]) -> None:
@@ -121,21 +162,44 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
     report back decides whether a change is considered done, though -- see the
     digest docstring above.
     """
-    global _last_digests
+    global _last_digests, _last_owners
 
     backend = get_session_backend()
 
     with _save_lock:
         changed: dict[str, dict[str, Any]] = {}
         digests: dict[str, str] = {}
+        owners: dict[str, str | None] = {}
         for sid, session in sessions.items():
             payload = session.model_dump(mode="json")
             current = _digest(payload)
             digests[sid] = current
+            owners[sid] = session.owner_id
             if _last_digests.get(sid) != current:
                 changed[sid] = payload
 
-        dropped = set(_last_digests) - set(sessions)
+        live = set(sessions)
+        # A marked id that is live again was re-created; its mark is stale.
+        _pending_deletes.difference_update(live)
+
+        unmarked = set(_last_digests) - live - _pending_deletes
+        if unmarked:
+            # Absence alone never deletes. The row stays in the backend and
+            # the next load brings it back; its digest is simply forgotten.
+            logger.warning(
+                "Session(s) %s left the in-memory store without a delete "
+                "mark; keeping their stored rows.",
+                ", ".join(sorted(unmarked)),
+            )
+
+        owned = {sid for sid in _pending_deletes if _last_owners.get(sid)}
+        if owned:
+            logger.warning(
+                "Refusing to delete owned session(s) %s marked for deletion; "
+                "owned sessions are removed only by delete_owned.",
+                ", ".join(sorted(owned)),
+            )
+            _pending_deletes.difference_update(owned)
 
         # `settled` is what we will BELIEVE is persisted once this call returns.
         # Anything unconfirmed keeps its previous digest so the next save
@@ -146,22 +210,19 @@ def save_sessions(sessions: dict[str, SessionData]) -> None:
             for sid in changed:
                 settled.pop(sid, None)
 
-        if not dropped:
-            _last_digests = settled
-            return
-
-        if not _load_complete:
+        doomed = set(_pending_deletes)
+        if doomed and not _load_complete:
             # The in-memory view may be missing sessions that are still stored.
             # Deleting on that evidence is how one timeout wipes the table.
             logger.warning(
                 "Deferring the removal of %d session(s) (%s): the last full "
                 "load did not succeed, so this in-memory view cannot prove "
                 "they are really gone. Retried on a later save.",
-                len(dropped),
-                ", ".join(sorted(dropped)),
+                len(doomed),
+                ", ".join(sorted(doomed)),
             )
-        elif not backend.delete_many(dropped):
-            for sid in dropped:
-                settled[sid] = _last_digests[sid]
+        elif doomed and backend.delete_many(doomed):
+            _pending_deletes.difference_update(doomed)
 
         _last_digests = settled
+        _last_owners = owners

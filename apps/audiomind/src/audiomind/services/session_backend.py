@@ -20,11 +20,17 @@ which is the bug this whole change exists to remove.
 READ FAILURE IS NOT "EMPTY"
 ---------------------------
 ``load_all()`` returns ``None`` -- never ``{}`` -- when it could not actually
-read the store. The difference is load-bearing: ``session_store`` reconciles by
-deleting the ids missing from its in-memory dict, so mistaking a network
-timeout for an empty table would make the next ``save_sessions()`` delete
-EVERY session row. A backend that cannot tell "empty" from "unreadable" must
-not be plugged into that reconciliation.
+read the store. The difference is load-bearing: ``session_store`` defers every
+delete while its view is incomplete, so mistaking a network timeout for an
+empty table would let pending deletes run against a view that cannot prove
+anything. A backend that cannot tell "empty" from "unreadable" must not be
+plugged into that reconciliation.
+
+OWNED ROWS
+----------
+``delete_many`` never removes a row that has an owner, whatever ids it is
+given (R1.22b). An owned session is removed only by ``delete_owned`` with the
+matching ``owner_id``.
 
 SINGLE-PROCESS INVARIANT
 -------------------------
@@ -70,7 +76,17 @@ class SessionBackend(Protocol):
         """Create or replace the given ``session_id -> payload`` rows."""
 
     def delete_many(self, session_ids: Iterable[str]) -> bool:
-        """Remove the given session ids. Missing ids are not an error."""
+        """Remove the given session ids, but only rows WITHOUT an owner.
+
+        An owned row is never removed here, whatever the caller asks: owned
+        sessions go through :meth:`delete_owned`. Missing ids are not an error.
+        """
+
+    def delete_owned(self, session_id: str, owner_id: str) -> bool:
+        """Remove one session only if its stored ``owner_id`` matches.
+
+        A different or missing owner deletes nothing and is not an error.
+        """
 
 
 # ────────────────────────────── file mirror ──────────────────────────────
@@ -162,10 +178,38 @@ class FileSessionBackend:
         existing = self._read_rows()
         if existing is None:
             return False
-        remaining = {k: v for k, v in existing.items() if k not in doomed}
+        owned = sorted(sid for sid in doomed if _row_owner(existing.get(sid)))
+        if owned:
+            logger.warning(
+                "Refusing to delete owned session(s) %s through delete_many; "
+                "owned sessions are removed only by delete_owned.",
+                ", ".join(owned),
+            )
+        remaining = {
+            k: v
+            for k, v in existing.items()
+            if k not in doomed or _row_owner(v)
+        }
         if len(remaining) == len(existing):
             return True
         return self._rewrite(remaining)
+
+    def delete_owned(self, session_id: str, owner_id: str) -> bool:
+        existing = self._read_rows()
+        if existing is None:
+            return False
+        if _row_owner(existing.get(session_id)) != owner_id:
+            return True
+        del existing[session_id]
+        return self._rewrite(existing)
+
+
+def _row_owner(row: Any) -> str | None:
+    """``owner_id`` of a stored payload, or ``None`` when absent/unowned."""
+    if not isinstance(row, dict):
+        return None
+    owner = row.get("owner_id")
+    return owner if isinstance(owner, str) and owner else None
 
 
 # ─────────────────────────────── supabase ────────────────────────────────
@@ -258,10 +302,13 @@ class SupabaseSessionBackend:
         if not doomed:
             return True
         try:
+            # The owner filter is the last line of defence: even if a caller
+            # hands an owned id to delete_many, Postgres keeps that row.
             (
                 self._client.table(self.TABLE)
                 .delete()
                 .in_("session_id", doomed)
+                .is_(OWNER_PATH, "null")
                 .execute()
             )
             return True
@@ -273,6 +320,29 @@ class SupabaseSessionBackend:
                 exc,
             )
             return False
+
+    def delete_owned(self, session_id: str, owner_id: str) -> bool:
+        try:
+            (
+                self._client.table(self.TABLE)
+                .delete()
+                .eq("session_id", session_id)
+                .eq(OWNER_PATH, owner_id)
+                .execute()
+            )
+            return True
+        except Exception as exc:
+            logger.error(
+                "Could not delete owned session %s from %s: %s",
+                session_id,
+                self.TABLE,
+                exc,
+            )
+            return False
+
+
+#: PostgREST path to the owner inside the JSON ``payload`` column.
+OWNER_PATH = "payload->>owner_id"
 
 
 def now_iso() -> str:

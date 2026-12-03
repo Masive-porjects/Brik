@@ -30,6 +30,7 @@ class TestDemoTTLDisabled:
         monkeypatch.setattr(settings, "session_ttl_minutes", 0)
         sessions["sid"] = SessionData(
             session_id="sid",
+            is_demo=True,
             status=ProcessingStatus.UPLOADED,
         )
         demo_guard.touch("sid", now=1000)
@@ -48,10 +49,12 @@ class TestDemoTTLEnabled:
 
         sessions["old-sid"] = SessionData(
             session_id="old-sid",
+            is_demo=True,
             status=ProcessingStatus.UPLOADED,
         )
         sessions["fresh-sid"] = SessionData(
             session_id="fresh-sid",
+            is_demo=True,
             status=ProcessingStatus.UPLOADED,
         )
         demo_guard.touch("old-sid", now=1000)
@@ -76,6 +79,7 @@ class TestDemoTTLProcessingSkipped:
         monkeypatch.setattr(settings, "session_ttl_minutes", 60)
         sessions["proc-sid"] = SessionData(
             session_id="proc-sid",
+            is_demo=True,
             status=ProcessingStatus.PROCESSING,
         )
         demo_guard.touch("proc-sid", now=1000)
@@ -94,6 +98,7 @@ class TestDemoTTLMissingFiles:
         monkeypatch.setattr(settings, "session_ttl_minutes", 60)
         sessions["missing-sid"] = SessionData(
             session_id="missing-sid",
+            is_demo=True,
             status=ProcessingStatus.UPLOADED,
             original_path="/nonexistent/path/to/audio.wav",
         )

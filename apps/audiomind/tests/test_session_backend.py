@@ -51,6 +51,7 @@ class RecordingBackend:
         self.load_result: Any = _UNSET
         self.upserts: list[dict[str, Any]] = []
         self.deletes: list[list[str]] = []
+        self.owned_deletes: list[tuple[str, str]] = []
         self.fail_upsert = False
         self.fail_delete = False
 
@@ -74,6 +75,13 @@ class RecordingBackend:
             return False
         for sid in ids:
             self.rows.pop(sid, None)
+        return True
+
+    def delete_owned(self, session_id: str, owner_id: str) -> bool:
+        self.owned_deletes.append((session_id, owner_id))
+        row = self.rows.get(session_id)
+        if row is not None and row.owner_id == owner_id:
+            del self.rows[session_id]
         return True
 
 
@@ -106,6 +114,14 @@ class _Query:
         self._client.in_calls.append((column, list(values)))
         return self
 
+    def is_(self, column: str, value: str) -> _Query:
+        self._client.is_calls.append((column, value))
+        return self
+
+    def eq(self, column: str, value: str) -> _Query:
+        self._client.eq_calls.append((column, value))
+        return self
+
     def execute(self) -> _Result:
         self._client.executes += 1
         if self._client.raise_on_execute:
@@ -119,6 +135,8 @@ class FakeSupabase:
         self.upserts: list[tuple[str, list[dict[str, Any]]]] = []
         self.deletes: list[str] = []
         self.in_calls: list[tuple[str, list[str]]] = []
+        self.is_calls: list[tuple[str, str]] = []
+        self.eq_calls: list[tuple[str, str]] = []
         self.select_calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
         self.executes = 0
         self.raise_on_execute = False
@@ -317,6 +335,26 @@ class TestSupabaseSessionBackend:
 
         assert client.deletes == ["sessions"]
         assert client.in_calls == [("session_id", ["a", "b"])]
+        # R1.22b (h): never an owned row, whatever ids the caller passes.
+        assert client.is_calls == [("payload->>owner_id", "null")]
+
+    def test_delete_owned_scopes_by_session_and_owner(self) -> None:
+        """R1.22b (g): a different owner matches no row, so nothing goes."""
+        client = FakeSupabase()
+
+        assert SupabaseSessionBackend(client).delete_owned("a", "owner-a") is True
+
+        assert client.deletes == ["sessions"]
+        assert client.eq_calls == [
+            ("session_id", "a"),
+            ("payload->>owner_id", "owner-a"),
+        ]
+
+    def test_delete_owned_reports_failure_without_raising(self) -> None:
+        client = FakeSupabase()
+        client.raise_on_execute = True
+
+        assert SupabaseSessionBackend(client).delete_owned("a", "o") is False
 
     def test_delete_reports_failure_without_raising(self) -> None:
         client = FakeSupabase()
@@ -463,6 +501,8 @@ class TestSessionStoreReconciliation:
         monkeypatch.setattr(sb, "_backend", backend)
         monkeypatch.setattr(session_store, "_last_digests", {})
         monkeypatch.setattr(session_store, "_load_complete", False)
+        monkeypatch.setattr(session_store, "_last_owners", {})
+        monkeypatch.setattr(session_store, "_pending_deletes", set())
         return session_store
 
     def test_only_changed_sessions_are_written(
@@ -517,6 +557,7 @@ class TestSessionStoreReconciliation:
 
         backend.load_result = None  # the store goes dark
         store.load_sessions()  # ... and a reload fails
+        store.mark_deleted("b")
         store.save_sessions({"a": make_session()})  # "b" pruned by the janitor
 
         assert backend.deletes == []
@@ -530,7 +571,7 @@ class TestSessionStoreReconciliation:
         assert store.load_sessions() == {}
         assert store._load_complete is False
 
-    def test_a_successful_load_prunes_dropped_sessions(
+    def test_a_successful_load_prunes_marked_sessions(
         self, store: Any, backend: RecordingBackend
     ) -> None:
         backend.rows = {
@@ -539,6 +580,7 @@ class TestSessionStoreReconciliation:
         }
         store.load_sessions()
 
+        store.mark_deleted("b")
         store.save_sessions({"a": make_session()})
 
         assert backend.deletes == [["b"]]
@@ -568,6 +610,7 @@ class TestSessionStoreReconciliation:
         store.load_sessions()
         backend.fail_delete = True
 
+        store.mark_deleted("b")
         store.save_sessions({"a": make_session()})
         assert backend.rows["b"] is not None
 
@@ -587,6 +630,7 @@ class TestSessionStoreReconciliation:
 
         backend.load_result = None  # the store goes dark, and a reload fails
         store.load_sessions()
+        store.mark_deleted("b")
         store.save_sessions({"a": make_session()})  # "b" pruned by the janitor
         assert backend.deletes == []
 

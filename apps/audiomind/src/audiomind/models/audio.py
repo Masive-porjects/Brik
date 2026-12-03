@@ -941,6 +941,10 @@ class SessionData(BaseModel):
     # sessions (public demo) and for rows persisted before ownership existed.
     # Private endpoints treat ``None`` as unowned and deny it in production.
     owner_id: str | None = None
+    # True only for sessions created anonymously (public demo). The idle TTL
+    # janitor prunes ONLY these. Rows persisted before the field existed load
+    # as False: their origin is unknown, so they are kept, never guessed.
+    is_demo: bool = False
     status: ProcessingStatus = ProcessingStatus.UPLOADED
     progress: float = 0.0
     original_path: str | None = None

@@ -18,7 +18,12 @@ from audiomind.services.audio_formats import (
     needs_transcode,
     normalize_upload,
 )
-from audiomind.session_store import load_sessions, save_sessions
+from audiomind.session_store import (
+    delete_owned,
+    load_sessions,
+    mark_deleted,
+    save_sessions,
+)
 
 router = APIRouter()
 
@@ -83,6 +88,7 @@ async def upload_audio(
     session = SessionData(
         session_id=session_id,
         owner_id=ctx.user_id if ctx else None,
+        is_demo=ctx is None,
         status=ProcessingStatus.UPLOADED,
         original_path=str(file_path),
         original_filename=file.filename,
@@ -99,7 +105,14 @@ async def upload_audio(
         if duration is not None and duration > settings.demo_max_duration_seconds:
             # Best-effort cleanup of what we just created, then reject.
             file_path.unlink(missing_ok=True)
+            # Pop first, then delete the row: a concurrent save cannot
+            # re-upsert a session that is no longer in the dict.
             sessions.pop(session_id, None)
+            if session.owner_id is not None:
+                delete_owned(session_id, session.owner_id)
+            else:
+                mark_deleted(session_id)
+                save_sessions(sessions)
             raise HTTPException(
                 status_code=422,
                 detail=demo_guard.demo_duration_message(
@@ -166,6 +179,7 @@ async def create_session(
     sessions[session_id] = SessionData(
         session_id=session_id,
         owner_id=ctx.user_id if ctx else None,
+        is_demo=ctx is None,
         status=ProcessingStatus.UPLOADED,
     )
     save_sessions(sessions)

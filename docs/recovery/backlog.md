@@ -6,6 +6,8 @@
 | — | ~~ruff I001 en `api/jobs.py`~~ | Resuelto en R1.22f al reordenar los imports de `api/jobs.py`. | Cierre R1.22 |
 | — | 38 errores de mypy preexistentes | `mypy src` reporta 38 errores en 11 archivos, idénticos en `90931a46` (incluye stubs faltantes de boto3 y `dict` sin parámetros en `api/mastering.py` y `models/audio.py`). | Cierre R1.22 |
 | R1.24 | Retirar `X-License-Key` | Es un secreto compartido que el usuario escribe en `LicenseGuard`, no una identidad. Retirarlo cuando existan tiers y los privilegios salgan del usuario autenticado. | R1.22f |
-| R1.22b | Janitor activo en producción | El Worker `waveai-orchestrator` (prod, `ad6afe1`) corre con `AUDIOMIND_SESSION_TTL_MINUTES=60`: el janitor borra sesiones con dueño inactivas >60 min. Develop queda en 0 (D2). Se resuelve con R1.22b. | R1.22h |
+| R1.22b | Janitor activo en producción | El Worker `waveai-orchestrator` (prod, `ad6afe1`) corre con `AUDIOMIND_SESSION_TTL_MINUTES=60`: el janitor borra sesiones con dueño inactivas >60 min. Develop queda en 0 (D2). Corregido en código por R1.22b (el TTL solo poda sesiones `is_demo` sin dueño); producción sigue expuesta hasta que se despliegue. | R1.22h |
+| Slice 2 | Evicción de caché local de sesiones con dueño | Tras Slice 2: evicción de caché local (disco/memoria) para sesiones con dueño solo si `original_r2_key` está confirmado en R2. Hasta entonces las sesiones con dueño no se desalojan. | R1.22b |
+| — | Filas legacy sin dueño | Filas legacy `owner_id` NULL + `is_demo` False: se conservan; limpieza manual futura con revisión. | R1.22b |
 | — | Runbook de rotación R2 para Cloudflare | `R2_CREDENTIAL_ROTATION.md` se archivó con Railway (sus pasos 3 y 6 actualizan Railway). Falta la versión con `wrangler secret put --env <env>` por Worker. | R1.22g |
 | — | Referencias Railway restantes | Comentarios históricos de medición (RAM 1 GB/8 GB) en `src`, comentarios del `Dockerfile` y migraciones SQL ya aplicadas (no se tocan). | R1.22g |

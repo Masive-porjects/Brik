@@ -209,6 +209,11 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
     currently processing) are NEVER deleted. Only the session's own files
     under ``uploads/`` and ``outputs/`` are removed.
 
+    Only explicit demo sessions (``is_demo`` and no owner) are pruned (R1.22b).
+    Owned sessions and legacy rows not marked demo are skipped entirely:
+    files, memory and durable row all stay. Before Slice 2 the local disk is
+    the only copy of an owned original, so it is never evicted here.
+
     Returns the list of pruned session ids.
     """
     ttl_minutes = settings.session_ttl_minutes
@@ -217,7 +222,7 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
     from audiomind.api.mastering import _prerender_cache
     from audiomind.api.upload import sessions
     from audiomind.models.audio import ProcessingStatus
-    from audiomind.session_store import save_sessions
+    from audiomind.session_store import mark_deleted, save_sessions
 
     cutoff = (time.time() if now is None else now) - ttl_minutes * 60.0
     pruned: list[str] = []
@@ -227,6 +232,8 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
         session = sessions.get(session_id)
         if session is None:
             continue
+        if not session.is_demo or session.owner_id is not None:
+            continue  # owned or legacy: never pruned by the idle TTL
         if session.status in (
             ProcessingStatus.ANALYZING,
             ProcessingStatus.PROCESSING,
@@ -239,6 +246,7 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
         _remove_session_files(session_id, _prerender_cache)
         sessions.pop(session_id, None)
         _activity.pop(session_id, None)
+        mark_deleted(session_id)
         pruned.append(session_id)
     if pruned:
         save_sessions(sessions)  # best-effort internally
