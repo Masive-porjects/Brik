@@ -15,6 +15,7 @@ session id. These tests pin the replacement contract:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
@@ -36,6 +37,10 @@ from audiomind.services import agent_jobs, mix_jobs, storage
 OWNER = "8b0d9c1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e"
 MAX_URL_SECONDS = 15 * 60
 REPO = Path(__file__).resolve().parents[1]
+#: SHA-256 of the production session id that scripts/master_probe.py used to
+#: embed. Only the digest lives here, so this guard does not re-publish the id.
+LEAKED_SESSION_ID_SHA256 = "c7055a5257a15818b7fb751ae6f6d2568320656acd4e4f4781a6b818b48e5182"
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 @pytest.fixture
@@ -219,6 +224,10 @@ def test_repository_carries_no_public_bucket_url_or_production_key() -> None:
     for root in ("src", "scripts"):
         for path in (REPO / root).rglob("*.py"):
             text = path.read_text(encoding="utf-8")
-            if "r2.dev" in text or "26dadea6-37ad-40c1-bdd3-92861abc1704" in text:
+            leaked = any(
+                hashlib.sha256(m.encode()).hexdigest() == LEAKED_SESSION_ID_SHA256
+                for m in _UUID.findall(text)
+            )
+            if "r2.dev" in text or leaked:
                 hits.append(str(path.relative_to(REPO)))
     assert hits == []
