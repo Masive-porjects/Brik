@@ -11,6 +11,14 @@ import {
   getAudioUrl,
   getDownloadUrl,
   getMixAudioUrl,
+  createSession,
+  generateBeat,
+  saveBeat,
+  listBeats,
+  getBeat,
+  deleteBeat,
+  fetchBeatAudioBlob,
+  fetchSavedBeatAudioBlob,
   mixTracks,
   processAudio,
   submitMixJob,
@@ -30,7 +38,23 @@ import {
   getAssetDownloadUrl,
   apiRequest,
   ApiError,
+  authHeaders,
+  strictAuthFetch,
+  getSession,
+  getProcessingProgress,
+  uploadAudio,
   DEFAULT_PARAMS,
+  resetSession,
+  renderReference,
+  splitStems,
+  listStems,
+  downloadStem,
+  fetchStemsManifest,
+  submitAgentAnalyzeJob,
+  chatWithBrik,
+  downloadMastered,
+  submitMasterJob,
+  getMasterJobStatus,
   type ProjectDocumentV1,
 } from '@/adapters/api/client';
 
@@ -1247,6 +1271,328 @@ describe('apiRequest — Authorization header y 401', () => {
   });
 });
 
+describe('strictAuthFetch — autenticación estricta de álbumes', () => {
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockSignOut.mockReset();
+    mockRefreshSession.mockReset();
+    mockHref.href = '';
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    sessionStorage.setItem('waveai_license_key', 'license-123');
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem('waveai_license_key');
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('envía un Bearer estricto y conserva X-License-Key', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-strict' } },
+    });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await strictAuthFetch(`${API}/album/negotiate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-License-Key': 'license-123' },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      'Content-Type': 'application/json',
+      'X-License-Key': 'license-123',
+      Authorization: 'Bearer tok-strict',
+    });
+  });
+
+  it('no hace fetch si getSession y el refresh no pueden establecer identidad', async () => {
+    mockGetSession.mockRejectedValue(new Error('Supabase unavailable'));
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    })).rejects.toThrow(/sesión.*inicia sesión/i);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockHref.href).toBe('/login');
+  });
+
+  it('refresca ante 401 y reintenta exactamente una vez conservando la licencia', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-old' } },
+    });
+    mockRefreshSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-new' } },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers)).toEqual([
+      { 'X-License-Key': 'license-123', Authorization: 'Bearer tok-old' },
+      { 'X-License-Key': 'license-123', Authorization: 'Bearer tok-new' },
+    ]);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('cierra sesión y muestra recuperación tras un segundo 401 sin otro retry', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-old' } },
+    });
+    mockRefreshSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-new' } },
+    });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    })).rejects.toThrow(/sesión.*inicia sesión/i);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockHref.href).toBe('/login');
+  });
+
+  it('refresh previo al primer fetch seguido de 401 no genera un segundo refresh', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: null } });
+    mockRefreshSession.mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(strictAuthFetch(`${API}/album/negotiate`, {
+      headers: { 'X-License-Key': 'license-123' },
+    })).rejects.toThrow(/sesión.*inicia sesión/i);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('authHeaders sigue permitiendo continuar sin Authorization si falla getSession', async () => {
+    mockGetSession.mockRejectedValueOnce(new Error('Supabase unavailable'));
+
+    await expect(authHeaders()).resolves.toEqual({ 'X-License-Key': 'license-123' });
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('getSession y getProcessingProgress — identidad estricta en GET /session/{id}', () => {
+  const SESSION_JSON = { session_id: SID, status: 'processing', progress: 0.5, error: null };
+  const okResponse = () => ({ ok: true, status: 200, json: async () => SESSION_JSON });
+  const errorResponse = (status: number) => ({
+    ok: false,
+    status,
+    json: async () => ({ detail: 'error' }),
+  });
+
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockRefreshSession.mockReset();
+    mockSignOut.mockReset();
+    mockHref.href = '';
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    sessionStorage.setItem('waveai_license_key', 'license-123');
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem('waveai_license_key');
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('getSession envía Bearer válido y conserva X-License-Key', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-ok' } } });
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getSession(SID);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(`${API}/session/${SID}`);
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      'X-License-Key': 'license-123',
+      Authorization: 'Bearer tok-ok',
+    });
+  });
+
+  it('getSession sin sesión autenticada no hace fetch anónimo', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('getSession con error al obtener el token no hace fetch anónimo', async () => {
+    mockGetSession.mockRejectedValue(new Error('Supabase unavailable'));
+    mockRefreshSession.mockRejectedValue(new Error('network error'));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('getSession refresca un token vencido y reintenta exactamente una vez', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-old' } } });
+    mockRefreshSession.mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(errorResponse(401))
+      .mockResolvedValueOnce(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const session = await getSession(SID);
+
+    expect(session.session_id).toBe(SID);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({
+      'X-License-Key': 'license-123',
+      Authorization: 'Bearer tok-new',
+    });
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('getSession con refresh fallido termina en 401 y cierra sesión', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-old' } } });
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('getSession con 401 persistente no inicia otro ciclo de refresh', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-old' } } });
+    mockRefreshSession.mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('getSession con refresh previo al primer fetch y 401 hace como máximo un refresh total', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    mockRefreshSession.mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('getSession con 404 conserva el status sin refrescar', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-ok' } } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getSession(SID)).rejects.toMatchObject({ status: 404 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it('getSession en modo anonymous-demo solo envía X-License-Key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getSession(SID, 'anonymous-demo');
+
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-License-Key': 'license-123' });
+  });
+
+  it('getProcessingProgress envía Bearer válido y conserva X-License-Key', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-ok' } } });
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const progress = await getProcessingProgress(SID);
+
+    expect(progress).toEqual({ progress: 0.5, status: 'processing', error: null });
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      'X-License-Key': 'license-123',
+      Authorization: 'Bearer tok-ok',
+    });
+  });
+
+  it('getProcessingProgress con 401 persistente cierra sesión y no clasifica como 404', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-old' } } });
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getProcessingProgress(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('getProcessingProgress sin identidad no hace fetch anónimo', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    mockRefreshSession.mockResolvedValue({ data: { session: null } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getProcessingProgress(SID)).rejects.toMatchObject({ status: 401 });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('getProcessingProgress en modo anonymous-demo no envía Bearer', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await getProcessingProgress(SID, 'anonymous-demo');
+
+    expect(mockGetSession).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-License-Key': 'license-123' });
+  });
+
+  it('getProcessingProgress con 404 conserva el status sin refrescar', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-ok' } } });
+    const fetchMock = vi.fn().mockResolvedValue(errorResponse(404));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getProcessingProgress(SID)).rejects.toMatchObject({ status: 404 });
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+});
+
 describe('handleUnauthorized — refresh primero, luego signOut + redirect', () => {
   beforeEach(() => {
     mockSignOut.mockReset();
@@ -1286,5 +1632,424 @@ describe('handleUnauthorized — refresh primero, luego signOut + redirect', () 
 
     expect(mockSignOut).toHaveBeenCalledTimes(1);
     expect(mockHref.href).toBe('/login');
+  });
+});
+
+/* ── SongStarter: auth headers en las llamadas de beat ──────────────────── */
+
+describe('SongStarter auth headers', () => {
+  const API = 'http://localhost:8000/api';
+  const SID = 'session-123';
+  const BEAT_ID = 'abc123def456';
+
+  beforeEach(() => {
+    // Sesión autenticada: authHeaders() adjunta Authorization.
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-test' } },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    mockGetSession.mockReset();
+  });
+
+  const stubFetch = (response: Response) => {
+    const fetchMock = vi.fn().mockResolvedValue(response);
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('createSession envía Authorization y POSTea /session/new', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ session_id: SID }), { status: 200 }),
+    );
+    await createSession();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/new`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+        body: JSON.stringify({}),
+      }),
+    );
+  });
+
+  it('generateBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(
+        JSON.stringify({
+          beat_id: BEAT_ID,
+          bpm: 120,
+          scale: 'major',
+          root_note: 'C',
+          swing_amount: 0.3,
+          duration: 8,
+          output_path: '/tmp/mix.wav',
+          stems: { kick: '/tmp/kick.wav' },
+        }),
+        { status: 200 },
+      ),
+    );
+    await generateBeat(SID, { bpm: 120, scale: 'major', root_note: 'C' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/generate`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+      }),
+    );
+  });
+
+  it('saveBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ message: 'ok', beat_id: BEAT_ID }), {
+        status: 200,
+      }),
+    );
+    await saveBeat(SID, BEAT_ID, 'mi beat');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/save`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer tok-test',
+        }),
+      }),
+    );
+  });
+
+  it('listBeats envía Authorization', async () => {
+    const fetchMock = stubFetch(new Response(JSON.stringify([]), { status: 200 }));
+    await listBeats();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beats`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('getBeat envía Authorization', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ id: BEAT_ID }), { status: 200 }),
+    );
+    await getBeat(BEAT_ID);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('deleteBeat envía Authorization y método DELETE', async () => {
+    const fetchMock = stubFetch(
+      new Response(JSON.stringify({ message: 'deleted' }), { status: 200 }),
+    );
+    await deleteBeat(BEAT_ID);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}`,
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+        status: 200,
+      }),
+    );
+    const blob = await fetchBeatAudioBlob(SID, BEAT_ID);
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/${BEAT_ID}/audio`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchSavedBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+        status: 200,
+      }),
+    );
+    const blob = await fetchSavedBeatAudioBlob(BEAT_ID);
+    expect(blob).toBeInstanceOf(Blob);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/beat/${BEAT_ID}/audio`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-test' }),
+      }),
+    );
+  });
+
+  it('fetchBeatAudioBlob con stem appendea ?stem=', async () => {
+    const fetchMock = stubFetch(
+      new Response(new Blob(['x'], { type: 'audio/wav' }), { status: 200 }),
+    );
+    await fetchBeatAudioBlob(SID, BEAT_ID, 'kick');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${API}/session/${SID}/beat/${BEAT_ID}/audio?stem=kick`,
+      expect.anything(),
+    );
+  });
+});
+
+/* ── Session/job ownership (master-remediation T1, S3) ─────────────────
+ * The backend now answers session- and job-scoped routes only to their
+ * owner, identified by the Supabase JWT bearer. Every such call must send
+ * `Authorization: Bearer <token>` when signed in, and no Authorization at all
+ * for an anonymous caller (anonymous sessions keep working).
+ */
+describe('session/job routes — Supabase bearer (ownership)', () => {
+  const API = 'http://localhost:8000/api';
+  const SID = 'session-123';
+  const JOB = 'job-1';
+
+  type Call = { name: string; url: string; run: () => Promise<unknown> };
+  const drain = async (gen: AsyncGenerator<unknown>) => {
+    for await (const _ of gen) void _;
+  };
+  const calls: Call[] = [
+    { name: 'processAudio', url: `${API}/session/${SID}/process`, run: () => processAudio(SID, DEFAULT_PARAMS) },
+    { name: 'resetSession', url: `${API}/session/${SID}/reset`, run: () => resetSession(SID) },
+    { name: 'renderReference', url: `${API}/session/${SID}/reference/p1`, run: () => renderReference(SID, 'p1') },
+    { name: 'splitStems', url: `${API}/session/${SID}/split?model=htdemucs`, run: () => splitStems(SID) },
+    { name: 'listStems', url: `${API}/session/${SID}/stems`, run: () => listStems(SID) },
+    { name: 'downloadStem', url: `${API}/session/${SID}/stem/drums`, run: () => downloadStem(SID, 'drums') },
+    { name: 'fetchStemsManifest', url: `${API}/session/${SID}/stems-manifest`, run: () => fetchStemsManifest(SID) },
+    { name: 'mixTracks', url: `${API}/session/${SID}/mix`, run: () => mixTracks(SID) },
+    { name: 'submitMixJob', url: `${API}/jobs/mix/${SID}`, run: () => submitMixJob(SID) },
+    { name: 'getMixJobState', url: `${API}/jobs/mix/${JOB}`, run: () => getMixJobState(JOB) },
+    { name: 'submitAgentAnalyzeJob', url: `${API}/jobs/agent/${SID}/analyze`, run: () => submitAgentAnalyzeJob(SID) },
+    { name: 'submitAgentJob', url: `${API}/jobs/agent/${SID}`, run: () => submitAgentJob(SID) },
+    { name: 'getAgentJobStatus', url: `${API}/jobs/agent/${JOB}`, run: () => getAgentJobStatus(JOB) },
+    { name: 'streamAgentJobEvents', url: `${API}/jobs/agent/${JOB}/events`, run: () => drain(streamAgentJobEvents(JOB)) },
+    { name: 'chatWithBrik', url: `${API}/agent/chat`, run: () => chatWithBrik(SID, 'hola') },
+    { name: 'downloadMastered', url: `${API}/session/${SID}/download/wav`, run: () => downloadMastered(SID, 'wav') },
+    { name: 'submitMasterJob', url: `${API}/jobs/master`, run: () => submitMasterJob({ track_id: 't1' }) },
+    { name: 'getMasterJobStatus', url: `${API}/jobs/master/${JOB}`, run: () => getMasterJobStatus(JOB) },
+  ];
+
+  let fetchMock: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockRefreshSession.mockReset();
+    mockSignOut.mockReset();
+    mockHref.href = '';
+    URL.createObjectURL = vi.fn(() => 'blob:mock') as unknown as typeof URL.createObjectURL;
+    fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    mockGetSession.mockReset();
+  });
+
+  const headersOf = (index = 0): Record<string, string> =>
+    ((fetchMock.mock.calls[index][1] as RequestInit | undefined)?.headers ?? {}) as Record<string, string>;
+  const urlOf = (index = 0): string => String(fetchMock.mock.calls[index][0]);
+
+  it.each(calls)('$name sends Authorization: Bearer when signed in', async ({ url, run }) => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-owner' } } });
+    await run().catch(() => undefined);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(urlOf()).toBe(url);
+    expect(headersOf().Authorization).toBe('Bearer tok-owner');
+  });
+
+  it.each(calls)('$name sends no Authorization for an anonymous caller', async ({ url, run }) => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    await run().catch(() => undefined);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(urlOf()).toBe(url);
+    expect(headersOf().Authorization).toBeUndefined();
+    // Anonymous callers are never redirected to login by a session read.
+    expect(mockHref.href).toBe('');
+  });
+
+  it('keeps the license header next to the bearer', async () => {
+    sessionStorage.setItem('waveai_license_key', 'LIC-1');
+    try {
+      mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-owner' } } });
+      await processAudio(SID, DEFAULT_PARAMS);
+      expect(headersOf()).toMatchObject({
+        'Content-Type': 'application/json',
+        'X-License-Key': 'LIC-1',
+        Authorization: 'Bearer tok-owner',
+      });
+    } finally {
+      sessionStorage.removeItem('waveai_license_key');
+    }
+  });
+
+  it('refreshes once and retries with the new token after a 401', async () => {
+    mockGetSession
+      .mockResolvedValueOnce({ data: { session: { access_token: 'tok-old' } } })
+      .mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    mockRefreshSession.mockResolvedValue({ data: { session: { access_token: 'tok-new' } } });
+    fetchMock
+      .mockResolvedValueOnce(new Response('{}', { status: 401 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    await listStems(SID);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(headersOf(0).Authorization).toBe('Bearer tok-old');
+    expect(headersOf(1).Authorization).toBe('Bearer tok-new');
+  });
+
+  it('a foreign or missing session (404) surfaces as an error, not a redirect', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-other' } } });
+    fetchMock.mockResolvedValue(new Response('{"detail":"Session not found"}', { status: 404 }));
+    await expect(listStems(SID)).rejects.toThrow();
+    expect(mockHref.href).toBe('');
+  });
+});
+
+/**
+ * H-01: an `sb-*-auth-token` left in localStorage by the previous identity must
+ * never authenticate an upload. These tests inspect the headers actually
+ * handed to XMLHttpRequest, not the mocked session lookup.
+ */
+describe('uploadAudio — getSession is the only identity source', () => {
+  const STALE_KEY = 'sb-project-auth-token';
+  const STALE_TOKEN = 'tok-user-a-stale';
+
+  class XhrStub {
+    static instances: XhrStub[] = [];
+    upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+    headers: Record<string, string> = {};
+    responseType = '';
+    withCredentials = false;
+    status = 200;
+    response: unknown = { session_id: SID };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+
+    constructor() {
+      XhrStub.instances.push(this);
+    }
+
+    open(): void {}
+
+    setRequestHeader(name: string, value: string): void {
+      this.headers[name] = value;
+    }
+
+    send(): void {
+      void Promise.resolve().then(() => this.onload?.());
+    }
+  }
+
+  beforeEach(() => {
+    XhrStub.instances = [];
+    mockGetSession.mockReset();
+    mockSignOut.mockReset();
+    mockRefreshSession.mockReset();
+    mockHref.href = '';
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('sb-')) localStorage.removeItem(key);
+    }
+    localStorage.setItem(STALE_KEY, JSON.stringify({ access_token: STALE_TOKEN }));
+    vi.stubGlobal('XMLHttpRequest', XhrStub);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.removeItem(STALE_KEY);
+  });
+
+  it('after switching to user B, the upload sends only B token and never reads localStorage', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-user-b' } },
+    });
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+
+    const session = await uploadAudio(new File(['x'], 'a.wav', { type: 'audio/wav' }));
+
+    expect(session.session_id).toBe(SID);
+    expect(XhrStub.instances).toHaveLength(1);
+    expect(XhrStub.instances[0].headers.Authorization).toBe('Bearer tok-user-b');
+    expect(JSON.stringify(XhrStub.instances[0].headers)).not.toContain(STALE_TOKEN);
+    expect(getItem.mock.calls.some(([key]) => String(key).startsWith('sb-'))).toBe(false);
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it('with a valid A session, only A token is sent even with stale tokens stored', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-user-a' } },
+    });
+
+    await uploadAudio(new File(['x'], 'a.wav', { type: 'audio/wav' }));
+
+    expect(XhrStub.instances).toHaveLength(1);
+    expect(XhrStub.instances[0].headers.Authorization).toBe('Bearer tok-user-a');
+    expect(XhrStub.instances[0].headers.Authorization).not.toBe(`Bearer ${STALE_TOKEN}`);
+  });
+
+  it('with a valid B session, only B token is sent even with stale tokens stored', async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: 'tok-user-b' } },
+    });
+
+    await uploadAudio(new File(['x'], 'b.wav', { type: 'audio/wav' }));
+
+    expect(XhrStub.instances).toHaveLength(1);
+    expect(XhrStub.instances[0].headers.Authorization).toBe('Bearer tok-user-b');
+    expect(XhrStub.instances[0].headers.Authorization).not.toBe(`Bearer ${STALE_TOKEN}`);
+  });
+
+  it.each([
+    [
+      'getSession returns null',
+      () => mockGetSession.mockResolvedValue({ data: { session: null } }),
+    ],
+    [
+      'getSession throws',
+      () => mockGetSession.mockRejectedValue(new Error('Supabase unavailable')),
+    ],
+    [
+      'session has no access_token',
+      () => mockGetSession.mockResolvedValue({ data: { session: { user: { id: 'b' } } } }),
+    ],
+  ])('%s: no XHR is sent, recovery runs, stale token is never used', async (_name, arrange) => {
+    arrange();
+    // Reading any stored Supabase key would mean this path consulted a
+    // previous user's token instead of the verified session.
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
+    const onProgress = vi.fn();
+
+    const error = await uploadAudio(
+      new File(['x'], 'a.wav', { type: 'audio/wav' }),
+      onProgress,
+    ).catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(401);
+    expect(XhrStub.instances).toHaveLength(0);
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+    expect(mockHref.href).toBe('/login');
+    expect(
+      getItem.mock.calls.some(([key]) => String(key).startsWith('sb-')),
+    ).toBe(false);
   });
 });

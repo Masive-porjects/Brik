@@ -152,6 +152,44 @@ describe("useProcessingProgress — fallas del backend", () => {
   });
 });
 
+describe("useProcessingProgress — identidad explícita (D2)", () => {
+  it("S6: un 401 detiene el sondeo de inmediato y no se clasifica como sesión perdida", async () => {
+    mockProgress.mockRejectedValue(new ApiError("Unauthorized", 401));
+
+    const { onError } = renderPoller();
+
+    await advance(600);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith({ kind: "auth_failed", message: null });
+
+    const callsAfterFailure = mockProgress.mock.calls.length;
+    await advance(30000);
+
+    expect(mockProgress.mock.calls.length).toBe(callsAfterFailure);
+  });
+
+  it("S6: por defecto consulta la sesión con identidad autenticada", async () => {
+    mockProgress.mockResolvedValue({ progress: 0.5, status: "processing", error: null });
+
+    renderPoller();
+
+    await advance(600);
+
+    expect(mockProgress).toHaveBeenCalledWith("session-1", "authenticated");
+  });
+
+  it("S6: una sesión demo anónima solo se consulta con identidad explícita", async () => {
+    mockProgress.mockResolvedValue({ progress: 0.5, status: "processing", error: null });
+
+    renderPoller({ identity: "anonymous-demo" });
+
+    await advance(600);
+
+    expect(mockProgress).toHaveBeenCalledWith("session-1", "anonymous-demo");
+  });
+});
+
 describe("useProcessingProgress — camino feliz (regresión)", () => {
   it("S5: al completar llama onComplete una vez y no reprograma más ticks", async () => {
     mockProgress.mockResolvedValue({ progress: 1, status: "completed", error: null });

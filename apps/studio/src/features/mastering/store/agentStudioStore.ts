@@ -147,6 +147,23 @@ export const useAgentStudioStore = create<AgentStudioState>()(
 
 let hydrationPromise: Promise<void> | null = null;
 
+/**
+ * Drop both the persisted copy and the live state. Called on sign-out and on
+ * user switch so a second account never sees the previous account's chat or
+ * stem pointers.
+ */
+export function resetAgentStudioStore(): void {
+  useAgentStudioStore.persist.clearStorage();
+  useAgentStudioStore.setState({
+    messagesBySession: {},
+    activeStemJobId: null,
+    activeStemSessionId: null,
+    completedStems: [],
+    stemPresence: {},
+  });
+  hydrationPromise = null;
+}
+
 /** Hydrate persisted chat after mount so server and first client render match. */
 export function hydrateAgentStudioStore(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();

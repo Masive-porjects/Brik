@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import type { User, AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
+import { audioEngine } from "@/adapters/audio/engine";
+import { purgeUserScopedState } from "@/lib/purgeUserState";
 import type { AuthContextType, UserProfile } from "../types";
 import SignOutModal from "../components/SignOutModal";
 
@@ -16,6 +18,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const supabase = createClient();
 
   const lastSessionRef = useRef<string | null>(null);
+  // `undefined` means no auth event has been observed yet; the first event only
+  // records the identity so a normal page load never purges persisted state.
+  const authUserIdRef = useRef<string | null | undefined>(undefined);
 
   const fetchProfile = useCallback(async (userId: string, currentUser?: User) => {
     // Guard: don't re-fetch if session hasn't changed
@@ -163,6 +168,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } = supabase.auth.onAuthStateChange(
       async (_event: AuthChangeEvent, session: Session | null) => {
         const activeUser = session?.user ?? null;
+        const activeUserId = activeUser?.id ?? null;
+        if (
+          authUserIdRef.current !== undefined &&
+          authUserIdRef.current !== activeUserId
+        ) {
+          void purgeUserScopedState({
+            disposeAudio: () => audioEngine.disposeEngine(),
+          });
+        }
+        authUserIdRef.current = activeUserId;
       setUser(activeUser);
       if (activeUser) {
         await fetchProfile(activeUser.id, activeUser);
@@ -186,8 +201,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await supabase.auth.signOut();
     } catch (err) {
       console.error("Error signing out:", err);
+    }
+    try {
+      await purgeUserScopedState({
+        disposeAudio: () => audioEngine.disposeEngine(),
+      });
+    } catch (err) {
+      console.error("Error purging user state:", err);
     } finally {
       if (typeof window !== "undefined") {
+        // Clear all user-scoped state before redirect
+        setProfile(null);
+        setUser(null);
         setTimeout(() => {
           window.location.href = "/";
         }, 900);

@@ -13,6 +13,7 @@ import {
   resetSession,
   getSession,
   ApiError,
+  type SessionIdentity,
 } from "@/lib/api";
 import { PLATFORM_DEFAULTS } from "@/components/DeliveryPanel";
 import { type StemSplitterState, createDefaultStemState } from "@/components/StemSplitter";
@@ -49,14 +50,18 @@ export const PROCESS_TIMEOUT_MS = 600_000;
 export async function waitForAnalysis(
   sessionId: string,
   timeoutMs: number,
+  identity: SessionIdentity = "authenticated",
 ): Promise<SessionData | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const s = await getSession(sessionId);
+      const s = await getSession(sessionId, identity);
       if (s.analysis) return s;
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
+      // An identity failure is not a slow analysis: retrying cannot fix it,
+      // so it reaches the caller now instead of ending as a timeout.
+      if (err instanceof ApiError && err.status === 401) throw err;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
@@ -76,7 +81,12 @@ export function useMasteringWorkflow(
       : optionsOrCallback?.onSessionLoaded;
 
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  // Guest (anonymous-demo) reads are chosen only after Auth has settled and
+  // found no user. While Auth loads, reads stay authenticated, and a token
+  // failure never selects the demo identity.
+  const sessionIdentity: SessionIdentity =
+    !authLoading && !user ? "anonymous-demo" : "authenticated";
 
   const [session, setSession] = useState<SessionData | null>(null);
   const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
@@ -134,12 +144,12 @@ export function useMasteringWorkflow(
     const current = session;
     if (!current) return;
     try {
-      setSession(await getSession(current.session_id));
+      setSession(await getSession(current.session_id, sessionIdentity));
     } catch {
       // Backend best-effort: a lost refresh only means the tab keeps
       // rendering the mix it already has; the next poll corrects it.
     }
-  }, [session]);
+  }, [session, sessionIdentity]);
 
   /* ── Mix gate (T4) ───────────────────────────────────────
      Gate NO-bloqueante hacia el master: nunca mezcló (`none`) o la
@@ -195,9 +205,22 @@ export function useMasteringWorkflow(
   const { progress, completeProgress } = useProcessingProgress({
     enabled: processing,
     sessionId: session?.session_id ?? null,
+    identity: sessionIdentity,
     onComplete: () => setProcessing(false),
     onError: (failure) => {
       setProcessing(false);
+      if (failure.kind === "auth_failed") {
+        // Identity failed: the session may still exist, so this must not be
+        // reported as a lost session or a processing failure.
+        setErrorModal({
+          title: t("common.error", "Error"),
+          message: t(
+            "errors.authenticationRequired",
+            "Tu sesión de autenticación expiró o no se pudo recuperar. Inicia sesión nuevamente para continuar.",
+          ),
+        });
+        return;
+      }
       if (failure.kind === "session_lost") {
         setErrorModal({
           title: t("errors.serverRestartTitle", "El servidor se reinició"),
@@ -262,6 +285,8 @@ export function useMasteringWorkflow(
 
     async function restore() {
       if (typeof window === "undefined" || session) return;
+      // Auth must settle first: "no user yet" while it loads is not a guest.
+      if (authLoading) return;
       if (user) return; // Authenticated users restore via handleLoadTrackProject
 
       await idbMigrateFromLocalStorage();
@@ -280,11 +305,16 @@ export function useMasteringWorkflow(
       }
 
       try {
-        const s = await getSession(savedId);
+        // Explicit guest identity: this branch exists only for a settled
+        // "no user" state, so the demo mode is selected here on purpose.
+        const s = await getSession(savedId, "anonymous-demo");
         if (cancelled) return;
         setSession(s);
         onSessionLoaded?.(s);
-      } catch {
+      } catch (err) {
+        // An identity failure says nothing about the guest pointer. Keep it,
+        // so a transient auth problem never discards the saved session.
+        if (err instanceof ApiError && err.status === 401) return;
         await idbDelSession("waveai-active-session");
         sessionStorage.removeItem("waveai-active-session");
       } finally {
@@ -296,7 +326,7 @@ export function useMasteringWorkflow(
     return () => {
       cancelled = true;
     };
-  }, [onSessionLoaded, session, user]);
+  }, [authLoading, onSessionLoaded, session, user]);
 
   /* ── Upload Handler ────────────────────────────────── */
   const handleFileSelected = useCallback(
@@ -386,7 +416,11 @@ export function useMasteringWorkflow(
 
         await new Promise((r) => setTimeout(r, 400));
 
-        const analyzed = await waitForAnalysis(result.session_id, ANALYSIS_TIMEOUT_MS);
+        const analyzed = await waitForAnalysis(
+          result.session_id,
+          ANALYSIS_TIMEOUT_MS,
+          sessionIdentity,
+        );
         if (!analyzed?.analysis) {
           setProcessing(false);
           if (currentTrackIdRef.current) {
@@ -462,6 +496,11 @@ export function useMasteringWorkflow(
             "errors.engineUnreachable",
             "No se pudo conectar con el motor de audio. Verifica tu conexión o intenta más tarde.",
           );
+        } else if (err instanceof ApiError && err.status === 401) {
+          errMsg = t(
+            "errors.authenticationRequired",
+            "Tu sesión de autenticación expiró o no se pudo recuperar. Inicia sesión nuevamente para continuar.",
+          );
         } else if (err instanceof Error) {
           errMsg = err.message;
         }
@@ -476,7 +515,7 @@ export function useMasteringWorkflow(
       }
 
     },
-    [completeProgress, onSessionLoaded, t, user],
+    [completeProgress, onSessionLoaded, sessionIdentity, t, user],
   );
 
 
@@ -931,7 +970,7 @@ export function useMasteringWorkflow(
 
         if (cachedSessionId) {
           try {
-            const existing = await getSession(cachedSessionId);
+            const existing = await getSession(cachedSessionId, sessionIdentity);
             if (existing && existing.status === "completed" && existing.mastered_path) {
               setSession(existing);
               onSessionLoaded?.(existing);
@@ -962,6 +1001,11 @@ export function useMasteringWorkflow(
               return;
             }
           } catch (cachedErr) {
+            // An identity failure is not an expired cache: keep the pointers
+            // and surface the auth error, instead of re-uploading silently.
+            if (cachedErr instanceof ApiError && cachedErr.status === 401) {
+              throw cachedErr;
+            }
             console.warn("[Project Restore] Cached audio engine session expired or unavailable:", cachedErr);
             if (typeof window !== "undefined") {
               sessionStorage.removeItem(`waveai-track-session-${track.id}`);
@@ -993,7 +1037,11 @@ export function useMasteringWorkflow(
         setIsLoadingTrackProject(false);
         setProcessing(true);
 
-        const analyzed = await waitForAnalysis(sessionResult.session_id, ANALYSIS_TIMEOUT_MS);
+        const analyzed = await waitForAnalysis(
+          sessionResult.session_id,
+          ANALYSIS_TIMEOUT_MS,
+          sessionIdentity,
+        );
         if (!analyzed?.analysis) {
           throw new Error("El análisis del audio tardó demasiado al restaurar el proyecto.");
         }
@@ -1045,7 +1093,15 @@ export function useMasteringWorkflow(
           }
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Error al cargar proyecto";
+        const msg =
+          err instanceof ApiError && err.status === 401
+            ? t(
+                "errors.authenticationRequired",
+                "Tu sesión de autenticación expiró o no se pudo recuperar. Inicia sesión nuevamente para continuar.",
+              )
+            : err instanceof Error
+              ? err.message
+              : "Error al cargar proyecto";
         setError(msg);
         setErrorModal({
           title: t("common.error", "Error"),
@@ -1057,7 +1113,7 @@ export function useMasteringWorkflow(
         setIsLoadingTrackProject(false);
       }
     },
-    [completeProgress, onSessionLoaded, t, user],
+    [completeProgress, onSessionLoaded, sessionIdentity, t, user],
   );
 
   /* ── Over-master confirmations ─────────────────────── */

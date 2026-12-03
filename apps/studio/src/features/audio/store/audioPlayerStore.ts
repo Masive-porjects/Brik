@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import { revokeObjectUrl } from "@/adapters/api/mediaSession";
+
 export type AudioKind = "master" | "stem";
 
 export interface AudioPlayerState {
@@ -70,14 +72,19 @@ export const useAudioPlayerStore = create<AudioPlayerStore>()(
       setVolume: (vol) => set({ volume: vol }),
 
       stop: () =>
-        set({
-          src: null,
-          kind: null,
-          title: "",
-          playing: false,
-          currentTime: 0,
-          duration: 0,
-          activeStemId: null,
+        set((state) => {
+          // The source is about to be dropped: release its object URL instead
+          // of leaving the previous audio alive in the browser.
+          revokeObjectUrl(state.src);
+          return {
+            src: null,
+            kind: null,
+            title: "",
+            playing: false,
+            currentTime: 0,
+            duration: 0,
+            activeStemId: null,
+          };
         }),
 
       setActiveStem: (stemId) => set({ activeStemId: stemId }),
@@ -88,3 +95,24 @@ export const useAudioPlayerStore = create<AudioPlayerStore>()(
     },
   ),
 );
+
+/**
+ * Release the current object URL and clear the player.
+ *
+ * Called by `purgeUserScopedState()` on sign-out and on a user switch. The
+ * global player is mounted in the root layout, so it outlives the previous
+ * user's screens; without this it would keep their `blob:` source playable.
+ * `volume` is a UI preference, not identity-scoped, so it is preserved.
+ */
+export function resetAudioPlayer(): void {
+  revokeObjectUrl(useAudioPlayerStore.getState().src);
+  useAudioPlayerStore.setState({
+    src: null,
+    kind: null,
+    title: "",
+    playing: false,
+    currentTime: 0,
+    duration: 0,
+    activeStemId: null,
+  });
+}

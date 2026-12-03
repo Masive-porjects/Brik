@@ -1,15 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, startTransition } from "react";
-import { getProcessingProgress, ApiError } from "@/lib/api";
+import {
+  getProcessingProgress,
+  ApiError,
+  type SessionIdentity,
+} from "@/lib/api";
 import { progressPct } from "@/lib/audioUtils";
 
 /** Por qué se cortó el sondeo. Cada motivo merece un mensaje distinto:
- *  una sesión perdida se arregla recargando, una falla del motor no. */
+ *  una sesión perdida se arregla recargando, una falla del motor no y una
+ *  autenticación vencida se resuelve iniciando sesión de nuevo. */
 export type ProcessingFailureKind =
   | "session_lost"
   | "processing_failed"
-  | "poll_failed";
+  | "poll_failed"
+  | "auth_failed";
 
 export interface ProcessingFailure {
   kind: ProcessingFailureKind;
@@ -20,6 +26,8 @@ export interface ProcessingFailure {
 interface UseProcessingProgressOptions {
   enabled: boolean;
   sessionId: string | null;
+  /** Identidad con la que se consulta la sesión. Autenticada por defecto. */
+  identity?: SessionIdentity;
   onComplete?: () => void;
   onError?: (failure: ProcessingFailure) => void;
 }
@@ -39,6 +47,7 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 export function useProcessingProgress({
   enabled,
   sessionId,
+  identity = "authenticated",
   onComplete,
   onError,
 }: UseProcessingProgressOptions) {
@@ -109,7 +118,7 @@ export function useProcessingProgress({
       }
       pollingRef.current = true;
       try {
-        const p = await getProcessingProgress(sessionId);
+        const p = await getProcessingProgress(sessionId, identity);
         failuresRef.current = 0;
         const pct = progressPct(p.progress * 100);
         progressRef.current = pct;
@@ -134,6 +143,12 @@ export function useProcessingProgress({
           return;
         }
       } catch (err) {
+        // Authentication is not a transient poll failure: retrying the same
+        // identity cannot succeed, so stop now instead of burning the budget.
+        if (err instanceof ApiError && err.status === 401) {
+          stopWithFailure("auth_failed", null);
+          return;
+        }
         if (err instanceof ApiError && err.status === 404) {
           stopWithFailure("session_lost", null);
           return;
@@ -165,7 +180,7 @@ export function useProcessingProgress({
 
     // Start first tick
     intervalRef.current = setTimeout(tick, pollIntervalRef.current);
-  }, [sessionId, clearTimers]);
+  }, [sessionId, identity, clearTimers]);
 
   const resetProgress = useCallback(() => {
     clearTimers();
