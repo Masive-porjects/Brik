@@ -48,3 +48,33 @@ en vez de acotarlo, y no habría forma de distinguir el demo propio del ajeno.
 
 **Cómo aplicarlo:** quien sube en el demo y luego inicia sesión empieza de nuevo. Heredar el demo al iniciar sesión
 queda como idea de producto en el backlog.
+
+## D5 — La ref de Supabase de producción está PROHIBIDA (Bloque 2b, 2026-12-03)
+
+**Decisión:** todo comando remoto de Supabase apunta solo a develop, ref `cugltenppujxjuesrqim` ("WaveIA-database"),
+y se verifica la ref antes de cada comando. Producción queda prohibida en cualquier operación.
+
+**Qué se sabe de la ref de producción:** `supabase projects list` con la sesión de la CLI del owner devuelve un único
+proyecto, `cugltenppujxjuesrqim`. Producción no es visible para esa cuenta, así que la CLI no puede alcanzarla por
+error. La única otra ref en el repo es `jbvhqwnkqzfmtrsdllzb` (`docs/evidence/reports/REPORT_FASE_6.md`), sin
+confirmar si es producción o un proyecto antiguo: se trata como **PROHIBIDA**. El owner debe confirmar cuál es la
+ref de producción y actualizar esta entrada.
+
+## D6 — Janitor de TTL apagado también en producción (Bloque 2b, 2026-12-03)
+
+**Decisión:** el nivel superior de `apps/orchestrator/wrangler.jsonc` (producción) fija
+`AUDIOMIND_SESSION_TTL_MINUTES="0"` "hasta que fencing esté validado en develop". Es solo configuración: no se
+desplegó.
+
+**Por qué:** sin fencing, un job en curso o un reset pueden dejar punteros de R2 desalineados con los archivos
+locales, y la evicción de caché actuaría sobre ese estado (revisión #3).
+
+**Consecuencia:** con 0 tampoco se podan las sesiones demo anónimas por inactividad, así que su disco local
+crece hasta el siguiente reinicio del Container. Se reactiva cuando fencing esté validado en develop.
+
+## D7 — Borrado de retención apagado para el lanzamiento (Bloque 2b, 2026-12-03)
+
+**Decisión:** `AUDIOMIND_RETENTION_DELETE_ENABLED` queda apagado para el lanzamiento y solo se usa el informe.
+Requisitos para habilitarlo en el futuro: gracia de 30 días, ledger durable en Supabase, lectura con service-role,
+y cualquier fuente incompleta = UNKNOWN. `r2_key` en los endpoints de proyectos se mantiene hasta el bloque 3.
+
