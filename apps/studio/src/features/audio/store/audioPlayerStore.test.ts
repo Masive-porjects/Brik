@@ -28,13 +28,14 @@ describe("audioPlayerStore identity teardown", () => {
     useAudioPlayerStore.setState(initial);
   });
 
-  it("stop() revoca el blob URL y limpia el reproductor", () => {
+  it("stop() clears the player without revoking a URL it did not create", () => {
     useAudioPlayerStore.getState().load("blob:user-a/1", "master", "Master A");
     useAudioPlayerStore.getState().setVolume(0.4);
 
     useAudioPlayerStore.getState().stop();
 
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:user-a/1");
+    // Blob ownership: only the creator revokes an object URL.
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     const state = useAudioPlayerStore.getState();
     expect(state.src).toBeNull();
     expect(state.kind).toBeNull();
@@ -44,13 +45,13 @@ describe("audioPlayerStore identity teardown", () => {
     expect(state.volume).toBe(0.4);
   });
 
-  it("resetAudioPlayer() libera el audio del usuario anterior y conserva el volumen", () => {
+  it("resetAudioPlayer() drops the previous user's audio and keeps the volume", () => {
     useAudioPlayerStore.getState().load("blob:user-a/2", "stem", "Stem A");
     useAudioPlayerStore.getState().setVolume(0.65);
 
     resetAudioPlayer();
 
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:user-a/2");
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     const state = useAudioPlayerStore.getState();
     expect(state.src).toBeNull();
     expect(state.kind).toBeNull();
@@ -58,7 +59,7 @@ describe("audioPlayerStore identity teardown", () => {
     expect(state.volume).toBe(0.65);
   });
 
-  it("resetAudioPlayer() no revoca nada cuando no hay fuente cargada", () => {
+  it("resetAudioPlayer() revokes nothing when no source is loaded", () => {
     resetAudioPlayer();
 
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();

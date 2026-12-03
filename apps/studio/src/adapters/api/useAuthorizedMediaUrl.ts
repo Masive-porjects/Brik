@@ -6,34 +6,14 @@ import {
   currentMediaIdentityEpoch,
   subscribeMediaIdentityEpoch,
 } from "./mediaSession";
-import { API_BASE } from "./config";
+import { needsAuthorizedFetch } from "./mediaUrl";
+
+export { needsAuthorizedFetch };
 
 export interface AuthorizedMediaUrl {
   src: string | null;
   loading: boolean;
   error: Error | null;
-}
-
-/**
- * True when the URL points at the backend API and therefore needs the bearer
- * header. Local `blob:`/`data:` URLs and third-party URLs (e.g. presigned
- * storage links) are passed through untouched.
- */
-export function needsAuthorizedFetch(url: string): boolean {
-  // Compare parsed origin + path segment, never a raw string prefix: a
-  // prefix check would also match a hostile "https://api.example.com.evil".
-  const base = typeof window !== "undefined" ? window.location.href : "http://localhost/";
-  try {
-    const api = new URL(API_BASE, base);
-    const target = new URL(url, base);
-    const apiPath = api.pathname.replace(/\/+$/, "");
-    return (
-      target.origin === api.origin &&
-      (target.pathname === apiPath || target.pathname.startsWith(`${apiPath}/`))
-    );
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -46,6 +26,13 @@ export function needsAuthorizedFetch(url: string): boolean {
  * belong to the previous user. The hook subscribes to {@link
  * subscribeMediaIdentityEpoch} and resolves again instead of handing the stale
  * object URL to the DOM.
+ *
+ * BLOB OWNERSHIP: whoever creates an object URL is the only one that revokes
+ * it. The `src` this hook returns belongs to the hook; it is revoked here when
+ * the URL or the identity changes and on unmount. Consumers (players, the
+ * global audio store) must NEVER revoke it, and the hook never revokes an
+ * object URL it did not create (a `blob:` passed in is returned untouched).
+ * While `src` is `null` (resolving), consumers must not build a player from it.
  */
 export function useAuthorizedMediaUrl(url: string | null): AuthorizedMediaUrl {
   const passThrough = url !== null && !needsAuthorizedFetch(url);

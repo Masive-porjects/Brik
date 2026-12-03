@@ -9,6 +9,7 @@ import {
 import WaveSurfer from "wavesurfer.js";
 import { getStemUrl, type StemSplitResult } from "@/lib/api";
 import { useTranslation } from "@/i18n";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 
 /* ── Types ───────────────────────────────────────────── */
 
@@ -65,8 +66,10 @@ function useStemPlayer(url: string, stemColor: string) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const isCleaningRef = useRef(false);
+  // WaveSurfer cannot send the bearer header: resolve the URL first.
+  const src = useAuthorizedMediaUrl(url).src;
 
-  // Create/destroy WaveSurfer on URL change
+  // Create/destroy WaveSurfer when the resolved source changes
   useEffect(() => {
     isCleaningRef.current = false;
 
@@ -85,7 +88,7 @@ function useStemPlayer(url: string, stemColor: string) {
       setDuration(0);
     }, 0);
 
-    if (!containerRef.current || !url) return;
+    if (!containerRef.current || !src) return;
 
     const ws = WaveSurfer.create({
       container: containerRef.current,
@@ -101,7 +104,7 @@ function useStemPlayer(url: string, stemColor: string) {
       interact: true,
     });
 
-    const p = ws.load(url);
+    const p = ws.load(src);
     if (p && typeof p.catch === "function") {
       p.catch(() => {});
     }
@@ -142,7 +145,7 @@ function useStemPlayer(url: string, stemColor: string) {
         wsRef.current = null;
       }
     };
-  }, [url, stemColor]);
+  }, [src, stemColor]);
 
   const toggle = useCallback(() => {
     const ws = wsRef.current;

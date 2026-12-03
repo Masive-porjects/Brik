@@ -4,6 +4,7 @@ import { useEffect, useRef, useCallback } from "react";
 import { Play, Pause, Volume2, VolumeX, X } from "lucide-react";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 import { useTranslation } from "@/i18n";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 
 /**
  * Reproductor de audio global tipo Spotify/SoundCloud.
@@ -39,14 +40,18 @@ export default function GlobalAudioPlayer() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const isMountedRef = useRef(false);
   const { t } = useTranslation();
+  // Backend media needs the bearer header, which <audio> cannot send. The hook
+  // owns (and revokes) any object URL it creates; this player never revokes a
+  // URL it was handed. While it resolves (null) the element gets no source.
+  const resolvedSrc = useAuthorizedMediaUrl(src).src;
 
   // Sincronizar el store con el elemento <audio> nativo.
   useEffect(() => {
     if (!audioRef.current) return;
     const audio = audioRef.current;
 
-    if (src) {
-      audio.src = src;
+    if (resolvedSrc) {
+      if (audio.src !== resolvedSrc) audio.src = resolvedSrc;
       audio.volume = volume;
       if (playing) {
         audio.play().catch(() => {});
@@ -88,7 +93,7 @@ export default function GlobalAudioPlayer() {
       audio.removeEventListener("play", handlePlay);
       audio.removeEventListener("pause", handlePause);
     };
-  }, [src, playing, volume, setCurrentTime, setDuration, stop]);
+  }, [resolvedSrc, playing, volume, setCurrentTime, setDuration, stop]);
 
   const handleTogglePlay = useCallback(() => {
     if (!audioRef.current) return;

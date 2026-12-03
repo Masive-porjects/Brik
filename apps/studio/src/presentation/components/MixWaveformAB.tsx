@@ -11,6 +11,7 @@ import {
   SkipBack,
 } from "lucide-react";
 import { useTranslation } from "@/i18n";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 
 interface MixWaveformABProps {
   /** URL del audio original (persistido en el backend). */
@@ -192,6 +193,8 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
+  // WaveSurfer cannot send the bearer header: resolve the URL first.
+  const src = useAuthorizedMediaUrl(url).src;
 
   const isMixed = kind === "mixed";
   const colors = isMixed ? MIXED_COLORS : ORIG_COLORS;
@@ -211,12 +214,13 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
       setReady(false);
     }, 0);
 
-    if (!containerRef.current) return;
+    // Never build a waveform while the source is still resolving.
+    if (!containerRef.current || !src) return;
 
     const texture = isMixed ? MIXED_TEXTURE : ORIG_TEXTURE;
     const ws = createWS(
       containerRef.current,
-      url,
+      src,
       colors.wave(),
       colors.progress(),
       texture,
@@ -251,9 +255,9 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
       destroyWS(wsRef.current);
       wsRef.current = null;
     };
-    // Solo por cambio de URL
+    // Solo por cambio de la fuente resuelta
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+  }, [src]);
 
   const togglePlay = useCallback(() => {
     wsRef.current?.playPause();

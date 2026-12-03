@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   fetchAuthorizedObjectUrl,
+  mediaFetch,
   resolveMediaUrl,
   revokeObjectUrl,
 } from '@/adapters/api/authMedia';
+import { API_BASE } from '@/adapters/api/config';
 import { bumpMediaIdentityEpoch } from '@/adapters/api/mediaSession';
 import { ApiError } from '@/adapters/api/client';
 
@@ -82,5 +84,59 @@ describe('authorized media loading', () => {
     revokeObjectUrl(null);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local/1');
+  });
+});
+
+/**
+ * The bearer token is only for the API host. Presigned storage links and any
+ * other domain must be fetched (or handed to the DOM) without it.
+ */
+describe('third-party media never receives the Authorization header', () => {
+  const PRESIGNED = 'https://bucket.r2.cloudflarestorage.com/mix.wav?X-Amz-Signature=abc';
+  const OTHER_DOMAIN = 'https://cdn.example.org/track.wav';
+  const API_LOOKALIKE = `${new URL(API_BASE).origin}.evil.example/api/session/s1/audio/original`;
+
+  beforeEach(() => {
+    mockGetSession.mockReset();
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-secret' } } });
+    URL.createObjectURL = vi.fn(() => 'blob:local/1') as unknown as typeof URL.createObjectURL;
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const sentHeaders = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.map(([, init]) => JSON.stringify((init as RequestInit | undefined)?.headers ?? {}));
+
+  it.each([PRESIGNED, OTHER_DOMAIN, API_LOOKALIKE])(
+    'mediaFetch(%s) sends no Authorization header while signed in',
+    async (url) => {
+      const fetchMock = vi.fn().mockResolvedValue(okMedia());
+      vi.stubGlobal('fetch', fetchMock);
+      await mediaFetch(url);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe(url);
+      for (const headers of sentHeaders(fetchMock)) {
+        expect(headers).not.toContain('Authorization');
+        expect(headers).not.toContain('tok-secret');
+      }
+    },
+  );
+
+  it.each([PRESIGNED, OTHER_DOMAIN, API_LOOKALIKE])(
+    'resolveMediaUrl(%s) returns the URL untouched and fetches nothing while signed in',
+    async (url) => {
+      const fetchMock = vi.fn().mockResolvedValue(okMedia());
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(resolveMediaUrl(url)).resolves.toBe(url);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('mediaFetch sends the bearer to the API host', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okMedia());
+    vi.stubGlobal('fetch', fetchMock);
+    await mediaFetch(`${API_BASE}/session/s1/audio/original`);
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer tok-secret');
   });
 });

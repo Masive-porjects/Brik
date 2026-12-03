@@ -10,6 +10,7 @@ import AudioSpectrum from "@/presentation/components/AudioSpectrum";
 import { PRESET_COLORS, DEFAULT_PRESET_COLOR } from "@/core/presets";
 import { renderReference, getReferenceAudioUrl } from "@/lib/api";
 import { useCrossfade } from "@/shared/useCrossfade";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import { useTranslation } from "@/i18n";
 
 /** Listening sources for the fair A/B (Original / Referencia / Master). */
@@ -197,6 +198,11 @@ export default function Player({
   const [isPlaying, setIsPlaying] = useState(false);
   const [source, setSource] = useState<SourceKind>("original");
   const [referenceUrl, setReferenceUrl] = useState<string | null>(null);
+  // Backend media needs the bearer header, which WaveSurfer cannot send:
+  // each URL is resolved first and waveforms are built only from the result.
+  const originalSrc = useAuthorizedMediaUrl(originalUrl).src;
+  const masteredSrc = useAuthorizedMediaUrl(masteredUrl).src;
+  const referenceSrc = useAuthorizedMediaUrl(referenceUrl).src;
   const [renderingReference, setRenderingReference] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -348,7 +354,9 @@ export default function Player({
       lastEmitRef.current = 0;
     }, 0);
 
-    if (!containerRef.current || !originalUrl) return;
+    // Never build a waveform while a requested source is still resolving.
+    if (!containerRef.current || !originalSrc) return;
+    if (masteredUrl && !masteredSrc) return;
 
     let loadedCount = 0;
 
@@ -358,7 +366,7 @@ export default function Player({
 
     const orig = createWS(
       origContainer,
-      originalUrl,
+      originalSrc,
       origColors.wave,
       origColors.progress,
     );
@@ -400,10 +408,10 @@ export default function Player({
     });
 
     // ── Mastered instance (only when both URLs) ────
-    if (hasBoth && masteredUrl && overlayMastRef.current) {
+    if (hasBoth && masteredSrc && overlayMastRef.current) {
       const mast = createWS(
         overlayMastRef.current,
-        masteredUrl,
+        masteredSrc,
         colors.wave,
         colors.progress,
       );
@@ -477,7 +485,7 @@ export default function Player({
     };
     // Intentionally run only on URL change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [originalUrl, masteredUrl, hasBoth]);
+  }, [originalSrc, masteredSrc, masteredUrl, hasBoth]);
 
   /* ── Update waveform colors when preset changes ─── */
   useEffect(() => {
@@ -498,11 +506,11 @@ export default function Player({
 
   /* ── Create / destroy the reference instance on URL change ── */
   useEffect(() => {
-    if (!referenceUrl || !overlayRefPtr.current) return;
+    if (!referenceSrc || !overlayRefPtr.current) return;
 
     const ref = createWS(
       overlayRefPtr.current,
-      referenceUrl,
+      referenceSrc,
       origColors.wave,
       origColors.progress,
     );
@@ -543,9 +551,9 @@ export default function Player({
       destroyWS(wsRefPtr.current);
       wsRefPtr.current = null;
     };
-    // Intentionally run only on reference URL change
+    // Intentionally run only on reference source change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [referenceUrl]);
+  }, [referenceSrc]);
 
   /* ── New preset or session → old reference no longer matches ──
      The reference is loudness-matched to the ACTIVE preset, so any

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 
 import { useTranslation } from "@/i18n";
+import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
 import {
   downloadStem,
   fetchStemsManifest,
@@ -122,11 +123,14 @@ function StemLane({
   const disposedRef = useRef(false);
   const [duration, setDuration] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  // WaveSurfer cannot send the bearer header: resolve the URL first.
+  const src = useAuthorizedMediaUrl(shouldLoad ? url : null).src;
 
   const label = t(`splitter.${stem.name}`, stem.label);
 
   useEffect(() => {
-    if (!shouldLoad) return;
+    // Never build a waveform while the source is still resolving.
+    if (!shouldLoad || !src) return;
 
     const container = containerRef.current;
     if (!container) return;
@@ -165,7 +169,7 @@ function StemLane({
       onLoaded(index);
     });
 
-    const loading = wave.load(url);
+    const loading = wave.load(src);
     if (loading && typeof loading.catch === "function") loading.catch(() => {});
 
     return () => {
@@ -179,7 +183,7 @@ function StemLane({
       }
       waveRef.current = null;
     };
-  }, [shouldLoad, url, stem.color, index, onLoaded]);
+  }, [shouldLoad, src, stem.color, index, onLoaded]);
 
   useEffect(() => {
     const wave = waveRef.current;
@@ -401,10 +405,12 @@ export default function AgentStemStack({
       setDownloading(name);
       try {
         const blob = await downloadStem(sessionId, name);
+        // The global player gets the backend URL and resolves its own
+        // authorized copy: a blob URL is revoked only by whoever created it.
+        loadGlobalAudio(getStemUrl(sessionId, name), "stem", `Stem: ${name}`);
+        // Descarga directa al navegador. This blob URL belongs to the
+        // download alone and is released right after the click.
         const url = URL.createObjectURL(blob);
-        // Cargar en el reproductor global para poder reproducirlo también.
-        loadGlobalAudio(url, "stem", `Stem: ${name}`);
-        // Descarga directa al navegador.
         const a = document.createElement("a");
         a.href = url;
         a.download = `${sessionId}_${name}.wav`;

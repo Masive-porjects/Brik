@@ -6,7 +6,9 @@
  * its owner. For a signed-in user, backend media URLs are fetched through
  * {@link authorizedFetch} (the shared {@link authHeaders} builder) and exposed
  * to the DOM as local `blob:` object URLs. The token never enters a URL.
- * Callers must release each object URL with {@link revokeObjectUrl}.
+ * BLOB OWNERSHIP: whoever creates an object URL is the only one that revokes
+ * it. A caller of {@link fetchAuthorizedObjectUrl} owns the result and must
+ * release it with {@link revokeObjectUrl}; nobody else may.
  *
  * Object URLs are identity-scoped: a fetch that completes after the signed-in
  * user changed is discarded instead of handed to the DOM (see
@@ -14,6 +16,7 @@
  */
 import { ApiError, authHeaders, authorizedFetch } from "./client";
 import { currentMediaIdentityEpoch } from "./mediaSession";
+import { needsAuthorizedFetch } from "./mediaUrl";
 
 export { revokeObjectUrl } from "./mediaSession";
 
@@ -50,7 +53,18 @@ export async function resolveMediaUrl(
   url: string,
   init: RequestInit = {},
 ): Promise<string> {
+  // Third-party URLs (presigned storage, other hosts) never get the token.
+  if (!needsAuthorizedFetch(url)) return url;
   const headers = await authHeaders();
   if (!headers.Authorization) return url;
   return fetchAuthorizedObjectUrl(url, init);
+}
+
+/**
+ * `fetch` for media bytes the caller decodes itself (Web Audio). Backend URLs
+ * go through {@link authorizedFetch}; any other URL is fetched as is, so the
+ * bearer token never reaches a third-party host.
+ */
+export function mediaFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  return needsAuthorizedFetch(url) ? authorizedFetch(url, init) : fetch(url, init);
 }

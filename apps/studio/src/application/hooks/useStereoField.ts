@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect, useCallback } from "react";
 import { safeCloseAudioContext } from "@/lib/audioContext";
+import { mediaFetch } from "@/adapters/api/authMedia";
 
 /* ── Stereo Field Analysis Hook ─────────────────────────────
    Decodes an audio URL into a stereo buffer, then analyses the
@@ -71,7 +72,8 @@ export function useStereoField(
       }
 
       setError(null);
-      const res = await fetch(url);
+      // Backend URLs carry the bearer header; any other host never gets it.
+      const res = await mediaFetch(url);
       if (!res.ok) {
         setError(`Error ${res.status}: no se pudo cargar el audio`);
         return;

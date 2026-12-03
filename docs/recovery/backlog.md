@@ -15,3 +15,4 @@
 | — | Filas legacy sin dueño | Filas legacy `owner_id` NULL + `is_demo` False: se conservan; limpieza manual futura con revisión. | R1.22b |
 | — | Runbook de rotación R2 para Cloudflare | `R2_CREDENTIAL_ROTATION.md` se archivó con Railway (sus pasos 3 y 6 actualizan Railway). Falta la versión con `wrangler secret put --env <env>` por Worker. | R1.22g |
 | — | Referencias Railway restantes | Comentarios históricos de medición (RAM 1 GB/8 GB) en `src`, comentarios del `Dockerfile` y migraciones SQL ya aplicadas (no se tocan). | R1.22g |
+| Slice 2 | URLs firmadas de R2 en lugar de blobs | El Studio descarga el audio de sesión con `Authorization` y lo expone como `blob:` (R1.22i): cada reproductor baja el archivo completo y pierde streaming/rangos. Tras Slice 2, el backend debe entregar URLs firmadas de R2 de corta duración, ligadas al dueño, y los reproductores cargarlas directo. El JWT nunca va en query string. | R1.22i |
