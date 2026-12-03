@@ -689,26 +689,23 @@ export async function logTrackEvent(
 ): Promise<void> {
   try {
     const supabase = createClient();
-    // Usamos upsert con onConflict para evitar errores 409 Conflict por inserciones
-    // concurrentesduplicate de eventos no críticos (analytics/logs). Si el evento ya
-    // existe, la upsert simplemente no lo vuelve a inserting, manteniendo la continuidad
-    // del flujo sin bloquear la UI.
-    const { error } = await supabase
-      .from("track_events")
-      .upsert({
-        track_id: trackId,
-        user_id: userId,
-        event_type: eventType,
-        details,
-      })
-      .onConflict("track_id,event_type,user_id");
+    // Plain insert. The previous `.upsert(...).onConflict(...)` chain called a
+    // method postgrest-js does not have (`onConflict` is an upsert option), so
+    // every call threw and no audit event was ever stored. An upsert would also
+    // need a unique constraint on (track_id, event_type, user_id), which no
+    // migration in this repository declares.
+    const { error } = await supabase.from("track_events").insert({
+      track_id: trackId,
+      user_id: userId,
+      event_type: eventType,
+      details,
+    });
 
-    // Errores de upsert que no sean conflictos de clave única se propagan para
-    // ser manejados por el caller; los conflictos de clave única se silencian puesto
-    // que son eventos analytics y no afectan la lógica de negocio.
+    // supabase-js resolves with `{ error }` instead of throwing: report it, with
+    // the PostgREST code. A duplicate (23505) is harmless for an audit trail.
     if (error && error.code !== "23505") {
       console.warn(
-        `[Audit Notice] Could not log event '${eventType}' for track ${trackId}: ${error.message}`,
+        `[Audit Notice] Could not log event '${eventType}' for track ${trackId}: [${error.code}] ${error.message}`,
       );
     }
   } catch (err) {

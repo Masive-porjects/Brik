@@ -1048,8 +1048,8 @@ describe('getAgentJobStatus', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${API}/jobs/agent/agent_abc123`);
     expect(state.status).toBe('completed');
     expect(state.result?.diagnosis).toBe('La mezcla estaba apretada en graves.');
-    expect(state.result?.tools_executed[0].tool).toBe('trigger_stem_separation');
-    expect(state.result?.audio.master?.durable).toBe(true);
+    expect(state.result?.tools_executed?.[0].tool).toBe('trigger_stem_separation');
+    expect(state.result?.audio?.master?.durable).toBe(true);
   });
 
   it('reporta el job interrumpido como error, no como processing eterno', async () => {
