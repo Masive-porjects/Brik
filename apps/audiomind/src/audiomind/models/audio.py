@@ -964,6 +964,12 @@ class SessionData(BaseModel):
     # not configured) and for sessions created before Slice 2. Persisted,
     # never exposed (``SESSION_RESPONSE_EXCLUDE``).
     original_r2_key: str | None = None
+    # Project this session works on (docs/design/studio-projects.md, phase 1):
+    # set only by ``POST /projects/{id}/session``, whose session reuses the
+    # project's original asset (``original_r2_key`` is that asset's key, so the
+    # audio is never uploaded twice). ``None`` for every upload-born session.
+    project_id: str | None = None
+    project_asset_id: str | None = None
     reference_path: str | None = None
     reference_filename: str | None = None
     reference_comparison: ReferenceComparison | None = None

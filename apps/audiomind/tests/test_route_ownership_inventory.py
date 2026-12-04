@@ -86,6 +86,7 @@ OWNED: dict[str, str] = {
     "DELETE /api/projects/{project_id}/document": "tests/test_project_documents.py",
     "POST /api/projects/{project_id}/jobs/master": "tests/test_project_jobs.py",
     "POST /api/projects/{project_id}/jobs/mix": "tests/test_project_jobs.py",
+    "POST /api/projects/{project_id}/session": "tests/test_project_sessions.py",
     "POST /api/projects/{project_id}/separate": _PROJECTS,
     "GET /api/projects/{project_id}/state": _PROJECTS,
     "PATCH /api/projects/{project_id}/state": _PROJECTS,
