@@ -16,12 +16,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
+from starlette.background import BackgroundTask
 
 from audiomind.api.license import require_license
 from audiomind.api.mastering import _hydrate_mix_from_r2
@@ -40,6 +43,7 @@ from audiomind.services import (
     session_fencing,
     storage,
 )
+from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
@@ -137,7 +141,11 @@ class MixRequest(BaseModel):
 
 
 async def _persist_mix_to_r2(
-    session: SessionData, mix_path: str, *, token: FenceToken | None = None
+    session: SessionData,
+    mix_path: str,
+    *,
+    token: FenceToken | None = None,
+    publish: Callable[[], None] | None = None,
 ) -> str | None:
     """Store a delivered synchronous mix in R2 and point ``mix_r2_key`` at it.
 
@@ -153,9 +161,21 @@ async def _persist_mix_to_r2(
 
     Fencing (Bloque 2b): every pointer write is checked against ``token``
     after the upload. A reset or delete since the token leaves the session
-    alone and records the uploaded key as superseded (``stale_fence``).
-    ``None`` is the unfenced legacy caller.
+    alone and records the uploaded key as superseded (``stale_fence``); one
+    that happened before the upload skips it. ``None`` is the unfenced legacy
+    caller.
+
+    ``publish`` runs in the same fenced block that stamps ``mix_r2_key``, only
+    when the fence lets it through, so a mix's local pointers and its key are
+    stamped together: the key always names the bytes ``mix_path`` holds
+    (Bloque 3A S3). It must not await.
     """
+    if token is not None and not session_fencing.may_publish_entry(token, session):
+        logger.info(
+            "Session %s moved on before the mix upload: nothing was uploaded",
+            session.session_id,
+        )
+        return None
     key: str | None = None
     try:
         key = object_keys.session_object_key(
@@ -178,6 +198,8 @@ async def _persist_mix_to_r2(
         with session_fencing.hold(token, session) as fence:
             previous = session.mix_r2_key if fence.entry else None
             if fence.entry:
+                if publish is not None:
+                    publish()
                 session.mix_r2_key = None
         # The stale mix stays in the bucket with nothing pointing at it.
         r2_ledger.record_superseded(
@@ -187,6 +209,8 @@ async def _persist_mix_to_r2(
     with session_fencing.hold(token, session) as fence:
         previous = session.mix_r2_key
         if fence.entry:
+            if publish is not None:
+                publish()
             session.mix_r2_key = key
     if not fence.entry:
         logger.info(
@@ -266,6 +290,11 @@ async def mix_session(
             ),
         )
 
+    # The engine writes a unique temp file; only a publication the fence lets
+    # through renames it over ``{id}_mix.wav`` (Bloque 3A S3), so a mix that
+    # finishes after a reset never overwrites the published mix's bytes.
+    render = RenderTarget.for_final(settings.output_dir / f"{session_id}_mix.wav")
+
     def _run_mix() -> dict[str, Any]:
         with demo_guard.gate():
             # v6 — spatial dimension optional: None = enabled (default,
@@ -286,6 +315,7 @@ async def mix_session(
                 stem_trims=request.stem_trims if request else None,
                 character=request.character if request else None,
                 character_seed=request.character_seed if request else None,
+                output_path=render.temp,
             )
 
     # The pipeline is about to run: publish the state BEFORE the heavy work
@@ -299,10 +329,33 @@ async def mix_session(
     # mix (200); only the session state is left alone.
     token = session_fencing.snapshot(session)
 
+    dsp = demo_guard.DSP_THREAD_POOL.submit(_run_mix)
+    serves_temp = False
     try:
-        result = await asyncio.get_running_loop().run_in_executor(
-            demo_guard.DSP_THREAD_POOL, _run_mix
-        )
+        response, serves_temp = await _publish_mix(session, session_id, render, dsp, token)
+        return response
+    finally:
+        # Whatever was not promoted goes once the engine is done, also when
+        # this request fails or is cancelled while the mix still renders. A
+        # response served from the temp file removes it itself.
+        if not serves_temp:
+            render.discard_after(dsp)
+
+
+async def _publish_mix(
+    session: SessionData,
+    session_id: str,
+    render: RenderTarget,
+    dsp: Future[dict[str, Any]],
+    token: FenceToken,
+) -> tuple[FileResponse, bool]:
+    """Await the mix, upload its own bytes, then publish it under the fence.
+
+    Returns the response and whether it streams the temp file (a mix the
+    fence rejected), which the response then removes.
+    """
+    try:
+        result: dict[str, Any] = await asyncio.wrap_future(dsp)
     except Exception as e:
         # The mix failed: the live state must say so (the previous
         # ``mix_path`` / ``mix_analysis``, if any, stay untouched — they
@@ -314,6 +367,9 @@ async def mix_session(
             save_sessions(sessions)
         raise HTTPException(status_code=500, detail=f"Mix failed: {str(e)}") from e
 
+    # What the engine wrote; the published result names the final file.
+    rendered = str(result["mix_path"])
+    result = render.relocated(result)
     # The session payload mirrors the header: analysis + full-mix fields +
     # the state this mix reached. ``mix_path`` stays a separate field (the
     # file pointer) and ``mix_status`` is ALSO a first-class session field,
@@ -323,29 +379,46 @@ async def mix_session(
         **{key: value for key, value in result.items() if key != "mix_path"},
         "mix_status": "completed",
     }
-    # Persist mix_metadata for adaptive mastering (Mix→Master handshake)
-    with session_fencing.hold(token, session) as fence:
-        if fence.entry:
-            session.mix_metadata = result.get("mix_metadata")
-            session.mix_path = result["mix_path"]
-            session.mix_analysis = payload
-            session.mix_status = "completed"
-    if fence.entry:
-        await _persist_mix_to_r2(session, str(result["mix_path"]), token=token)
+    published: list[bool] = []
+
+    def _publish() -> None:
+        # Runs under the fence lock, in the block that stamps ``mix_r2_key``:
+        # the rename and every pointer of this mix land together. Persists
+        # mix_metadata for adaptive mastering (Mix→Master handshake).
+        render.promote()
+        session.mix_metadata = result.get("mix_metadata")
+        session.mix_path = result["mix_path"]
+        session.mix_analysis = payload
+        session.mix_status = "completed"
+        published.append(True)
+
+    # The upload reads this mix's OWN bytes (the temp file) before they are
+    # published, so the key stamped with them names exactly them, even when
+    # another mix of the session overlaps (review of U3, blocker 3).
+    await _persist_mix_to_r2(session, rendered, token=token, publish=_publish)
+    headers = {"X-Mix-Result": json.dumps(payload, ensure_ascii=True)}
+    if published:
         demo_guard.touch(session_id)
         save_sessions(sessions)
-    else:
-        logger.info(
-            "Session %s moved on while its mix rendered: the mix was not published",
-            session_id,
-        )
-
+        return FileResponse(
+            str(result["mix_path"]),
+            media_type="audio/wav",
+            filename=f"{session_id}_mix.wav",
+            headers=headers,
+        ), False
+    logger.info(
+        "Session %s moved on while its mix rendered: the mix was not published",
+        session_id,
+    )
+    # The request still gets the mix it rendered, from its own temp file,
+    # which goes once the response is sent.
     return FileResponse(
-        result["mix_path"],
+        rendered,
         media_type="audio/wav",
         filename=f"{session_id}_mix.wav",
-        headers={"X-Mix-Result": json.dumps(payload, ensure_ascii=True)},
-    )
+        headers=headers,
+        background=BackgroundTask(render.discard),
+    ), True
 
 
 @router.get("/session/{session_id}/audio/mix")

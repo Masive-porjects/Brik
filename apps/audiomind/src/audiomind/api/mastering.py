@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import shutil
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -50,6 +51,7 @@ from audiomind.services import (
     session_fencing,
     storage,
 )
+from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
@@ -143,6 +145,11 @@ def _build_preset_params(preset_id: str) -> MasteringParameters:
     )
 
 
+def _prerender_output_path(session_id: str, preset_id: str) -> Path:
+    """The pre-render's own file for one preset of one upload."""
+    return settings.output_dir / f"{session_id}_{preset_id}_prerender.wav"
+
+
 def _prerender_single_preset(
     session_id: str,
     preset_id: str,
@@ -158,25 +165,30 @@ def _prerender_single_preset(
     entry["status"] = "processing"
     entry["progress"] = 0.0
 
+    # The cache is not session state, so there is no fence to check. It
+    # therefore owns its own file, never one a session publishes (the
+    # on-demand ``{sid}_{preset}_mastered.wav`` can be the active master), and
+    # still lands on a temp file first so a reader never sees half of it
+    # (Bloque 3A S3). Adoption copies from it or points at it, under the fence.
+    target = RenderTarget.for_final(_prerender_output_path(session_id, preset_id))
     try:
         params = _build_preset_params(preset_id)
-        output_path = (
-            settings.output_dir / f"{session_id}_{preset_id}_mastered.wav"
-        ).resolve()
 
         def update_progress(pct: float) -> None:
             entry["progress"] = max(0.0, min(1.0, pct))
 
         result = process_audio(
             input_path=input_path,
-            output_path=output_path,
+            output_path=target.temp,
             params=params,
             analysis_result=analysis,
             intensity_multiplier=_BASE_INTENSITY_MULTIPLIER,
             progress_cb=update_progress,
         )
+        published = target.published_path(result.get("output_path"))
+        target.promote()
 
-        entry["output_path"] = str(output_path)
+        entry["output_path"] = str(published)
         entry["master_result"] = _master_result_from_engine(result)
         entry["progress"] = 1.0
 
@@ -197,6 +209,8 @@ def _prerender_single_preset(
         entry["status"] = "error"
         entry["error"] = str(e)
         entry["progress"] = 0.0
+    finally:
+        target.discard()
 
 
 def _prerender_all_presets(
@@ -340,17 +354,28 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
 
 
 def _publish_active(
-    session: SessionData, token: FenceToken | None, **fields: Any
+    session: SessionData,
+    token: FenceToken | None,
+    *,
+    promote: RenderTarget | None = None,
+    **fields: Any,
 ) -> bool:
     """Set ACTIVE-master fields only while ``token`` still owns the session.
 
     The check and every assignment happen under the fence lock with no
     ``await`` in between, so a reset or a newer master request cannot land
     in the middle. Returns whether the fields were published.
+
+    ``promote`` is the render these fields publish: its temp file is renamed
+    over the final file in the same fenced block (Bloque 3A S3), so a render
+    the fence rejects never touches the bytes of the current master. The
+    caller discards the temp file of a rejected render.
     """
     with session_fencing.hold(token, session) as verdict:
         if not verdict.active:
             return False
+        if promote is not None:
+            promote.promote()
         for name, value in fields.items():
             setattr(session, name, value)
         return True
@@ -902,12 +927,56 @@ def _retry_once_on_lufs_miss(
     return result, False
 
 
+def _stamp_cached_copy(
+    session: SessionData,
+    preset_id: str,
+    params: MasteringParameters,
+    *,
+    mastered_path: str,
+    entry_path: str | None,
+    master_result: MasterResultMetrics | None,
+    validation: ValidationReport | None,
+) -> None:
+    """Publish a pre-built or pre-rendered copy (caller holds the fence).
+
+    Sets the active master and records the per-preset result so ?preset_id=
+    lookups and the per-preset download/audio endpoints work for this
+    session. Never awaits.
+    """
+    session.mastered_path = mastered_path
+    session.parameters = params
+    session.status = ProcessingStatus.COMPLETED
+    session.progress = 1.0
+    session.error = None
+    session.master_result = master_result
+    session.validation = validation
+    session.preset_masters[preset_id] = PresetMasterEntry(
+        preset_id=preset_id,
+        output_path=entry_path,
+        master_result=master_result,
+        validation=validation,
+        status="completed",
+        progress=1.0,
+        created_at=time.time(),
+    )
+
+
 class _PresetRender(NamedTuple):
     """What one preset render produced, shared by every caller of the flight.
 
     The DSP thread fills the preset ENTRY itself (entry fence); the ACTIVE
     pointers are published by each awaiting request with its own token, so
     only the newest master request of the session makes it the active one.
+
+    ``target`` is where the bytes are: the DSP thread renames its temp file
+    over ``output_path`` when its entry fence lets it publish (``promoted``).
+    When the preset file is the ACTIVE master and this render no longer owns
+    the active generation, it is published under its own unique name instead,
+    so the active bytes never change under a superseded render. When the entry
+    fence rejects it (a reset since the flight started), the temp file waits
+    for an awaiting request that still owns the session; the last one to leave
+    (or the flight's done callback, when every waiter already left) removes
+    whatever nobody promoted.
     """
 
     output_path: str
@@ -915,6 +984,24 @@ class _PresetRender(NamedTuple):
     validation: ValidationReport | None
     mastering_report: MasteringReport
     params: MasteringParameters
+    target: RenderTarget
+    promoted: bool
+
+
+#: How many requests await each preset flight. The event loop joins and
+#: leaves; the flight's done callback (a DSP thread) reads it, hence the lock.
+_flight_waiters: dict[Any, int] = {}
+_flight_waiters_lock = threading.Lock()
+
+
+def _same_path(pointer: str | None, path: Path) -> bool:
+    """Whether the session pointer ``pointer`` names ``path``."""
+    if not pointer:
+        return False
+    try:
+        return Path(pointer).resolve() == path.resolve()
+    except OSError:  # pragma: no cover - resolve() of a malformed pointer
+        return False
 
 
 async def _process_preset_on_demand(
@@ -987,9 +1074,11 @@ async def _process_preset_on_demand(
             _log_fenced("preset switch", session)
         return session
 
-    output_path = (
+    # Only the flight that is created uses its target: a request that joins
+    # an existing flight shares the target the job already writes to.
+    target = RenderTarget.for_final(
         settings.output_dir / f"{session_id}_{preset_id}_mastered.wav"
-    ).resolve()
+    )
 
     def _job() -> _PresetRender:
         with demo_guard.gate():
@@ -998,7 +1087,7 @@ async def _process_preset_on_demand(
                 session_id=session_id,
                 params=params,
                 preset_id=preset_id,
-                output_path=output_path,
+                target=target,
                 master_input=master_input,
                 analysis=analysis,
                 token=token,
@@ -1009,20 +1098,29 @@ async def _process_preset_on_demand(
     )
     # CASE 1 / CASE 3 — create or join the shared flight future.
     future = demo_guard.get_or_create_flight(session_id, preset_id, _job)
+    with _flight_waiters_lock:
+        _flight_waiters[future] = _flight_waiters.get(future, 0) + 1
+    # Every waiter may be gone (cancelled requests) when the job finishes.
+    future.add_done_callback(_discard_unwaited_render)
+    finished: _PresetRender | None = None
     try:
-        render: _PresetRender = await asyncio.wrap_future(future)
-    except Exception as e:
-        from audiomind.processing.engine import InputQcError
+        try:
+            render: _PresetRender = await asyncio.wrap_future(future)
+        except Exception as e:
+            from audiomind.processing.engine import InputQcError
 
-        if isinstance(e, InputQcError):
-            # Request rejection, not a processing failure: the session
-            # keeps its current state (mirrors the legacy path).
-            raise HTTPException(status_code=422, detail=str(e)) from e
-        detail = f"Processing failed: {str(e)}"
-        _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
-        raise HTTPException(status_code=500, detail=detail) from e
+            if isinstance(e, InputQcError):
+                # Request rejection, not a processing failure: the session
+                # keeps its current state (mirrors the legacy path).
+                raise HTTPException(status_code=422, detail=str(e)) from e
+            detail = f"Processing failed: {str(e)}"
+            _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+            raise HTTPException(status_code=500, detail=detail) from e
 
-    published = _publish_preset_render(session, preset_id, render, token)
+        finished = render
+        published = _publish_preset_render(session, preset_id, render, token)
+    finally:
+        _leave_flight(future, finished)
     if not published:
         _log_fenced(f"preset '{preset_id}' master", session)
     save_sessions(sessions)
@@ -1042,6 +1140,38 @@ async def _process_preset_on_demand(
     return session
 
 
+def _leave_flight(future: Any, render: _PresetRender | None) -> None:
+    """Forget one waiter of ``future``; the last one drops an unpromoted file.
+
+    The temp file is still there only when the job's own fence rejected it
+    and no awaiting request that owns the session promoted it.
+    """
+    with _flight_waiters_lock:
+        remaining = _flight_waiters.get(future, 1) - 1
+        if remaining > 0:
+            _flight_waiters[future] = remaining
+            return
+        _flight_waiters.pop(future, None)
+    if render is not None:
+        render.target.discard()
+
+
+def _discard_unwaited_render(future: Any) -> None:
+    """Done callback of a preset flight: no waiter left, no temp file left.
+
+    Covers a job that finishes after every awaiting request was cancelled.
+    While a waiter remains, it decides (:func:`_leave_flight`). A request that
+    joins right after this removal finds neither the temp file nor a promoted
+    render and publishes nothing (:func:`_publish_preset_render`).
+    """
+    if future.cancelled() or future.exception() is not None:
+        return  # the job removed its temp file before raising
+    with _flight_waiters_lock:
+        if _flight_waiters.get(future):
+            return
+    future.result().target.discard()
+
+
 def _publish_preset_render(
     session: SessionData,
     preset_id: str,
@@ -1052,10 +1182,17 @@ def _publish_preset_render(
 
     The entry is (re)filled too: a request that joined a flight started
     before a reset still owns the session, but the job's own entry write was
-    fenced off by that reset. Never awaits.
+    fenced off by that reset. That job left its temp file unpromoted, so it is
+    renamed over the preset file here, under this request's fence. A render
+    whose bytes are neither promoted nor still in their temp file (removed
+    after every waiter left) publishes nothing. Never awaits.
     """
     with session_fencing.hold(token, session) as verdict:
         if not verdict.active:
+            return False
+        if render.target.temp.exists():
+            render.target.promote()
+        elif not render.promoted:
             return False
         entry = session.preset_masters.get(preset_id)
         if (
@@ -1091,7 +1228,7 @@ def _run_preset_job(
     session_id: str,
     params: MasteringParameters,
     preset_id: str,
-    output_path: Path,
+    target: RenderTarget,
     master_input: MasterInput,
     analysis: AnalysisResult | None,
     token: FenceToken | None = None,
@@ -1108,6 +1245,10 @@ def _run_preset_job(
     request that started the flight (a reset or delete since then fences it
     off). The active pointers are published by the awaiting requests
     (:func:`_publish_preset_render`), each with its own token.
+
+    The engine writes ``target.temp`` only; the rename over the preset file
+    happens in the same fenced block as the entry stamp (Bloque 3A S3). A
+    failed render removes its temp file before raising.
     """
     # Meter: this is the ONLY place the heavy pipeline runs, so the count
     # is the authoritative "DSP executions" evidence for demo validation.
@@ -1146,7 +1287,7 @@ def _run_preset_job(
     try:
         result = process_audio(
             input_path=master_input.input_path,
-            output_path=output_path,
+            output_path=target.temp,
             params=params,
             analysis_result=analysis,
             progress_cb=update_progress,
@@ -1162,7 +1303,7 @@ def _run_preset_job(
                 result=result,
                 session=session,
                 params=params,
-                output_path=output_path,
+                output_path=target.temp,
                 preset_entry=preset_entry,
                 progress_cb=update_progress,
                 master_input=master_input,
@@ -1188,24 +1329,41 @@ def _run_preset_job(
         except Exception:
             validation = None
 
-        render = _PresetRender(
-            output_path=str(output_path),
-            master_result=master_result,
-            validation=validation,
-            mastering_report=_mastering_report_from_engine(result),
-            params=params,
-        )
+        published = target.published_path(result.get("output_path"))
+        # An engine that wrote a file of its own has nothing to promote.
+        promoted = published != target.final
         with session_fencing.hold(token, session) as verdict:
             if verdict.entry:
+                if (
+                    not promoted
+                    and not verdict.active
+                    and _same_path(session.mastered_path, target.final)
+                ):
+                    # The preset file IS the active master and this render no
+                    # longer owns the active generation: its bytes go to a
+                    # file of its own (review of U3, blocker 1).
+                    target = target.elsewhere()
+                    published = target.final
+                target.promote()
+                promoted = True
                 entry = session.preset_masters.setdefault(
                     preset_id, PresetMasterEntry(preset_id=preset_id)
                 )
-                entry.output_path = render.output_path
+                entry.output_path = str(published)
                 entry.master_result = master_result
                 entry.validation = validation
                 entry.status = "completed"
                 entry.progress = 1.0
                 entry.created_at = time.time()
+        render = _PresetRender(
+            output_path=str(published),
+            master_result=master_result,
+            validation=validation,
+            mastering_report=_mastering_report_from_engine(result),
+            params=params,
+            target=target,
+            promoted=promoted,
+        )
     except Exception as e:
         # The async wrapper maps InputQcError → 422 keeping the session
         # state untouched (REQUEST rejection); other failures are marked on
@@ -1213,6 +1371,7 @@ def _run_preset_job(
         # still owns it (→ 500).
         from audiomind.processing.engine import InputQcError
 
+        target.discard()
         if not isinstance(e, InputQcError):
             with session_fencing.hold(token, session) as verdict:
                 failed = session.preset_masters.get(preset_id)
@@ -1355,30 +1514,29 @@ async def process_session(
                         validation = ValidationReport(**verdict)
                 except Exception:
                     validation = None  # never break a cache hit
-            with session_fencing.hold(token, session) as fence:
-                if not fence.active:
-                    _log_fenced("pre-built master", session)
-                    return session
-                # Copy pre-built master into session output dir
-                shutil.copy2(prebuilt_file, output_path)
-                session.mastered_path = str(output_path)
-                session.parameters = params
-                session.status = ProcessingStatus.COMPLETED
-                session.progress = 1.0
-                session.error = None
-                session.master_result = master_result
-                session.validation = validation
-                # Record the per-preset result so ?preset_id= lookups and the
-                # per-preset download/audio endpoints work for this session.
-                session.preset_masters[preset_id] = PresetMasterEntry(
-                    preset_id=preset_id,
-                    output_path=str(output_path),
-                    master_result=session.master_result,
-                    validation=session.validation,
-                    status="completed",
-                    progress=1.0,
-                    created_at=time.time(),
-                )
+            # Copy the pre-built master next to the session master, outside
+            # the fence lock; only the rename over ``{sid}_mastered.wav`` runs
+            # under it, with the stamps (Bloque 3A S3).
+            copy = RenderTarget.for_final(output_path)
+            try:
+                shutil.copy2(prebuilt_file, copy.temp)
+                with session_fencing.hold(token, session) as fence:
+                    if fence.active:
+                        copy.promote()
+                        _stamp_cached_copy(
+                            session,
+                            preset_id,
+                            params,
+                            mastered_path=str(output_path),
+                            entry_path=str(output_path),
+                            master_result=master_result,
+                            validation=validation,
+                        )
+            finally:
+                copy.discard()
+            if not fence.active:
+                _log_fenced("pre-built master", session)
+                return session
             save_sessions(sessions)
             # The entry and ``mastered_path`` are the SAME file (the copy
             # above), so one upload stamps both durable keys.
@@ -1399,31 +1557,32 @@ async def process_session(
             # A mastered WAV is always > 1 KiB; smaller files are broken
             # stubs and must never be served as a master.
             if cached_path.exists() and cached_path.stat().st_size > 1024:
-                with session_fencing.hold(token, session) as fence:
-                    if not fence.active:
-                        _log_fenced("pre-rendered master", session)
-                        return session
-                    shutil.copy2(cached_path, output_path)
-                    session.mastered_path = str(output_path)
-                    session.parameters = params
-                    session.status = ProcessingStatus.COMPLETED
-                    session.progress = 1.0
-                    session.error = None
-                    session.master_result = entry.get("master_result")
-                    session.validation = entry.get("validation")
-                    # Record the per-preset result pointing at the PRERENDER
-                    # output file so ?preset_id= lookups work later; the legacy
-                    # copy-to-{session_id}_mastered.wav + mastered_path behavior
-                    # above is unchanged.
-                    session.preset_masters[preset_id] = PresetMasterEntry(
-                        preset_id=preset_id,
-                        output_path=entry.get("output_path"),
-                        master_result=entry.get("master_result"),
-                        validation=entry.get("validation"),
-                        status="completed",
-                        progress=1.0,
-                        created_at=time.time(),
-                    )
+                # Same split as the pre-built copy: copy outside the lock,
+                # rename and stamp under it.
+                copy = RenderTarget.for_final(output_path)
+                try:
+                    shutil.copy2(cached_path, copy.temp)
+                    with session_fencing.hold(token, session) as fence:
+                        if fence.active:
+                            copy.promote()
+                            # The entry points at the PRERENDER output file so
+                            # ?preset_id= lookups work later; the legacy
+                            # copy-to-{session_id}_mastered.wav + mastered_path
+                            # behavior is unchanged.
+                            _stamp_cached_copy(
+                                session,
+                                preset_id,
+                                params,
+                                mastered_path=str(output_path),
+                                entry_path=entry.get("output_path"),
+                                master_result=entry.get("master_result"),
+                                validation=entry.get("validation"),
+                            )
+                finally:
+                    copy.discard()
+                if not fence.active:
+                    _log_fenced("pre-rendered master", session)
+                    return session
                 save_sessions(sessions)
                 # Durability is recorded for the SESSION copy (the prerender
                 # artifact itself is shared by every session of that upload),
@@ -1481,68 +1640,79 @@ async def process_session(
         """CPU-bound work executed in a thread so the event loop stays free.
 
         Returns whether the master was published. Every render of this
-        endpoint writes the SAME ``{session_id}_mastered.wav``, so a request
-        that is already superseded when it gets a DSP slot does not render
-        at all: it would overwrite the newer master's bytes.
+        endpoint publishes the SAME ``{session_id}_mastered.wav``, so a
+        request that is already superseded when it gets a DSP slot does not
+        render at all. One that is superseded WHILE it renders (another slot
+        published meanwhile) wrote only its own temp file, which is renamed
+        over the master in the fenced publication or removed (Bloque 3A S3).
         """
         with demo_guard.gate():
             if not session_fencing.may_publish_active(token, session):
                 return False
-            result = process_audio(
-                input_path=master_input.input_path,
-                output_path=output_path,
-                params=params,
-                analysis_result=selected_analysis,
-                progress_cb=update_progress,
-            )
-            published: dict[str, Any] = {"mastered_path": result["output_path"]}
+            render = RenderTarget.for_final(output_path)
+            try:
+                return _render_and_publish(render)
+            finally:
+                render.discard()
 
-            # ── Layer 2 gate: validate against the active preset, with at
-            # most ONE auto-retry at reduced intensity on LUFS misses. All
-            # best-effort: any failure here keeps validation null and never
-            # breaks the response.
-            preset_entry = _resolve_preset_entry(preset_id)
-            if preset_entry is not None:
+    def _render_and_publish(render: RenderTarget) -> bool:
+        result = process_audio(
+            input_path=master_input.input_path,
+            output_path=render.temp,
+            params=params,
+            analysis_result=selected_analysis,
+            progress_cb=update_progress,
+        )
+        published: dict[str, Any] = {
+            "mastered_path": str(render.published_path(result.get("output_path")))
+        }
+
+        # ── Layer 2 gate: validate against the active preset, with at
+        # most ONE auto-retry at reduced intensity on LUFS misses. All
+        # best-effort: any failure here keeps validation null and never
+        # breaks the response.
+        preset_entry = _resolve_preset_entry(preset_id)
+        if preset_entry is not None:
+            retried = False
+            try:
+                result, retried = _retry_once_on_lufs_miss(
+                    result=result,
+                    session=session,
+                    params=params,
+                    output_path=render.temp,
+                    preset_entry=preset_entry,
+                    progress_cb=update_progress,
+                    master_input=master_input,
+                    analysis=selected_analysis,
+                )
+            except Exception:
                 retried = False
-                try:
-                    result, retried = _retry_once_on_lufs_miss(
-                        result=result,
-                        session=session,
-                        params=params,
-                        output_path=output_path,
-                        preset_entry=preset_entry,
-                        progress_cb=update_progress,
-                        master_input=master_input,
-                        analysis=selected_analysis,
-                    )
-                except Exception:
-                    retried = False
-                try:
-                    published["master_result"] = _master_result_from_engine(result)
-                    verdict = validate_master(
-                        published["master_result"], preset_entry, selected_analysis
-                    )
-                    if verdict is not None:
-                        if retried:
-                            verdict["retry_applied"] = True
-                            verdict["note"] = (
-                                "Reintento automático con menor intensidad; "
-                                "se conservó el intento más cercano al objetivo."
-                            )
-                        published["validation"] = ValidationReport(**verdict)
-                except Exception:
-                    published["validation"] = None
-            else:
+            try:
                 published["master_result"] = _master_result_from_engine(result)
+                verdict = validate_master(
+                    published["master_result"], preset_entry, selected_analysis
+                )
+                if verdict is not None:
+                    if retried:
+                        verdict["retry_applied"] = True
+                        verdict["note"] = (
+                            "Reintento automático con menor intensidad; "
+                            "se conservó el intento más cercano al objetivo."
+                        )
+                    published["validation"] = ValidationReport(**verdict)
+            except Exception:
+                published["validation"] = None
+        else:
+            published["master_result"] = _master_result_from_engine(result)
 
-            # Delivery compliance report (Compliance Phase 1) — same engine
-            # result mapped onto the report model.
-            published["mastering_report"] = _mastering_report_from_engine(result)
+        # Delivery compliance report (Compliance Phase 1) — same engine
+        # result mapped onto the report model.
+        published["mastering_report"] = _mastering_report_from_engine(result)
 
-            published["parameters"] = params
-            published["status"] = ProcessingStatus.COMPLETED
-            published["progress"] = 1.0
-            return _publish_active(session, token, **published)
+        published["parameters"] = params
+        published["status"] = ProcessingStatus.COMPLETED
+        published["progress"] = 1.0
+        return _publish_active(session, token, promote=render, **published)
 
     try:
         was_published = await asyncio.get_running_loop().run_in_executor(

@@ -557,6 +557,7 @@ def build_mix(
     character: str | None = None,
     character_seed: int | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
+    output_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run the per-stem routing pipeline for a session.
 
@@ -703,6 +704,12 @@ def build_mix(
             ``dimension``, ``dynamics``, ``emphasis``, ``bus``). The callback
             is best-effort UI feedback: it is never allowed to raise into the
             DSP, and ``None`` (default) keeps the exact previous behaviour.
+        output_path: Where the principal mix WAV is written (and what
+            ``mix_path`` and ``versions["principal"]["path"]`` report).
+            ``None`` (default) keeps ``outputs/{session_id}_mix.wav``. The
+            session routes pass a unique temp file and rename it over the
+            shared mix under their fence (Bloque 3A S3), so a stale mix never
+            overwrites the published one.
 
     Returns:
         ``{
@@ -1197,7 +1204,11 @@ def build_mix(
         bus, target_sr, pan_info=pan_report, budget=character_qc_budget
     )
 
-    mix_path = (settings.output_dir / f"{session_id}_mix.wav").resolve()
+    mix_path = (
+        Path(output_path)
+        if output_path is not None
+        else settings.output_dir / f"{session_id}_mix.wav"
+    ).resolve()
     write_output(bus, mix_path, target_sr, bit_depth=24)
 
     _report(90, "bus")

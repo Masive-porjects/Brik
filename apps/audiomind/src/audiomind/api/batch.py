@@ -68,6 +68,7 @@ from audiomind.processing.album import (
     negotiate_targets,
 )
 from audiomind.services import object_keys, r2_ledger, session_fencing, storage
+from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
 
@@ -336,6 +337,35 @@ def _run_track_processing(
     )
 
 
+def _publish_album_track(
+    session: SessionData,
+    params: MasteringParameters,
+    render: RenderTarget,
+    token: FenceToken,
+    result: dict[str, Any],
+) -> bool:
+    """Replace semantics — mirrors POST /api/session/{id}/process.
+
+    The rename over ``{sid}_album_mastered.wav`` and the stamps happen in one
+    fenced block, only while ``token`` still owns the active master. Returns
+    whether the track was published. Never awaits.
+    """
+    master_result = _master_result_from_engine(result)
+    mastering_report = _mastering_report_from_engine(result)
+    with session_fencing.hold(token, session) as fence:
+        if not fence.active:
+            return False
+        render.promote()
+        session.mastered_path = str(render.published_path(result.get("output_path")))
+        session.parameters = params
+        session.master_result = master_result
+        session.mastering_report = mastering_report
+        session.status = ProcessingStatus.COMPLETED
+        session.progress = 1.0
+        session.error = None
+        return True
+
+
 @router.post("/album/process", response_model=AlbumProcessResult)
 async def process_album(
     req: AlbumProcessRequest,
@@ -365,44 +395,42 @@ async def process_album(
         resolved, lras, targets, strict=True
     ):
         params = req.parameters.model_copy(update={"target_lufs_db": target})
-        output_path = (
+        # The engine writes a temp file next to the album master; only the
+        # publication below renames it over ``{sid}_album_mastered.wav``,
+        # under the fence (Bloque 3A S3).
+        render = RenderTarget.for_final(
             settings.output_dir / f"{sid}_album_mastered.wav"
-        ).resolve()
+        )
         # This track's request is now the newest master request of its
         # session (fencing): a reset, a delete or a newer master request
         # while it renders keeps its result from being published.
         token = session_fencing.acquire(session)
+        dsp = _dsp_executor.submit(
+            _run_track_processing, session, params, render.temp
+        )
         try:
-            result = await asyncio.get_running_loop().run_in_executor(
-                _dsp_executor, _run_track_processing, session, params, output_path
-            )
-        except Exception as e:
-            # Preserve the failure (type + message, e.g. IOError,
-            # InputQcError) and keep mastering the rest of the album.
-            tracks.append(
-                AlbumProcessTrack(
-                    session_id=sid,
-                    original_filename=session.original_filename,
-                    negotiated_target_lufs_db=target,
-                    within_tolerance=False,
-                    warnings=[f"{type(e).__name__}: {e}"],
+            try:
+                result = await asyncio.wrap_future(dsp)
+            except Exception as e:
+                # Preserve the failure (type + message, e.g. IOError,
+                # InputQcError) and keep mastering the rest of the album.
+                tracks.append(
+                    AlbumProcessTrack(
+                        session_id=sid,
+                        original_filename=session.original_filename,
+                        negotiated_target_lufs_db=target,
+                        within_tolerance=False,
+                        warnings=[f"{type(e).__name__}: {e}"],
+                    )
                 )
-            )
-            continue
+                continue
+            published = _publish_album_track(session, params, render, token, result)
+        finally:
+            # Whatever was not promoted goes, also when this request errors
+            # or is cancelled while the engine still writes.
+            render.discard_after(dsp)
 
-        # Replace semantics — mirrors POST /api/session/{id}/process.
-        master_result = _master_result_from_engine(result)
-        mastering_report = _mastering_report_from_engine(result)
-        with session_fencing.hold(token, session) as fence:
-            if fence.active:
-                session.mastered_path = result.get("output_path") or str(output_path)
-                session.parameters = params
-                session.master_result = master_result
-                session.mastering_report = mastering_report
-                session.status = ProcessingStatus.COMPLETED
-                session.progress = 1.0
-                session.error = None
-        if fence.active:
+        if published:
             # Durability: ``outputs/`` is on the ephemeral container disk, so
             # the album master needs its R2 pointer exactly like the
             # single-track path. Failure is never fatal — the local master
@@ -412,7 +440,7 @@ async def process_album(
             )
         else:
             # The track report below still describes this render; the
-            # session keeps the newer state.
+            # session keeps the newer state and its bytes.
             logger.info(
                 "Session %s moved on while its album track rendered: the "
                 "master was not published",

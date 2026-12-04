@@ -128,8 +128,10 @@ def r2(monkeypatch: pytest.MonkeyPatch) -> FakeR2:
 class GatedDsp:
     """A ``process_audio`` fake whose chosen calls block until released.
 
-    Each call writes ``RENDER-<n>`` to its output path FIRST, then blocks when
-    its index was gated, so a test can let another render finish in between.
+    A gated call blocks FIRST and writes ``RENDER-<n>`` to its output path
+    only when released, like the real engine (the WAV lands at the end of
+    the chain). Writing before the gate hid the overwrite of a newer master's
+    bytes by a late render (review #4, finding 9).
     """
 
     def __init__(self) -> None:
@@ -147,10 +149,10 @@ class GatedDsp:
             index = len(self.calls)
             self.calls.append(str(output_path))
         out = Path(output_path)
-        out.write_bytes(f"RENDER-{index}".encode())
         if index in self.release:
             self.entered[index].set()
             assert self.release[index].wait(_WAIT), "the test never released the render"
+        out.write_bytes(f"RENDER-{index}".encode())
         return {"output_path": str(out.resolve())}
 
 

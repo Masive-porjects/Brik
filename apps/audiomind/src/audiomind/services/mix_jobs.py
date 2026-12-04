@@ -43,6 +43,7 @@ from audiomind.services import (
     storage,
 )
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
+from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
 
 logger = logging.getLogger(__name__)
@@ -206,7 +207,31 @@ def _execute(
     pool -- otherwise the wait would deadlock against its own gate.
 
     Returns the deliverable payload (R2 key + download URL + analysis).
+
+    The engine writes a unique temp file. It is uploaded as is (the key holds
+    exactly this mix) and renamed over ``{id}_mix.wav`` only in the fenced
+    publication (Bloque 3A S3); a mix the fence rejects never touches the
+    published mix's bytes, and its temp file is removed.
     """
+    render = RenderTarget.for_final(settings.output_dir / f"{session_id}_mix.wav")
+    try:
+        return _render_and_record(
+            job_id, session_id, options, render, progress_cb=progress_cb, token=token
+        )
+    finally:
+        render.discard()
+
+
+def _render_and_record(
+    job_id: str,
+    session_id: str,
+    options: MixJobOptions,
+    render: RenderTarget,
+    *,
+    progress_cb: Callable[[float, str], None] | None,
+    token: FenceToken | None,
+) -> dict[str, Any]:
+    """The body of :func:`_execute`: DSP into ``render.temp``, upload, publish."""
     outcome: dict[str, Any] = {}
 
     def _work() -> None:
@@ -222,6 +247,7 @@ def _execute(
             progress_cb=progress_cb,
             character=options.character,
             character_seed=options.character_seed,
+            output_path=render.temp,
         )
 
     future = demo_guard.get_or_create_flight(session_id, f"job:{job_id}", _work)
@@ -234,15 +260,17 @@ def _execute(
     # the DSP's final checkpoint until the job flips to 100.
     if progress_cb is not None:
         progress_cb(99, "upload")
-    delivered = _deliver(result, session_id)
+    rendered = result.get("mix_path")
+    delivered = render.relocated(_deliver(result, session_id))
     _record_mix_on_session(
         session_id,
-        local_path=result.get("mix_path"),
+        local_path=str(render.published_path(rendered)) if rendered else None,
         r2_key=delivered["r2_key"],
         analysis=delivered["analysis"],
         token=token,
+        promote=render,
     )
-    return delivered
+    return dict(delivered)
 
 
 def _original_path(session_id: str) -> str:
@@ -287,6 +315,7 @@ def _record_mix_on_session(
     r2_key: str,
     analysis: dict[str, Any],
     token: FenceToken | None = None,
+    promote: RenderTarget | None = None,
 ) -> None:
     """Publish the delivered mix onto the session so mastering can consume it.
 
@@ -309,6 +338,10 @@ def _record_mix_on_session(
     is written: the mix stays in the job payload only, and its key is
     recorded in the ledger as superseded (``stale_fence``) so retention sees
     an object no session points at. ``None`` is the unfenced legacy caller.
+
+    ``promote`` is the render ``local_path`` publishes: its temp file is
+    renamed over ``local_path`` in the same fenced block as the stamps
+    (Bloque 3A S3). The caller removes it when the fence rejects it.
     """
     try:
         from audiomind.api.upload import sessions
@@ -327,13 +360,16 @@ def _record_mix_on_session(
                     reason="stale_fence",
                 )
             return
-        # Only record a local pointer that actually resolves. The container can
-        # be replaced between the upload and this write, and a dead path would
-        # send the resolver into a guaranteed 400 instead of falling back to R2.
-        local_ok = bool(local_path and Path(local_path).exists())
         with session_fencing.hold(token, session) as fence:
             previous = session.mix_r2_key
             if fence.entry:
+                if promote is not None:
+                    promote.promote()
+                # Only record a local pointer that actually resolves. The
+                # container can be replaced between the upload and this write,
+                # and a dead path would send the resolver into a guaranteed 400
+                # instead of falling back to R2.
+                local_ok = bool(local_path and Path(local_path).exists())
                 if local_ok:
                     session.mix_path = str(local_path)
                 session.mix_r2_key = r2_key
