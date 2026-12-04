@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { isAdminOnServer } from "@/features/auth/services/profileAccess";
 import type { AdminUser, RoleAuditLog, RoleUpdateResult } from "../types";
 
 export interface FetchUsersOptions {
@@ -27,6 +28,15 @@ export interface AdminStats {
   total: number;
   admins: number;
   users: number;
+}
+
+/**
+ * Whether the signed-in user is an admin, as `public.is_admin()` decides
+ * (Bloque 3B S3). The panel gates on this server verdict, not on the role the
+ * client derived.
+ */
+export async function checkIsAdmin(): Promise<boolean> {
+  return isAdminOnServer(createClient());
 }
 
 /**

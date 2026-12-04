@@ -48,6 +48,21 @@
 - [ ] `npm run deploy:prod` desde `apps/orchestrator` (pide confirmar el nombre `waveai-orchestrator`; D1).
 - [ ] Promoción en Vercel del deploy verificado en preview.
 
+## Supabase después del deploy (Bloque 3B)
+
+Cada paso: respaldo `supabase db dump` (esquema y datos, fuera del repo), aplicar, verificar en la base y mover el
+archivo de `supabase/pending-migrations/` a `supabase/migrations/`.
+
+- [ ] Antes del deploy (si no se hizo ya): aplicar la migración aditiva
+      `supabase/migrations/20261204130100_profiles_security_definer_helpers.sql`
+      (`npx supabase db query --remote --yes -f supabase/migrations/20261204130100_profiles_security_definer_helpers.sql`)
+      y verificar con `select to_regprocedure('public.email_taken_by_other_user(text)')`. El login de esta rama la usa.
+- [ ] Después del deploy: `supabase/pending-migrations/20261204130000_audio_assets_r2_key_service_only.sql` (S2b: solo
+      la service role escribe `audio_assets.r2_key`). Verificar que una subida con sesión iniciada sigue funcionando.
+- [ ] Después del deploy: `supabase/pending-migrations/20261204130200_profiles_select_own_or_admin.sql` (S3 paso 3:
+      cada usuario ve solo su perfil; los admins, todos). Verificar el login con dos cuentas y el panel admin.
+- [ ] Decisión pendiente: política INSERT de `profiles` con `role = 'user'` (backlog, Bloque 3B S3).
+
 ## Verificación posterior
 
 - [ ] `/health` del Worker de producción = 200.

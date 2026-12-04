@@ -7,6 +7,7 @@ import { audioEngine } from "@/adapters/audio/engine";
 import { purgeUserScopedState } from "@/lib/purgeUserState";
 import { setKnownUserId } from "@/adapters/api/knownUser";
 import type { AuthContextType, UserProfile } from "../types";
+import { deriveRole, PROVISIONED_ROLE } from "../services/profileAccess";
 import SignOutModal from "../components/SignOutModal";
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -72,10 +73,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           currentUser?.user_metadata?.avatar_url ||
           currentUser?.user_metadata?.picture ||
           null;
-        const fallbackRole =
-          (currentUser?.app_metadata?.role as UserProfile["role"]) ||
-          (currentUser?.user_metadata?.role as UserProfile["role"]) ||
-          "user";
+        // A self-provisioned profile is always a plain user; promotion goes
+        // through update_user_role (Bloque 3B S3). user_metadata is editable
+        // by the user and never grants a role.
+        const fallbackRole = PROVISIONED_ROLE;
 
         const resolvedEmail =
           currentUser?.email ||
@@ -224,15 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [supabase]);
 
-  const rawRole =
-    profile?.role ||
-    (user?.app_metadata?.role as string) ||
-    (user?.user_metadata?.role as string) ||
-    "user";
-  const role: UserProfile["role"] =
-    typeof rawRole === "string" && rawRole.trim().toLowerCase() === "admin"
-      ? "admin"
-      : "user";
+  const role: UserProfile["role"] = deriveRole(profile?.role, user?.app_metadata?.role);
   const isAdmin = role === "admin";
 
   const activeDisplayName =

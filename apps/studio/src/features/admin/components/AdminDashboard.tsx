@@ -27,6 +27,7 @@ import FloatingGhosts from "@/presentation/components/FloatingGhosts";
 import FloatingNotes from "@/presentation/components/FloatingNotes";
 import Pagination from "@/presentation/components/ui/Pagination";
 import {
+  checkIsAdmin,
   fetchAdminUsers,
   fetchAdminStats,
   updateUserRole,
@@ -142,7 +143,22 @@ function RoleSelectDropdown({ user, onSelectRole, t }: RoleSelectDropdownProps) 
 }
 
 export default function AdminDashboard() {
-  const { user: currentUser, isAdmin, isLoading: authLoading, isSigningOut } = useAuth();
+  const { user: currentUser, isLoading: profileLoading, isSigningOut } = useAuth();
+  // The panel trusts only the server: public.is_admin() (Bloque 3B S3).
+  const [serverAdmin, setServerAdmin] = useState<boolean | null>(null);
+  const currentUserId = currentUser?.id ?? null;
+  useEffect(() => {
+    if (profileLoading || !currentUserId) return;
+    let alive = true;
+    void checkIsAdmin().then((verdict) => {
+      if (alive) setServerAdmin(verdict);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [profileLoading, currentUserId]);
+  const authLoading = profileLoading || (currentUserId !== null && serverAdmin === null);
+  const isAdmin = serverAdmin === true;
   const { t } = useTranslation();
 
   const [activeTab, setActiveTab] = useState<"users" | "audit">("users");

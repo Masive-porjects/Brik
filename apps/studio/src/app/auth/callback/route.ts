@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { isEmailTakenByOtherUser } from "@/features/auth/services/profileAccess";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -51,15 +52,10 @@ export async function GET(request: Request) {
           "spotify";
 
         // Validate account duplication:
-        // If an email exists and is already assigned to a different user, reject the login immediately
+        // If an email exists and is already assigned to a different user, reject the login immediately.
+        // Asked through a SECURITY DEFINER boolean (Bloque 3B S3): the login never reads other profiles.
         if (resolvedEmail) {
-          const { data: existingProfiles } = await supabase
-            .from("profiles")
-            .select("id, email")
-            .eq("email", resolvedEmail)
-            .neq("id", user.id);
-
-          const hasCollision = Boolean(existingProfiles && existingProfiles.length > 0);
+          const hasCollision = await isEmailTakenByOtherUser(supabase, resolvedEmail);
 
           if (hasCollision) {
             console.warn(
