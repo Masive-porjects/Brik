@@ -15,7 +15,6 @@ import type {
   StoredMasteringParams,
   TrackFilterStatus,
   TrackEventType,
-  TrackEvent,
 } from "../types";
 
 /**
