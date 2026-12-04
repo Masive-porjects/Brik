@@ -47,6 +47,8 @@ vi.mock("@/adapters/api/projects", () => ({
   chooseMaster: vi.fn(),
   downloadProjectMaster: vi.fn(),
   renderProjectReference: vi.fn(),
+  saveProjectMasterIntent: vi.fn(),
+  loadProjectMasterIntent: vi.fn(),
 }));
 vi.mock("@/components/DeliveryPanel", () => ({ PLATFORM_DEFAULTS: {} }));
 vi.mock("@/components/StemSplitter", () => ({ createDefaultStemState: () => ({}) }));
@@ -65,8 +67,17 @@ vi.mock("@/features/tracks", () => ({
   getOriginalSignedUrl: vi.fn(),
   logTrackEvent: vi.fn(),
 }));
+type AutosaveProps = {
+  saveKey: string | null;
+  enabled?: boolean;
+  save: (params: unknown, presetId: string | null) => Promise<void>;
+};
+const autosave = vi.hoisted(() => ({ props: null as AutosaveProps | null }));
 vi.mock("./useAutosaveDraft", () => ({
-  useAutosaveDraft: () => ({ autosaveStatus: "idle", forceSave: vi.fn() }),
+  useAutosaveDraft: (props: unknown) => {
+    autosave.props = props as AutosaveProps;
+    return { autosaveStatus: "idle", forceSave: vi.fn() };
+  },
 }));
 vi.mock("@/lib/idbStore", () => ({
   idbGetSession: vi.fn(async () => undefined),
@@ -130,6 +141,7 @@ describe("signed-in user: the workflow works on a project", () => {
     vi.mocked(projects.getProjectDsp)
       .mockResolvedValueOnce(dsp({ status: "analyzing", analysis: null }) as never)
       .mockResolvedValue(dsp() as never);
+    vi.mocked(projects.loadProjectMasterIntent).mockResolvedValue({ presetId: null, parameters: null });
   });
   afterEach(() => cleanup());
 
@@ -192,6 +204,58 @@ describe("signed-in user: the workflow works on a project", () => {
     expect(projects.openProject).toHaveBeenCalledWith(PID, "a-1");
     expect(sessionStorage.length).toBe(0);
     expect(idbSetSession).not.toHaveBeenCalled();
+  });
+
+  it("P6: opening a project restores the knobs and preset kept in its document", async () => {
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(
+      dsp({
+        has_master: true,
+        preset_masters: {
+          fuego: {
+            preset_id: "fuego",
+            source: "original",
+            status: "completed",
+            progress: 1,
+            error: null,
+            created_at: null,
+            master_result: null,
+            validation: null,
+          },
+        },
+      }) as never,
+    );
+    vi.mocked(projects.loadProjectMasterIntent).mockResolvedValue({
+      presetId: "fuego",
+      parameters: { target_lufs_db: -9.5 },
+    });
+    const { result } = renderHook(() => useMasteringWorkflow());
+
+    await act(async () => {
+      await result.current.handleOpenProject(PID);
+    });
+
+    expect(projects.loadProjectMasterIntent).toHaveBeenCalledWith(PID);
+    expect(result.current.params.target_lufs_db).toBe(-9.5);
+    expect(result.current.activePresetId).toBe("fuego");
+  });
+
+  it("P7: the open project autosaves its knobs and preset to its document", async () => {
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(dsp() as never);
+    vi.mocked(projects.saveProjectMasterIntent).mockResolvedValue(undefined);
+    const { result } = renderHook(() => useMasteringWorkflow());
+
+    await act(async () => {
+      await result.current.handleOpenProject(PID);
+    });
+
+    await waitFor(() => expect(autosave.props?.saveKey).toBe(PID));
+    expect(autosave.props?.enabled).toBe(true);
+    await autosave.props?.save({ target_lufs_db: -11 } as never, "claridad");
+    expect(projects.saveProjectMasterIntent).toHaveBeenCalledWith(
+      PID,
+      { target_lufs_db: -11 },
+      "claridad",
+    );
   });
 
   it("P4: keeping the master chooses it in the project and downloads it", async () => {

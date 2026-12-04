@@ -10,7 +10,9 @@ import {
   chooseMaster,
   getMediaUrl,
   getProjectDsp,
+  loadProjectMasterIntent,
   openProject,
+  saveProjectMasterIntent,
   processProject,
   uploadOriginalToProject,
 } from '@/adapters/api/projects';
@@ -125,5 +127,78 @@ describe('projects adapter', () => {
     const media = await getMediaUrl(PID, { kind: 'master', presetId: 'fuego', source: 'original' });
     expect(media).toEqual({ url: 'https://r2.example/get', expires_in: 900 });
     expect(urlOf(0)).toBe(`${API}/projects/${PID}/media?kind=master&preset_id=fuego&source=original`);
+  });
+  describe('master intent (S3c)', () => {
+    const doc = (version: number, intent: Record<string, unknown> = {}) => ({
+      project_id: PID,
+      version,
+      updated_at: null,
+      document: {
+        schema_version: 1,
+        structure: { stems: {}, groups: [] },
+        mix_intent: { proposals: [] },
+        master_intent: {
+          preset_id: null,
+          platform_target: null,
+          format: 'wav',
+          output_bit_depth: 24,
+          parameters: null,
+          ...intent,
+        },
+        updated_by: 'user',
+        updated_at: null,
+      },
+    });
+
+    it('writes the preset and parameters over the current version, keeping the rest', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(doc(3, { format: 'mp3' })))
+        .mockResolvedValueOnce(json(doc(4)));
+
+      await saveProjectMasterIntent(PID, { target_lufs_db: -12 } as never, 'fuego');
+
+      expect(urlOf(1)).toBe(`${API}/projects/${PID}/document`);
+      expect(initOf(1).method).toBe('PUT');
+      const body = JSON.parse(String(initOf(1).body));
+      expect(body.expected_version).toBe(3);
+      expect(body.document.master_intent).toMatchObject({
+        preset_id: 'fuego',
+        format: 'mp3',
+        parameters: { target_lufs_db: -12 },
+      });
+      expect(body.document.updated_by).toBe('user');
+    });
+
+    it('retries once on a version conflict, from the newer version', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(doc(3)))
+        .mockResolvedValueOnce(json({ detail: 'version_conflict' }, 409))
+        .mockResolvedValueOnce(json(doc(5)))
+        .mockResolvedValueOnce(json(doc(6)));
+
+      await saveProjectMasterIntent(PID, {} as never, 'claridad');
+
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(JSON.parse(String(initOf(3).body)).expected_version).toBe(5);
+    });
+
+    it('a preset outside the document set is saved as none', async () => {
+      fetchMock.mockResolvedValueOnce(json(doc(1))).mockResolvedValueOnce(json(doc(2)));
+
+      await saveProjectMasterIntent(PID, {} as never, 'mine-123');
+
+      expect(JSON.parse(String(initOf(1).body)).document.master_intent.preset_id).toBeNull();
+    });
+
+    it('reads back the saved preset and parameters', async () => {
+      fetchMock.mockResolvedValueOnce(
+        json(doc(4, { preset_id: 'fuego', parameters: { target_lufs_db: -12 } })),
+      );
+
+      expect(await loadProjectMasterIntent(PID)).toEqual({
+        presetId: 'fuego',
+        parameters: { target_lufs_db: -12 },
+      });
+    });
   });
 });

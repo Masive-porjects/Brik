@@ -14,6 +14,10 @@ import {
   completeAsset,
   createProject,
   presignAsset,
+  getProjectDocument,
+  putProjectDocument,
+  type MasterIntent,
+  type MasteringParameters,
   type ChatMessage,
   type ChatResponse,
 } from "./client";
@@ -268,6 +272,68 @@ export interface ProjectSplit {
   stems: string[];
   sample_rate: number | null;
   duration_seconds: number | null;
+}
+
+const DOCUMENT_PRESETS: ReadonlySet<string> = new Set([
+  "universal",
+  "fuego",
+  "claridad",
+  "cinta",
+  "natural",
+  "espacial",
+  "cinematico",
+  "empuje",
+]);
+
+/** What the Studio keeps of a project's master between visits. */
+export interface ProjectMasterIntent {
+  presetId: string | null;
+  parameters: Partial<MasteringParameters> | null;
+}
+
+/** Keep the knobs and the chosen preset in the project document
+ *  (`master_intent`), with optimistic concurrency: on a version conflict the
+ *  document is read again and the write retried once. The rest of the
+ *  document is kept as it is. */
+export async function saveProjectMasterIntent(
+  projectId: string,
+  params: MasteringParameters,
+  presetId: string | null,
+): Promise<void> {
+  const presetIdForDoc = (
+    presetId && DOCUMENT_PRESETS.has(presetId) ? presetId : null
+  ) as MasterIntent["preset_id"];
+  for (let attempt = 0; ; attempt += 1) {
+    const current = await getProjectDocument(projectId);
+    try {
+      await putProjectDocument(projectId, {
+        expected_version: current.version,
+        document: {
+          ...current.document,
+          master_intent: {
+            ...current.document.master_intent,
+            preset_id: presetIdForDoc,
+            parameters: { ...params },
+          },
+          updated_by: "user",
+        },
+      });
+      return;
+    } catch (err) {
+      if (attempt === 0 && err instanceof ApiError && err.status === 409) continue;
+      throw err;
+    }
+  }
+}
+
+/** The knobs and preset kept for a project, as the last visit left them. */
+export async function loadProjectMasterIntent(projectId: string): Promise<ProjectMasterIntent> {
+  const { document } = await getProjectDocument(projectId);
+  const intent = document.master_intent;
+  return {
+    presetId: intent?.preset_id ?? null,
+    parameters: (intent?.parameters as Partial<MasteringParameters> | null | undefined) ?? null,
+  };
 }
 
 /** The stems of a project already in storage, playable by name. */

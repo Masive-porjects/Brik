@@ -11,7 +11,13 @@ import {
   ApiError,
   type SessionIdentity,
 } from "@/lib/api";
-import { chooseMaster, openProject, uploadOriginalToProject } from "@/adapters/api/projects";
+import {
+  chooseMaster,
+  loadProjectMasterIntent,
+  openProject,
+  saveProjectMasterIntent,
+  uploadOriginalToProject,
+} from "@/adapters/api/projects";
 import {
   studioBackend,
   studioForSession,
@@ -19,7 +25,7 @@ import {
 } from "@/features/mastering/studioBackend";
 import { PLATFORM_DEFAULTS } from "@/components/DeliveryPanel";
 import { type StemSplitterState, createDefaultStemState } from "@/components/StemSplitter";
-import { genreToParams, getMixGate, hasCompletedMix } from "@/lib/audioUtils";
+import { genreToParams, getMixGate, hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { useProcessingProgress } from "./useProcessingProgress";
 import { useTranslation } from "@/i18n/useTranslation";
 import { useAuth } from "@/features/auth/hooks/useAuth";
@@ -131,12 +137,19 @@ export function useMasteringWorkflow(
     [projectId, demoSessionId, sessionIdentity],
   );
 
-  // Non-destructive realtime autosave for drafts
+  // Non-destructive realtime autosave: the open project keeps its knobs and
+  // preset in its document (master_intent). A guest has no project.
+  const saveIntent = useCallback(
+    (toSave: MasteringParameters, presetId: string | null) =>
+      projectId ? saveProjectMasterIntent(projectId, toSave, presetId) : Promise.resolve(),
+    [projectId],
+  );
   const { autosaveStatus, forceSave } = useAutosaveDraft({
-    trackId: currentTrack?.id ?? null,
+    saveKey: projectId,
+    save: saveIntent,
     params,
     activePresetId,
-    enabled: !!user && !!currentTrack,
+    enabled: !!user && !!projectId,
   });
 
   // Stem splitter state
@@ -772,15 +785,23 @@ export function useMasteringWorkflow(
             t("errors.projectOpenFailed", "No se pudo abrir el proyecto. Prueba de nuevo."),
           );
         }
+        // What the last visit kept outlives the session (a restart reopens
+        // it with default knobs): the project document wins when it has them.
+        const intent = await loadProjectMasterIntent(openProjectId).catch(() => null);
         presetCacheRef.current.clear();
         setSession(state);
         onSessionLoaded?.(state);
-        const saved = state.parameters as Partial<MasteringParameters> | undefined;
+        const saved = (intent?.parameters ?? state.parameters) as
+          | Partial<MasteringParameters>
+          | undefined;
         setParams(
           saved && Object.keys(saved).length > 0
             ? ({ ...DEFAULT_PARAMS, ...saved } as MasteringParameters)
             : genreToParams(state.analysis?.detected_genre ?? null),
         );
+        if (intent?.presetId && isPresetCompleted(state, intent.presetId)) {
+          setActivePresetId(intent.presetId);
+        }
       } catch (err) {
         const msg =
           err instanceof ApiError && err.status === 401

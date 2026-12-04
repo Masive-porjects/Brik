@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { saveTrackDraft } from "@/features/tracks";
 import type { MasteringParameters } from "@/lib/api";
 
 export type AutosaveStatus = "idle" | "saving" | "saved" | "error";
 
 interface UseAutosaveDraftProps {
-  trackId: string | null;
+  /** What is being edited (the open project); null = nothing to save. */
+  saveKey: string | null;
+  /** Writes the knobs and preset where they are kept between visits. */
+  save: (params: MasteringParameters, activePresetId: string | null) => Promise<void>;
   params: MasteringParameters;
   activePresetId: string | null;
   enabled?: boolean;
@@ -15,7 +17,8 @@ interface UseAutosaveDraftProps {
 }
 
 export function useAutosaveDraft({
-  trackId,
+  saveKey: trackId,
+  save,
   params,
   activePresetId,
   enabled = true,
@@ -27,12 +30,16 @@ export function useAutosaveDraft({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const idleTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastSerializedRef = useRef<string>("");
+  const saveRef = useRef(save);
+  useEffect(() => {
+    saveRef.current = save;
+  }, [save]);
 
   const forceSave = useCallback(async () => {
     if (!trackId || !enabled) return;
     try {
       setAutosaveStatus("saving");
-      await saveTrackDraft(trackId, params, activePresetId);
+      await saveRef.current(params, activePresetId);
       lastSerializedRef.current = JSON.stringify({ params, activePresetId });
       setAutosaveStatus("saved");
       setLastSavedAt(new Date());
@@ -85,7 +92,7 @@ export function useAutosaveDraft({
 
     timerRef.current = setTimeout(async () => {
       try {
-        await saveTrackDraft(trackId, params, activePresetId);
+        await saveRef.current(params, activePresetId);
         lastSerializedRef.current = currentSerialized;
         setAutosaveStatus("saved");
         setLastSavedAt(new Date());
