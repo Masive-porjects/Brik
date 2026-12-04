@@ -5,13 +5,23 @@ session for the project's original asset without uploading the audio again:
 
 * ownership comes from the project row (the caller's token, RLS), so another
   user's project answers 404 exactly like one that does not exist;
-* the source is the newest ``kind='original'`` asset whose upload was
-  confirmed (``media_hash`` set by ``PATCH /projects/{id}/assets/{aid}``);
+* the source is the original asset named in the optional body
+  ``{"asset_id": ...}`` (an album's track), else the newest ``kind='original'``
+  asset; either way its upload must be confirmed (``media_hash`` set by
+  ``PATCH /projects/{id}/assets/{aid}``). An asset id that is not an original of
+  THIS project owned by the caller answers 404;
 * the session's ``original_r2_key`` IS that asset's key: the backend downloads
   the object once (:func:`ensure_original_local`) and every later rehydration
   reads the same object, so R2 never holds a second copy;
-* a live session for the same project, owner and original is reused;
-* the response carries ids only, never an R2 key.
+* a live session for the same project, owner and original is reused; one
+  still ``ANALYZING`` with no analysis running (the container restarted
+  mid-analysis) gets its analysis scheduled again;
+* the response carries the project and asset ids only: never the session id
+  (Bloque 3B: the Studio names projects and assets, not sessions) nor a key.
+
+:func:`resolve_project_session` is the reusable core and
+:func:`owned_project_session` the FastAPI dependency that project-scoped routes
+use to reach the caller's session from ``{project_id}`` and the Bearer token.
 
 Nothing here deletes R2 objects: the asset's object belongs to the project.
 """
@@ -50,26 +60,55 @@ _open_locks: dict[str, asyncio.Lock] = {}
 #: Background analyses, kept referenced until they finish.
 _background_tasks: set[asyncio.Future[Any]] = set()
 
+#: Session ids whose background analysis has not finished yet.
+_analyses_in_flight: set[str] = set()
+
 _NO_ORIGINAL_DETAIL = "El proyecto no tiene un audio original listo."
+_ASSET_NOT_FOUND_DETAIL = "Audio no encontrado."
+_PROJECT_NOT_FOUND_DETAIL = "Proyecto no encontrado."
 _ORIGINAL_UNAVAILABLE_DETAIL = "No se pudo recuperar el audio original del proyecto."
 _PERSIST_FAILED_DETAIL = "No se pudo guardar la sesión. Prueba de nuevo."
 
 
+class ProjectSessionIn(BaseModel):
+    """Optional body: which original of the project to open (album tracks)."""
+
+    asset_id: str | None = None
+
+
 class ProjectSessionOut(BaseModel):
-    """The DSP session of a project. Ids only: no storage key is exposed."""
+    """The DSP session of a project. Project and asset ids only: no session id, no key."""
 
     project_id: str
     asset_id: str
-    session_id: str
     status: str
     reused: bool
 
 
-def _confirmed_original(client: Any, project_id: str, user_id: str) -> dict[str, Any]:
-    """The newest original asset with a confirmed upload, or 409."""
+def _is_uuid(value: str) -> bool:
     try:
-        asset = _resolve_original_asset(client, project_id, user_id, None)
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _confirmed_original(
+    client: Any, project_id: str, user_id: str, asset_id: str | None = None
+) -> dict[str, Any]:
+    """The chosen (else the newest) original with a confirmed upload.
+
+    A chosen id that is not an original of this project owned by the caller is
+    404, the same answer whether it exists elsewhere or not at all. No original,
+    or one whose upload was never confirmed, is 409.
+    """
+    if asset_id is not None and not _is_uuid(asset_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _ASSET_NOT_FOUND_DETAIL)
+    try:
+        asset = _resolve_original_asset(client, project_id, user_id, asset_id)
     except ValueError as exc:
+        if asset_id is not None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _ASSET_NOT_FOUND_DETAIL) from exc
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL) from exc
     if not asset.get("r2_key") or not asset.get("media_hash"):
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
@@ -106,7 +145,6 @@ def _out(session: SessionData, *, reused: bool) -> ProjectSessionOut:
     return ProjectSessionOut(
         project_id=str(session.project_id),
         asset_id=str(session.project_asset_id),
-        session_id=session.session_id,
         status=session.status.value,
         reused=reused,
     )
@@ -160,29 +198,46 @@ def _finish_analysis(session: SessionData, token: session_fencing.FenceToken) ->
 
 def _schedule_analysis(session: SessionData) -> None:
     token = session_fencing.snapshot(session)
+    session_id = session.session_id
+    _analyses_in_flight.add(session_id)
     task = asyncio.get_running_loop().run_in_executor(None, _finish_analysis, session, token)
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
+    task.add_done_callback(lambda _task: _analyses_in_flight.discard(session_id))
 
 
-@router.post("/{project_id}/session", response_model=ProjectSessionOut)
-async def open_project_session(
-    project_id: str,
-    response: Response,
-    ctx: Annotated[UserContext, Depends(get_user_context)],
-) -> ProjectSessionOut:
-    """Open (201) or reuse (200) the DSP session of a project the caller owns."""
-    client = _client_for(ctx)
+async def _resume_stalled_analysis(session: SessionData) -> None:
+    """Analyze again a reused session left ``ANALYZING`` with nothing running.
+
+    In-flight analyses live in memory only, so after a container restart a
+    session restored from the store would wait forever. Its local original may
+    be gone too: it comes back from the asset's own object first (502 if not).
+    """
+    if session.status != ProcessingStatus.ANALYZING:
+        return
+    if session.session_id in _analyses_in_flight:
+        return
+    if not await asyncio.to_thread(ensure_original_local, session):
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, _ORIGINAL_UNAVAILABLE_DETAIL)
+    _schedule_analysis(session)
+
+
+async def _resolve(
+    client: Any, ctx: UserContext, project_id: str, asset_id: str | None
+) -> tuple[SessionData, bool]:
+    """The caller's session on the project's original, and whether it was reused."""
+    if not _is_uuid(project_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _PROJECT_NOT_FOUND_DETAIL)
     _get_owned_project(client, project_id, ctx.user_id)
-    asset = _confirmed_original(client, project_id, ctx.user_id)
+    asset = _confirmed_original(client, project_id, ctx.user_id, asset_id)
     key = str(asset["r2_key"])
 
     lock = _open_locks.setdefault(project_id, asyncio.Lock())
     async with lock:
         live = _live_session(project_id, ctx.user_id, key)
         if live is not None:
-            response.status_code = status.HTTP_200_OK
-            return _out(live, reused=True)
+            await _resume_stalled_analysis(live)
+            return live, True
 
         session = SessionData(
             session_id=str(uuid.uuid4()),
@@ -205,5 +260,44 @@ async def open_project_session(
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _PERSIST_FAILED_DETAIL)
 
         _schedule_analysis(session)
-        response.status_code = status.HTTP_201_CREATED
-        return _out(session, reused=False)
+        return session, False
+
+
+async def resolve_project_session(
+    client: Any, ctx: UserContext, project_id: str, asset_id: str | None = None
+) -> SessionData:
+    """Open or reuse the caller's DSP session on a project original.
+
+    ``asset_id`` picks the original (album tracks); ``None`` means the newest.
+    Raises 404 for a project or asset the caller does not own, 409 when there is
+    no confirmed original (or its key is not the minted one), 502 when R2 cannot
+    serve it and 503 when the session cannot be persisted.
+    """
+    session, _reused = await _resolve(client, ctx, project_id, asset_id)
+    return session
+
+
+async def owned_project_session(
+    project_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> SessionData:
+    """Dependency: the caller's session of ``{project_id}`` (Bearer), opened if needed.
+
+    Another user's project, or one that does not exist, is 404. The route never
+    takes a session id from the client.
+    """
+    return await resolve_project_session(_client_for(ctx), ctx, project_id)
+
+
+@router.post("/{project_id}/session", response_model=ProjectSessionOut)
+async def open_project_session(
+    project_id: str,
+    response: Response,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    body: ProjectSessionIn | None = None,
+) -> ProjectSessionOut:
+    """Open (201) or reuse (200) the DSP session of a project the caller owns."""
+    asset_id = body.asset_id if body is not None else None
+    session, reused = await _resolve(_client_for(ctx), ctx, project_id, asset_id)
+    response.status_code = status.HTTP_200_OK if reused else status.HTTP_201_CREATED
+    return _out(session, reused=reused)
