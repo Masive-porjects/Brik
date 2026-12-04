@@ -94,3 +94,8 @@ apps/audiomind/.rag/
 
 # Vercel CLI link (project/org ids)
 .vercel/
+
+# Local agent outputs, wrangler state and Supabase CLI link state (never committed)
+Claude outputs/
+apps/orchestrator/.wrangler/
+supabase/.temp/
