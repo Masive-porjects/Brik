@@ -25,6 +25,7 @@ import {
 import { PRESET_INFO } from "@/core/presets";
 import { useTranslation } from "@/i18n/useTranslation";
 import { useTrackHistory } from "../hooks/useTrackHistory";
+import ProjectList from "@/features/projects/components/ProjectList";
 import Pagination from "@/presentation/components/ui/Pagination";
 import type { Track, TrackFilterStatus } from "@/features/tracks";
 
@@ -35,6 +36,10 @@ interface LibraryViewProps {
   onNewUpload: () => void;
   currentTrackId?: string | null;
   onTracksCountChange?: (count: number) => void;
+  /** Signed-in library by projects (Bloque 3B S4): opens a project. With it,
+   *  the older tracks below are listed read-only. */
+  onOpenProject?: (projectId: string) => void;
+  currentProjectId?: string | null;
 }
 
 function formatDuration(seconds: number | null): string {
@@ -70,7 +75,10 @@ export default function LibraryView({
   onNewUpload,
   currentTrackId,
   onTracksCountChange,
+  onOpenProject,
+  currentProjectId,
 }: LibraryViewProps) {
+  const legacyReadOnly = Boolean(onOpenProject);
   const { t } = useTranslation();
   const {
     tracks,
@@ -259,6 +267,14 @@ export default function LibraryView({
 
           {/* Body / Tracks List */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 min-h-[300px]">
+            {onOpenProject && (
+              <>
+                <ProjectList onOpen={onOpenProject} currentProjectId={currentProjectId} />
+                <h3 className="pt-3 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  {t("library.legacyTitle", "Historial anterior (solo lectura)")}
+                </h3>
+              </>
+            )}
             {isLoading ? (
               <div className="space-y-3">
                 {[1, 2, 3].map((n) => (
@@ -487,15 +503,17 @@ export default function LibraryView({
                           </button>
                         )}
 
-                        {/* Delete Button */}
-                        <button
-                          type="button"
-                          onClick={() => setTrackToDelete(track)}
-                          title={t("common.delete", "Eliminar")}
-                          className="size-8 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/20 transition-all cursor-pointer"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {/* Delete Button: older tracks are read-only next to projects. */}
+                        {!legacyReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => setTrackToDelete(track)}
+                            title={t("common.delete", "Eliminar")}
+                            className="size-8 rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/20 transition-all cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </div>
                     </div>
 

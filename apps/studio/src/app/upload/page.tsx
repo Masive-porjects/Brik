@@ -182,6 +182,9 @@ export default function UploadPage() {
           isOpen={libraryOpen}
           onClose={() => setLibraryOpen(false)}
           currentTrackId={workflow.currentTrack?.id}
+          onOpenProject={
+            user ? (projectId) => router.push(`/mezclas?project=${projectId}`) : undefined
+          }
           onSelectTrack={handleSelectTrackFromLibrary}
           onNewUpload={() => {
             setLibraryOpen(false);

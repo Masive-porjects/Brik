@@ -1,0 +1,213 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { FolderOpen, Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { listProjects, type ProjectOut } from "@/lib/api";
+import { deleteProject } from "@/adapters/api/projects";
+import { useTranslation } from "@/i18n/useTranslation";
+
+interface ProjectListProps {
+  /** Open a project in the Studio. */
+  onOpen: (projectId: string) => void;
+  /** The project open right now, highlighted. */
+  currentProjectId?: string | null;
+}
+
+function formatDate(value: string | null): string {
+  if (!value) return "";
+  try {
+    return new Date(value).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * The library by projects (Bloque 3B S4): a signed-in user's songs are
+ * projects. Opening one loads it in the Studio; deleting asks first, because
+ * the project leaves the list at once and is erased after a 30-day grace.
+ */
+export default function ProjectList({ onOpen, currentProjectId }: ProjectListProps) {
+  const { t } = useTranslation();
+  const [projects, setProjects] = useState<ProjectOut[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [toDelete, setToDelete] = useState<ProjectOut | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      setProjects(await listProjects());
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Loading starts after mount; the state updates arrive asynchronously.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+
+  const confirmDelete = async () => {
+    if (!toDelete) return;
+    setDeleting(true);
+    setDeleteFailed(false);
+    try {
+      await deleteProject(toDelete.id);
+      const gone = toDelete.id;
+      setProjects((current) => (current ?? []).filter((p) => p.id !== gone));
+      setToDelete(null);
+    } catch {
+      setDeleteFailed(true);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="library-projects-title" className="space-y-2">
+      <h3
+        id="library-projects-title"
+        className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]"
+      >
+        {t("library.projectsTitle", "Tus proyectos")}
+      </h3>
+
+      {projects === null && !failed ? (
+        <div className="h-14 rounded-2xl animate-pulse bg-[var(--surface-hover)] border border-[var(--border-subtle)]" />
+      ) : failed ? (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-3">
+          <p className="text-xs text-[var(--text-secondary)]">
+            {t("library.projectsLoadError", "No se pudieron cargar tus proyectos.")}
+          </p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="flex items-center gap-1.5 rounded-xl bg-[var(--surface-hover)] px-3 py-1.5 text-xs text-[var(--text-primary)] transition-all hover:bg-[var(--surface-active)]"
+          >
+            <RefreshCw size={13} />
+            <span>{t("common.retry", "Reintentar")}</span>
+          </button>
+        </div>
+      ) : projects && projects.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-[var(--border-subtle)] px-4 py-3 text-xs text-[var(--text-muted)]">
+          {t("library.noProjects", "Todavía no tienes proyectos. Sube un audio para crear el primero.")}
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {(projects ?? []).map((project) => {
+            const isCurrent = project.id === currentProjectId;
+            return (
+              <motion.li
+                key={project.id}
+                layout
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                className={`flex items-center gap-3 rounded-2xl border px-4 py-3 transition-colors ${
+                  isCurrent
+                    ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10"
+                    : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)]"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpen(project.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]">
+                    <FolderOpen size={15} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-[var(--text-primary)]">
+                      {project.name}
+                    </span>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      {formatDate(project.updatedAt ?? project.createdAt)}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteFailed(false);
+                    setToDelete(project);
+                  }}
+                  aria-label={t("library.deleteProject", "Eliminar proyecto")}
+                  title={t("library.deleteProject", "Eliminar proyecto")}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-active)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </motion.li>
+            );
+          })}
+        </ul>
+      )}
+
+      <AnimatePresence>
+        {toDelete && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-project-title"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 8 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 8 }}
+              className="w-full max-w-sm rounded-3xl border border-[var(--border-strong)] p-5 shadow-2xl backdrop-blur-2xl"
+              style={{ background: "var(--bg-glass-elevated)" }}
+            >
+              <h4 id="delete-project-title" className="text-base font-bold text-[var(--text-primary)]">
+                {t("library.deleteProjectTitle", "¿Eliminar este proyecto?")}
+              </h4>
+              <p className="mt-1 text-xs font-semibold text-[var(--text-primary)]">{toDelete.name}</p>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                {t(
+                  "library.deleteProjectBody",
+                  "Deja de aparecer en tu biblioteca ahora. Su audio, sus mezclas y sus masters se borran de forma definitiva en 30 días.",
+                )}
+              </p>
+              {deleteFailed && (
+                <p role="alert" className="mt-2 text-xs text-[var(--accent-warning)]">
+                  {t("library.deleteProjectError", "No se pudo eliminar el proyecto. Prueba de nuevo.")}
+                </p>
+              )}
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setToDelete(null)}
+                  disabled={deleting}
+                  className="rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] cursor-pointer"
+                >
+                  {t("common.cancel", "Cancelar")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void confirmDelete()}
+                  disabled={deleting}
+                  className="flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--text-on-accent,white)] transition-all hover:brightness-110 cursor-pointer"
+                >
+                  {deleting && <Loader2 size={13} className="animate-spin" />}
+                  {t("library.deleteProjectConfirm", "Eliminar")}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+}

@@ -782,7 +782,16 @@
     "truePeak": "True-Peak Ceiling",
     "exportFormat": "Format",
     "dspChain": "Modifications:",
-    "legacyReadOnly": "This song predates projects: you can listen to it and download it, but not edit it."
+    "legacyReadOnly": "This song predates projects: you can listen to it and download it, but not edit it.",
+    "projectsTitle": "Your projects",
+    "projectsLoadError": "Your projects could not be loaded.",
+    "noProjects": "You have no projects yet. Upload audio to create your first one.",
+    "deleteProject": "Delete project",
+    "deleteProjectTitle": "Delete this project?",
+    "deleteProjectBody": "It leaves your library now. Its audio, mixes and masters are permanently erased in 30 days.",
+    "deleteProjectError": "The project could not be deleted. Try again.",
+    "deleteProjectConfirm": "Delete",
+    "legacyTitle": "Earlier history (read-only)"
   },
   "resume": {
     "title": "Welcome back, {name}!",

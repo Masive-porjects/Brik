@@ -656,6 +656,15 @@ function MezclasContent() {
           isOpen={libraryOpen}
           onClose={() => setLibraryOpen(false)}
           currentTrackId={workflow.currentTrack?.id}
+          currentProjectId={workflow.session?.project_id ?? null}
+          onOpenProject={
+            user
+              ? (projectId) => {
+                  setLibraryOpen(false);
+                  void workflow.handleOpenProject(projectId);
+                }
+              : undefined
+          }
           onSelectTrack={(track) => {
             setLibraryOpen(false);
             window.open(`/mezclas?track=${track.id}`, "_blank");
