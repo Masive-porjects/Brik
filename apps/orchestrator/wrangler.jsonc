@@ -22,7 +22,9 @@
     "AUDIOMIND_MAX_FILE_SIZE_MB": "100",
     // 0 = janitor off: hasta que fencing esté validado en develop (D6).
     "AUDIOMIND_SESSION_TTL_MINUTES": "0",
-    "AUDIOMIND_DEBUG": "false"
+    "AUDIOMIND_DEBUG": "false",
+    // Only "production" may write to the production R2 bucket (storage.py).
+    "AUDIOMIND_ENVIRONMENT": "production"
   },
   "containers": [
     {
@@ -63,7 +65,8 @@
         "AUDIOMIND_SESSION_TTL_MINUTES": "0",
         "AUDIOMIND_DEBUG": "false",
         "AUDIOMIND_SESSION_STORE_BACKEND": "supabase",
-        "AUDIOMIND_R2_BUCKET": "brikmaster-develop"
+        "AUDIOMIND_R2_BUCKET": "brikmaster-develop",
+        "AUDIOMIND_ENVIRONMENT": "develop"
       },
       "containers": [
         {

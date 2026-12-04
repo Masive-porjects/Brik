@@ -78,3 +78,23 @@ crece hasta el siguiente reinicio del Container. Se reactiva cuando fencing est�
 Requisitos para habilitarlo en el futuro: gracia de 30 días, ledger durable en Supabase, lectura con service-role,
 y cualquier fuente incompleta = UNKNOWN. `r2_key` en los endpoints de proyectos se mantiene hasta el bloque 3.
 
+
+## D8 — RB-7 a nivel de jobs no se porta para el lanzamiento (Bloque 3A, 2026-12-04)
+
+**Decisión:** el lanzamiento corre con el fencing por sesión (`services/session_fencing.py`, en memoria) y un solo
+Container. RB-7/fencing durable es requisito antes de escalar a más de una instancia de Container.
+La migración 2 de RB-7 no se aplica.
+
+**Por qué:** con un solo Container, todos los jobs y el estado del fence viven en el mismo proceso; un reinicio los
+pierde juntos. Con varias instancias, el fence en memoria deja de ver a las demás y hace falta la autoridad durable de
+RB-7 (token en `dsp_jobs`, escrituras condicionales).
+
+## D9 — Solo producción escribe en el bucket de producción (Bloque 3A, 2026-12-04)
+
+**Decisión:** `AUDIOMIND_ENVIRONMENT` (default `development`) marca el entorno. Si el bucket configurado es
+`brikmaster-outputs` y el entorno no es `production`, el backend rechaza subidas, PUT prefirmados y borrados en R2
+(`storage.refuse_production_writes`, fallo cerrado); las lecturas siguen permitidas. El Worker de producción declara
+`AUDIOMIND_ENVIRONMENT=production` en `vars` de `wrangler.jsonc`; `env.develop` declara `develop`, y `container.ts`
+lo reenvía al Container.
+
+**Por qué:** el `.env` local apuntaba al bucket de producción, así que una máquina de desarrollo podía escribir en él.

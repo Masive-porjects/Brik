@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from audiomind.config import settings
+from audiomind.config import PRODUCTION_R2_BUCKET, settings
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +210,21 @@ def build_key(prefix: str, *parts: str) -> str:
     return "/".join(segment for segment in segments if segment)
 
 
+def refuse_production_writes() -> None:
+    """Fail closed when a non-production backend targets the production bucket.
+
+    Reads stay allowed; uploads, presigned PUTs and deletes call this first.
+    """
+    environment = (settings.environment or "").strip().lower()
+    if settings.r2_bucket == PRODUCTION_R2_BUCKET and environment != "production":
+        raise StorageError(
+            f"Refusing to write to the production bucket {PRODUCTION_R2_BUCKET!r} from "
+            f"environment {settings.environment or '<unset>'!r}. Point AUDIOMIND_R2_BUCKET "
+            "at a non-production bucket (e.g. brikmaster-develop); only the production "
+            "Worker sets AUDIOMIND_ENVIRONMENT=production."
+        )
+
+
 def upload_file(
     local_path: str,
     key: str,
@@ -221,6 +236,7 @@ def upload_file(
     response: a silently-truncated audio file that the client then tries to
     stream is a far worse failure than an explicit error at write time.
     """
+    refuse_production_writes()
     client = get_s3_client()
     try:
         client.upload_file(
@@ -288,6 +304,7 @@ def presigned_put_url(
     ``ContentType`` is part of the signature, so the browser must PUT with the
     exact same header it was presigned for or R2 rejects the request.
     """
+    refuse_production_writes()
     client = get_s3_client()
     try:
         url: str = client.generate_presigned_url(
@@ -333,6 +350,7 @@ def delete_file(key: str) -> DeleteResult:
     ``FAILED`` with ``error`` populated, because the object may still exist.
     """
     try:
+        refuse_production_writes()
         client = get_s3_client()
         client.delete_object(Bucket=settings.r2_bucket, Key=key)
     except Exception as exc:

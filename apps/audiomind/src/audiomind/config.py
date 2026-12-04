@@ -20,6 +20,11 @@ _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 #: and a foreign project could be named after one of our deployment hostnames.
 #: The API authenticates with bearer tokens, not cookies, so a matching origin
 #: still cannot act as a user without stealing that user's token.
+# The production R2 bucket. Only a backend whose AUDIOMIND_ENVIRONMENT is
+# "production" may write to it (services/storage.py); every other environment
+# fails closed, so a developer .env can never write into production again.
+PRODUCTION_R2_BUCKET = "brikmaster-outputs"
+
 VERCEL_PROJECT_NAME = "wave-ia-studio"
 VERCEL_TEAM_SLUG = "waveiamusic-3974"
 
@@ -193,6 +198,10 @@ class Settings(BaseSettings):
             "R2_BUCKET_NAME",
         ),
     )
+    # Deployment environment (AUDIOMIND_ENVIRONMENT). Only "production" may
+    # write to PRODUCTION_R2_BUCKET; the production Worker sets it in
+    # wrangler.jsonc, env.develop sets "develop", local defaults here.
+    environment: str = "development"
     # Server secret for the opaque owner scope of R2 keys (Bloque 2 U2): the
     # first key segment is HMAC-SHA256(owner_id) under this secret, so keys
     # never carry a user id in clear. ENV-ONLY, at least 32 characters. When R2

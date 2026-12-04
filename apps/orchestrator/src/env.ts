@@ -34,4 +34,8 @@ export interface Env {
   // a canonical AUDIOMIND_* variable so the container does not fall back to
   // the image default when a deployment needs durable sessions.
   AUDIOMIND_SESSION_STORE_BACKEND?: string;
+
+  // Deployment environment; only "production" may write to the production
+  // R2 bucket (audiomind services/storage.py refuse_production_writes).
+  AUDIOMIND_ENVIRONMENT?: string;
 }

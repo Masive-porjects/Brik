@@ -27,6 +27,7 @@ const FORWARDED_ENV_KEYS = [
   "AUDIOMIND_SESSION_TTL_MINUTES",
   "AUDIOMIND_DEBUG",
   "AUDIOMIND_SESSION_STORE_BACKEND",
+  "AUDIOMIND_ENVIRONMENT",
 ] as const satisfies readonly (keyof Env)[];
 
 /**
