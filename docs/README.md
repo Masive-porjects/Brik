@@ -70,6 +70,11 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 ### 4. Guías Operativas (`docs/runbooks/`)
 - [`SETUP.md`](runbooks/SETUP.md): Puesta en marcha del entorno local (venv, bun, dependencias y pitfalls reales).
 - [`DOCKER.md`](runbooks/DOCKER.md): Ejecución del stack completo con Docker Compose.
+- [`B4_SUPABASE_DEVELOP.md`](runbooks/B4_SUPABASE_DEVELOP.md): Bloque 4: crear el proyecto Supabase develop separado (esquema, RLS, Auth, Storage).
+- [`B4_CLOUDFLARE_SECRETS.md`](runbooks/B4_CLOUDFLARE_SECRETS.md): Bloque 4: secretos del orchestrator por entorno y tokens R2 por bucket.
+- [`B4_FIRST_DEPLOY_DEVELOP.md`](runbooks/B4_FIRST_DEPLOY_DEVELOP.md): Bloque 4: primer `deploy:develop` y verificación de una sola instancia de Container.
+- [`B4_TWO_USER_PREVIEW_TEST.md`](runbooks/B4_TWO_USER_PREVIEW_TEST.md): Bloque 4: checklist de prueba con dos usuarios en un preview de Vercel.
+- [`B4_PRODUCTION_LAUNCH_CHECKLIST.md`](runbooks/B4_PRODUCTION_LAUNCH_CHECKLIST.md): Bloque 4: checklist de salida a producción.
 - Despliegue del backend (Cloudflare): [`apps/orchestrator/README.md`](../apps/orchestrator/README.md) y [`docs/recovery/decisions.md`](recovery/decisions.md).
 - Runbooks de Railway (obsoletos, solo referencia histórica): [`docs/archive/railway/`](archive/railway/).
 

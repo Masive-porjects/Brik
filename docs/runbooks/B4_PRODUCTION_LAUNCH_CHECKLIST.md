@@ -1,0 +1,51 @@
+# Runbook B4-5 — Checklist de salida a producción
+
+> Bloque 4 · checklist para el owner. Nada de esto se ejecuta sin su decisión. Producción: Worker
+> `waveai-orchestrator`, bucket `brikmaster-outputs`, Supabase `cugltenppujxjuesrqim`, Vercel Production.
+
+## Datos y respaldo
+
+- [ ] Plan de Supabase decidido: Free no tiene backups; Pro trae backups diarios (backlog B4).
+- [ ] Respaldo manual con `supabase db dump` (esquema y datos) justo antes de salir, guardado fuera del repo.
+- [ ] Proyecto Supabase develop separado (B4-1) para que nada de desarrollo toque producción.
+
+## Claves (rotación)
+
+- [ ] Rotar el token R2 que estuvo en `.env` locales con acceso a `brikmaster-outputs`; el nuevo token de producción
+      solo tiene acceso a ese bucket (B4-2).
+- [ ] `AUDIOMIND_OBJECT_KEY_SECRET` de producción creado (≥ 32 caracteres) y distinto del de develop.
+- [ ] Rotar la service role de Supabase si alguna vez estuvo en un `.env` compartido o en un log.
+- [ ] `GEMINI_API_KEY` de producción propia, con límites de gasto.
+- [ ] `npx wrangler secret list` muestra todos los nombres de `FORWARDED_ENV_KEYS`.
+
+## Configuración del Worker (`wrangler.jsonc`, nivel superior = producción)
+
+- [ ] `AUDIOMIND_ENVIRONMENT=production` (si falta, el backend rechaza escribir en su propio bucket: D9).
+- [ ] `AUDIOMIND_SESSION_TTL_MINUTES=0` (janitor apagado hasta validar fencing en develop: D6).
+- [ ] `AUDIOMIND_MAX_CONCURRENT_DSP=1` (los renders concurrentes comparten archivos locales; U3 lo mitiga, pero un
+      solo slot sigue siendo el modo validado).
+- [ ] `AUDIOMIND_PRERENDER_MODE=on_demand`.
+- [ ] Una sola instancia de Container (B4-3; recomendado `max_instances: 1`). D8: no escalar sin RB-7 durable.
+- [ ] Borrado de retención apagado (D7).
+
+## Vercel (Studio)
+
+- [ ] Versión de Node: el Studio declara `"node": ">=20.0.0"` y Node 20 está deprecado en Vercel desde el
+      2026-10-01 (los deploys que lo usan fallan). Fijar 24.x o 26.x en Project Settings → Node.js Version y
+      actualizar `engines` en `apps/studio/package.json`.
+- [ ] Variables de Production apuntan a Supabase de producción y al Worker de producción.
+- [ ] La ruta `app/api/tracks/[id]/download` (service role sin auth, sin uso) está eliminada o protegida (backlog
+      B3A U7).
+
+## Despliegue
+
+- [ ] Checks verdes en la rama que sale (backend, Studio, e2e).
+- [ ] `npm run deploy:prod` desde `apps/orchestrator` (pide confirmar el nombre `waveai-orchestrator`; D1).
+- [ ] Promoción en Vercel del deploy verificado en preview.
+
+## Verificación posterior
+
+- [ ] `/health` del Worker de producción = 200.
+- [ ] Una subida real deja objeto en `brikmaster-outputs` y fila en Supabase.
+- [ ] `npx wrangler tail` sin `Refusing to write to the production bucket` ni 502 de claves.
+- [ ] Prueba con dos usuarios (B4-4) repetida en producción con cuentas de prueba.
