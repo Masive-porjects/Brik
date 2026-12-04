@@ -48,7 +48,12 @@ se crearon a mano. Por eso las migraciones del repo solas no reproducen el esque
 
    `--yes` es obligatorio en modo agente para destinos alojados; sin él el CLI aborta sin cambiar nada.
 5. **No** copiar datos de usuarios reales. Si hacen falta datos de prueba, crearlos con un seed propio.
-6. **No** aplicar `supabase/pending-migrations/`: esas tres van con el deploy de producción.
+6. `supabase/pending-migrations/` en develop (decisión del owner, 2026-12-04): se aplicaron los dos triggers del
+   Bloque 3B, `20261204130000_audio_assets_r2_key_service_only.sql` (S2b) y
+   `20261204140100_projects_deleted_at_service_only.sql` (B5), tras el respaldo
+   `BrikMaster2027-preservation/supabase-backup-develop-2026-12-04_1520/`. Verificado: ambos triggers existen y
+   están habilitados. **No** se aplicó `20261204130200_profiles_select_own_or_admin.sql` (S3 paso 3). En
+   producción ninguna de las tres está aplicada: van con su deploy (runbook B4-5).
 
 ### ⚠️ Lo que un dump `--schema public` NO trae
 
