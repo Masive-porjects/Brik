@@ -609,24 +609,6 @@ export async function getMasterSignedUrl(
 }
 
 /**
- * Fetches all consolidated masters for a given track.
- */
-export async function fetchTrackMasters(trackId: string): Promise<MasterRecord[]> {
-  const supabase = createClient();
-  const { data, error } = await supabase
-    .from("masters")
-    .select("*")
-    .eq("track_id", trackId)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    throw new Error(`Error fetching track masters: ${error.message}`);
-  }
-
-  return (data || []) as MasterRecord[];
-}
-
-/**
  * Fetches the user's most recent track for resume prompt.
  */
 export async function fetchLatestUserTrack(userId: string): Promise<Track | null> {
@@ -711,25 +693,6 @@ export async function logTrackEvent(
   } catch (err) {
     console.warn(`[Audit Notice] Could not log event '${eventType}':`, err);
   }
-}
-
-/**
- * Fetches all audit events for a track in reverse chronological order.
- */
-export async function fetchTrackEvents(trackId: string): Promise<TrackEvent[]> {
-  const supabase = createClient();
-  const { data, error } = await supabase
-    .from("track_events")
-    .select("*")
-    .eq("track_id", trackId)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("Error fetching track events:", error);
-    return [];
-  }
-
-  return (data || []) as TrackEvent[];
 }
 
 
