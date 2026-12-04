@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, startTransition } from "react
 import {
   getProcessingProgress,
   ApiError,
+  type ProcessingProgress,
   type SessionIdentity,
 } from "@/lib/api";
 import { progressPct } from "@/lib/audioUtils";
@@ -25,9 +26,13 @@ export interface ProcessingFailure {
 
 interface UseProcessingProgressOptions {
   enabled: boolean;
+  /** Clave de lo que se procesa (sesión demo o proyecto); null = nada. */
   sessionId: string | null;
   /** Identidad con la que se consulta la sesión. Autenticada por defecto. */
   identity?: SessionIdentity;
+  /** Lectura del progreso; por defecto, el de la sesión `sessionId`. Un
+   *  proyecto lo lee de su estado (`/projects/{id}/dsp`). */
+  poll?: (() => Promise<ProcessingProgress>) | null;
   onComplete?: () => void;
   onError?: (failure: ProcessingFailure) => void;
 }
@@ -48,6 +53,7 @@ export function useProcessingProgress({
   enabled,
   sessionId,
   identity = "authenticated",
+  poll = null,
   onComplete,
   onError,
 }: UseProcessingProgressOptions) {
@@ -118,7 +124,7 @@ export function useProcessingProgress({
       }
       pollingRef.current = true;
       try {
-        const p = await getProcessingProgress(sessionId, identity);
+        const p = poll ? await poll() : await getProcessingProgress(sessionId, identity);
         failuresRef.current = 0;
         const pct = progressPct(p.progress * 100);
         progressRef.current = pct;
@@ -180,7 +186,7 @@ export function useProcessingProgress({
 
     // Start first tick
     intervalRef.current = setTimeout(tick, pollIntervalRef.current);
-  }, [sessionId, identity, clearTimers]);
+  }, [sessionId, identity, poll, clearTimers]);
 
   const resetProgress = useCallback(() => {
     clearTimers();

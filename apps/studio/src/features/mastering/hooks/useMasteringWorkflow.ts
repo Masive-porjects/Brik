@@ -1,20 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type SessionData,
   type MasteringParameters,
   type MixStatus,
   DEFAULT_PARAMS,
   uploadAudio,
-  processAudio,
-  downloadMastered,
   splitStems,
-  resetSession,
   getSession,
   ApiError,
   type SessionIdentity,
 } from "@/lib/api";
+import { chooseMaster, openProject, uploadOriginalToProject } from "@/adapters/api/projects";
+import {
+  studioBackend,
+  studioForSession,
+  type StudioBackend,
+} from "@/features/mastering/studioBackend";
 import { PLATFORM_DEFAULTS } from "@/components/DeliveryPanel";
 import { type StemSplitterState, createDefaultStemState } from "@/components/StemSplitter";
 import { genreToParams, getMixGate, hasCompletedMix } from "@/lib/audioUtils";
@@ -23,14 +26,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import {
   extractAudioMetadata,
-  uploadOriginalToR2,
-  createTrackRecord,
-  updateTrackStatus,
-  uploadMasterAudio,
-  createMasterRecord,
-  clearTrackDraft,
-  getOriginalSignedUrl,
-  logTrackEvent,
+  parseR2Key,
   type Track,
   type MasterRecord,
 } from "@/features/tracks";
@@ -52,10 +48,18 @@ export async function waitForAnalysis(
   timeoutMs: number,
   identity: SessionIdentity = "authenticated",
 ): Promise<SessionData | null> {
+  return pollForAnalysis(() => getSession(sessionId, identity), timeoutMs);
+}
+
+/** Polls `read` until the state carries the analysis (null on 404 or timeout). */
+export async function pollForAnalysis(
+  read: () => Promise<SessionData>,
+  timeoutMs: number,
+): Promise<SessionData | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const s = await getSession(sessionId, identity);
+      const s = await read();
       if (s.analysis) return s;
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) return null;
@@ -113,6 +117,21 @@ export function useMasteringWorkflow(
   const [params, setParams] = useState<MasteringParameters>(DEFAULT_PARAMS);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
 
+  /* The backend of what is open: a signed-in user's project (no session id
+     in the client) or a guest's demo session (Bloque 3B S3). */
+  const projectId = session?.project_id ?? null;
+  const demoSessionId = session?.session_id || null;
+  const sessionKey = projectId ?? demoSessionId;
+  const studio = useMemo<StudioBackend | null>(
+    () =>
+      projectId
+        ? studioBackend({ mode: "project", projectId })
+        : demoSessionId
+          ? studioBackend({ mode: "demo", sessionId: demoSessionId }, sessionIdentity)
+          : null,
+    [projectId, demoSessionId, sessionIdentity],
+  );
+
   // Non-destructive realtime autosave for drafts
   const { autosaveStatus, forceSave } = useAutosaveDraft({
     trackId: currentTrack?.id ?? null,
@@ -141,15 +160,14 @@ export function useMasteringWorkflow(
    *  when a run settles — the mix response itself is a WAV blob + header,
    *  never the session state. */
   const handleMixSettled = useCallback(async () => {
-    const current = session;
-    if (!current) return;
+    if (!studio) return;
     try {
-      setSession(await getSession(current.session_id, sessionIdentity));
+      setSession(await studio.read());
     } catch {
       // Backend best-effort: a lost refresh only means the tab keeps
       // rendering the mix it already has; the next poll corrects it.
     }
-  }, [session, sessionIdentity]);
+  }, [studio]);
 
   /* ── Mix gate (T4) ───────────────────────────────────────
      Gate NO-bloqueante hacia el master: nunca mezcló (`none`) o la
@@ -173,7 +191,7 @@ export function useMasteringWorkflow(
   } | null>(null);
   const mixGateAttempted =
     isMixGateBlocked &&
-    mixGateAttempt?.sessionId === session?.session_id &&
+    mixGateAttempt?.sessionId === sessionKey &&
     mixGateAttempt?.status === mixStatus;
 
   /** Aviso i18n del bloqueo (null = master libre). */
@@ -197,15 +215,16 @@ export function useMasteringWorkflow(
   /** Guarda el intento bloqueado. Se usa como guarda al inicio de todo
    *  trigger que masteriza (procesar con parámetros y aplicar preset). */
   const blockMasterRun = useCallback(() => {
-    if (!session) return;
-    setMixGateAttempt({ sessionId: session.session_id, status: mixStatus });
-  }, [session, mixStatus]);
+    if (!sessionKey) return;
+    setMixGateAttempt({ sessionId: sessionKey, status: mixStatus });
+  }, [sessionKey, mixStatus]);
 
   // Real progress polled from the backend for the ProcessingOverlay
   const { progress, completeProgress } = useProcessingProgress({
     enabled: processing,
-    sessionId: session?.session_id ?? null,
+    sessionId: sessionKey,
     identity: sessionIdentity,
+    poll: studio?.progress ?? null,
     onComplete: () => setProcessing(false),
     onError: (failure) => {
       setProcessing(false);
@@ -258,23 +277,17 @@ export function useMasteringWorkflow(
   // Persist session association across page reloads.
   // sessionStorage = disponible inmediatamente en este tab (no bloquea).
   // IndexedDB = persistencia entre recargas y pestañas (asíncrono, fire-and-forget).
+  // Only a guest's demo session is remembered here: a signed-in user's work
+  // is a project, found again from the URL (`?project=`) and the library.
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (session?.session_id) {
-      const trackId = currentTrack?.id || currentTrackIdRef.current;
-      if (trackId) {
-        const key = `waveai-track-session-${trackId}`;
-        sessionStorage.setItem(key, session.session_id);
-        void idbSetSession(key, session.session_id);
-      }
-      sessionStorage.setItem("waveai-active-session", session.session_id);
-      void idbSetSession("waveai-active-session", session.session_id);
-      if (!user) {
-        localStorage.setItem("waveai-session", session.session_id);
-        void idbSetSession("waveai-session", session.session_id);
-      }
+    if (typeof window === "undefined" || user || authLoading) return;
+    if (demoSessionId) {
+      sessionStorage.setItem("waveai-active-session", demoSessionId);
+      void idbSetSession("waveai-active-session", demoSessionId);
+      localStorage.setItem("waveai-session", demoSessionId);
+      void idbSetSession("waveai-session", demoSessionId);
     }
-  }, [session?.session_id, currentTrack?.id, user]);
+  }, [demoSessionId, user, authLoading]);
 
   // Restore saved session on mount for guest users or fallback active session.
   // Lectura asíncrona de IndexedDB con fallback inmediato a sessionStorage.
@@ -337,95 +350,50 @@ export function useMasteringWorkflow(
       setLoading(true);
       setUploadProgress(0);
       setError(null);
+      setCloudUploadError(null);
 
-      // 1. Subida directa a R2 + registro del track (no bloquea al motor de audio)
-      const cloudUploadPromise = (async () => {
-        if (!user) {
+      try {
+        // A signed-in user's audio becomes a project (original asset in R2,
+        // project session on the backend); a guest's stays a demo session.
+        let backend: StudioBackend;
+        if (user) {
+          setIsUploadingToCloud(true);
+          try {
+            const meta = await extractAudioMetadata(file).catch(() => undefined);
+            const { projectId: newProjectId, assetId } = await uploadOriginalToProject(file, {
+              meta,
+              onProgress: setUploadProgress,
+            });
+            await openProject(newProjectId, assetId);
+            backend = studioBackend({ mode: "project", projectId: newProjectId });
+          } finally {
+            setIsUploadingToCloud(false);
+          }
           currentTrackIdRef.current = null;
           setCurrentTrack(null);
-          return null;
-        }
-        setIsUploadingToCloud(true);
-        setCloudUploadError(null);
-        const previousTrackId = currentTrackIdRef.current;
-        const trackId = crypto.randomUUID();
-        try {
-          currentTrackIdRef.current = trackId;
-          const meta = await extractAudioMetadata(file);
-          // El original va a R2 (presign → PUT → PATCH) y `storage_path` guarda
-          // `r2:<r2_key>`; el nombre legible queda en `audio_assets`.
-          const { storagePath } = await uploadOriginalToR2(file, meta);
-          const savedTrack = await createTrackRecord(user.id, {
-            id: trackId,
-            title: file.name.replace(/\.[^/.]+$/, ""),
-            original_filename: file.name,
-            storage_path: storagePath,
-            file_size_bytes: file.size,
-            duration_seconds: meta.duration || null,
-            sample_rate: meta.sampleRate || null,
-            channels: meta.channels || null,
-            format: meta.format || null,
-            status: "analyzing",
-          });
-          setCurrentTrack(savedTrack);
-          // Log audit event
-          logTrackEvent(user.id, trackId, "uploaded", {
-            filename: file.name,
-            size_bytes: file.size,
-            duration: meta.duration,
-          });
-          return savedTrack;
-        } catch (storageErr) {
-          console.error("Cloud storage upload error:", storageErr);
-          // La fila nunca se persistió: evitamos que un id colgado reciba
-          // actualizaciones de estado que fallarían en silencio.
-          if (currentTrackIdRef.current === trackId) {
-            currentTrackIdRef.current = previousTrackId;
+          const first = await backend.read().catch(() => null);
+          if (first) {
+            setSession(first);
+            onSessionLoaded?.(first);
           }
-          setCloudUploadError(
-            t(
-              "errors.cloudUploadFailed",
-              "El track no se pudo guardar en tu biblioteca. La sesión de mastering sigue disponible, pero no aparecerá en Mis Canciones.",
-            ),
-          );
-          return null;
-        } finally {
-          setIsUploadingToCloud(false);
+        } else {
+          const result = await uploadAudio(file, setUploadProgress);
+          setSession(result);
+          onSessionLoaded?.(result);
+          backend = studioBackend({ mode: "demo", sessionId: result.session_id }, sessionIdentity);
         }
-      })();
-
-      // 2. Upload to AudioMind engine & process
-      try {
-        const result = await uploadAudio(file, setUploadProgress);
         setUploadBurst((n) => n + 1);
-        if (currentTrackIdRef.current && typeof window !== "undefined") {
-          const key = `waveai-track-session-${currentTrackIdRef.current}`;
-          sessionStorage.setItem(key, result.session_id);
-          void idbSetSession(key, result.session_id);
-        }
-        setSession(result);
-        onSessionLoaded?.(result);
         presetCacheRef.current.clear();
 
-        // Audio uploaded to engine successfully: transition from upload to processing phase
+        // Audio uploaded: transition from upload to processing phase
         setLoading(false);
         setProcessing(true);
 
-        // Await cloud storage completion in background
-        await cloudUploadPromise;
-
         await new Promise((r) => setTimeout(r, 400));
 
-        const analyzed = await waitForAnalysis(
-          result.session_id,
-          ANALYSIS_TIMEOUT_MS,
-          sessionIdentity,
-        );
+        const analyzed = await pollForAnalysis(() => backend.read(), ANALYSIS_TIMEOUT_MS);
         if (!analyzed?.analysis) {
           setProcessing(false);
-          if (currentTrackIdRef.current) {
-            updateTrackStatus(currentTrackIdRef.current, "error").catch(() => {});
-          }
           const timeoutMsg = t(
             "errors.analysisTimeout",
             "El análisis del audio tardó demasiado. Vuelve a subir el track.",
@@ -438,17 +406,6 @@ export function useMasteringWorkflow(
           return;
         }
         setSession(analyzed);
-
-        if (currentTrackIdRef.current) {
-          updateTrackStatus(currentTrackIdRef.current, "ready").catch(() => {});
-          if (user) {
-            logTrackEvent(user.id, currentTrackIdRef.current, "analyzed", {
-              detected_genre: analyzed.analysis.detected_genre,
-              confidence: analyzed.analysis.mastering_confidence,
-              is_already_mastered: analyzed.analysis.is_already_mastered,
-            });
-          }
-        }
 
         const genre = analyzed.analysis.detected_genre ?? null;
         const mapped = genreToParams(genre);
@@ -467,14 +424,8 @@ export function useMasteringWorkflow(
         setParams(mapped);
         completeProgress();
         setProcessing(false);
-        if (currentTrackIdRef.current) {
-          updateTrackStatus(currentTrackIdRef.current, "ready").catch(() => {});
-        }
         onSessionLoaded?.(analyzed);
       } catch (err) {
-        if (currentTrackIdRef.current) {
-          updateTrackStatus(currentTrackIdRef.current, "error").catch(() => {});
-        }
         let errMsg = t("errors.uploadFailed", "Error al subir el archivo");
         if (err instanceof ApiError && err.status === 413) {
           if (err.message.includes("AUDIO_TOO_LONG")) {
@@ -513,57 +464,13 @@ export function useMasteringWorkflow(
         setLoading(false);
         setProcessing(false);
       }
-
     },
     [completeProgress, onSessionLoaded, sessionIdentity, t, user],
   );
 
-
-
-  /* ── Auto-persist master to Supabase (best effort) ──────────
-     Cuando el motor entrega un master (mastered_path), lo sube a
-     Supabase y crea el registro en public.masters vinculado al
-     usuario actual, para que el track aparezca en "Mis Canciones"
-     sin que el usuario tenga que descargar o consolidar a mano.
-     Nunca bloquea la UI: falla en silencio con aviso en consola. */
-  const persistMasterToCloud = useCallback(
-    async (
-      track: Track,
-      sessionId: string,
-      presetName: string | null,
-      currentParams: MasteringParameters,
-    ) => {
-      if (!user) return;
-      try {
-        const blob = await downloadMastered(sessionId, "wav", presetName ?? undefined);
-        const { storagePath } = await uploadMasterAudio(user.id, track.id, blob, "wav");
-        await createMasterRecord(user.id, {
-          id: crypto.randomUUID(),
-          track_id: track.id,
-          storage_path: storagePath,
-          format: "wav",
-          file_size_bytes: blob.size,
-          preset_name: presetName ?? null,
-          parameters_applied: currentParams,
-        });
-        await updateTrackStatus(track.id, "completed");
-        void logTrackEvent(user.id, track.id, "master_consolidated", {
-          format: "wav",
-          storage_path: storagePath,
-          preset_name: presetName ?? null,
-          size_bytes: blob.size,
-          auto: true,
-        });
-      } catch (err) {
-        console.warn("Auto master cloud save failed:", err);
-      }
-    },
-    [user],
-  );
-
   /* ── Reprocess ─────────────────────────────────────── */
   const handleProcess = useCallback(async () => {
-    if (!session) return;
+    if (!session || !studio) return;
 
     // Gate de mezcla (T4): con una mezcla iniciada y NO entregada no se
     // masteriza. Se registra el intento (el aviso se acredita) y se
@@ -580,9 +487,6 @@ export function useMasteringWorkflow(
 
     setProcessing(true);
     setError(null);
-    if (currentTrackIdRef.current) {
-      updateTrackStatus(currentTrackIdRef.current, "mastering").catch(() => {});
-    }
     const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
 
     try {
@@ -592,32 +496,15 @@ export function useMasteringWorkflow(
       // parameters bit-exact against the SELECTED file (bypass unchanged).
       // The preset path (handlePresetSelect) keeps the smart default, which
       // resolves to the same file.
-      const result = await processAudio(
-        session.session_id,
-        params,
-        controller.signal,
-        activePresetId ?? undefined,
-        hasMix ? "mix" : "original",
-      );
+      const result = await studio.process(params, {
+        signal: controller.signal,
+        presetId: activePresetId ?? undefined,
+        source: hasMix ? "mix" : "original",
+      });
       completeProgress();
       await new Promise((r) => setTimeout(r, 600));
       setSession(result);
-      if (currentTrackIdRef.current && currentTrack) {
-        updateTrackStatus(currentTrackIdRef.current, "completed").catch(() => {});
-        if (user) {
-          logTrackEvent(user.id, currentTrackIdRef.current, "reprocessed", {
-            params,
-            preset_id: activePresetId,
-          });
-        }
-        if (result.mastered_path) {
-          void persistMasterToCloud(currentTrack, result.session_id, activePresetId ?? null, params);
-        }
-      }
     } catch (err) {
-      if (currentTrackIdRef.current) {
-        updateTrackStatus(currentTrackIdRef.current, "error").catch(() => {});
-      }
       if (err instanceof DOMException && err.name === "AbortError") {
         setError(
           t(
@@ -633,13 +520,13 @@ export function useMasteringWorkflow(
       setProcessing(false);
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [session, params, activePresetId, completeProgress, t, hasMix, isMixGateBlocked, blockMasterRun]);
+  }, [session, studio, params, activePresetId, completeProgress, t, hasMix, isMixGateBlocked, blockMasterRun]);
 
 
   /* ── Preset Select ─────────────────────────────────── */
   const handlePresetSelect = useCallback(
     async (presetParams: MasteringParameters, presetId?: string) => {
-      if (!session) return;
+      if (!session || !studio) return;
 
       // Mismo gate (T4) que `handleProcess`: aplicar un preset TAMBIÉN es una
       // corrida de master. Sin audio mezclado entregado, el backend resolvería
@@ -691,27 +578,16 @@ export function useMasteringWorkflow(
       const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
 
       try {
-        const result = await processAudio(
-          session.session_id,
-          merged,
-          controller.signal,
+        const result = await studio.process(merged, {
+          signal: controller.signal,
           presetId,
-        );
+        });
         completeProgress();
         if (presetId && params.processing_mode !== "transparent") {
           presetCacheRef.current.set(presetId, result);
         }
         await new Promise((r) => setTimeout(r, 600));
         setSession(result);
-        if (user && currentTrackIdRef.current && currentTrack) {
-          logTrackEvent(user.id, currentTrackIdRef.current, "preset_applied", {
-            preset_id: presetId,
-            params: merged,
-          });
-          if (result.mastered_path) {
-            void persistMasterToCloud(currentTrack, result.session_id, presetId ?? null, merged);
-          }
-        }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           setError(
@@ -729,14 +605,14 @@ export function useMasteringWorkflow(
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [session, params, completeProgress, t, isMixGateBlocked, blockMasterRun],
+    [session, studio, params, completeProgress, t, isMixGateBlocked, blockMasterRun],
   );
 
   /* ── Reset to Original ─────────────────────────────── */
   const handleReset = useCallback(async () => {
-    if (!session) return;
+    if (!studio) return;
     try {
-      const reset = await resetSession(session.session_id);
+      const reset = await studio.reset();
       // The backend's `reset_session_master` clears mastered_path and
       // preset_masters alongside mix_status, so the local session must
       // mirror all three: stale master pointers make isPresetCompleted()
@@ -757,7 +633,7 @@ export function useMasteringWorkflow(
     }
     setParams(DEFAULT_PARAMS);
     setActivePresetId(null);
-  }, [session]);
+  }, [studio]);
 
   /* ── Reset Workflow / Back to Upload ───────────────── */
   const handleBackToUpload = useCallback(() => {
@@ -784,13 +660,21 @@ export function useMasteringWorkflow(
   /* ── Stem split ────────────────────────────────────── */
   const handleStemSplit = useCallback(async () => {
     if (!session) throw new Error("No session");
+    if (!session.session_id) {
+      throw new Error(
+        t(
+          "errors.stemSplitUnavailable",
+          "La separación en stems todavía no está disponible en tus proyectos.",
+        ),
+      );
+    }
     return await splitStems(session.session_id);
-  }, [session]);
+  }, [session, t]);
 
   /* ── Download ──────────────────────────────────────── */
   const handleDownload = useCallback(
     async (format: "wav" | "mp3") => {
-      if (!session) return;
+      if (!session || !studio) return;
       if (!session.mastered_path) {
         setError(t("errors.noMasterAvailable", "No hay master disponible para descargar. Procesá el track primero."));
         return;
@@ -798,11 +682,7 @@ export function useMasteringWorkflow(
       setIsDownloading(true);
       setError(null);
       try {
-        const blob = await downloadMastered(
-          session.session_id,
-          format,
-          activePresetId ?? undefined,
-        );
+        const blob = await studio.download(format, activePresetId ?? undefined);
         if (!blob || blob.size === 0) {
           setError(t("errors.emptyMaster", "El master descargado está vacío. Probá de nuevo o reprocesá el track."));
           setIsDownloading(false);
@@ -811,7 +691,7 @@ export function useMasteringWorkflow(
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        const stem = session.original_path?.split("/").pop()?.replace(/\.[^/.]+$/, "") ?? "master";
+        const stem = (session.original_filename ?? "master").replace(/\.[^/.]+$/, "");
         const suffix = activePresetId ? `_${activePresetId}` : "_master";
         a.download = `${stem}${suffix}.${format}`;
         document.body.appendChild(a);
@@ -819,279 +699,96 @@ export function useMasteringWorkflow(
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        // Background consolidation into Supabase Masters if authenticated
-        if (user && currentTrack) {
-          logTrackEvent(user.id, currentTrack.id, "master_downloaded", { format });
-          uploadMasterAudio(user.id, currentTrack.id, blob, format)
-            .then(({ storagePath }) => {
-              logTrackEvent(user.id, currentTrack.id, "master_consolidated", {
-                format,
-                storage_path: storagePath,
-                preset_name: activePresetId ?? null,
-              });
-              return createMasterRecord(user.id, {
-                track_id: currentTrack.id,
-                storage_path: storagePath,
-                format,
-                file_size_bytes: blob.size,
-                preset_name: activePresetId ?? null,
-                parameters_applied: params,
-              });
-            })
-            .then(() => {
-              updateTrackStatus(currentTrack.id, "completed").catch(() => {});
-            })
-            .catch((storageErr) => {
-              console.warn("Background master cloud save notice:", storageErr);
-            });
-        }
         setIsDownloading(false);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Download failed");
         setIsDownloading(false);
       }
     },
-    [session, activePresetId, user, currentTrack, params],
+    [session, studio, activePresetId, t],
   );
 
-  /* ── Master Consolidation (Explicit) ────────────────── */
+  /* ── Keep the master in the project (Explicit) ──────── */
   const [isConsolidating, setIsConsolidating] = useState(false);
 
+  /**
+   * Keeps the active preset's master as the project's master (decision 3:
+   * only the chosen master is durable) and downloads it. Returns no record:
+   * the project's assets are the record.
+   */
   const handleConsolidateMaster = useCallback(
     async (options?: { name?: string; format?: "wav" | "mp3" }): Promise<MasterRecord | null> => {
-      if (!session || !user || !currentTrack) return null;
+      if (!session?.project_id || !studio) return null;
       const format = options?.format ?? "wav";
-      const masterName = options?.name?.trim() || `${currentTrack.title} - Master`;
+      if (!activePresetId) {
+        const msg = t(
+          "mastering.choosePresetToKeep",
+          "Elige un preset para guardar el master en tu proyecto.",
+        );
+        setError(msg);
+        throw new Error(msg);
+      }
       setIsConsolidating(true);
       setError(null);
       try {
-        const blob = await downloadMastered(
-          session.session_id,
-          format,
-          activePresetId ?? undefined,
-        );
-
-        const { storagePath } = await uploadMasterAudio(
-          user.id,
-          currentTrack.id,
-          blob,
-          format,
-        );
-
-        const masterRecord = await createMasterRecord(user.id, {
-          track_id: currentTrack.id,
-          name: masterName,
-          storage_path: storagePath,
-          format,
-          file_size_bytes: blob.size,
-          preset_name: activePresetId ?? null,
-          parameters_applied: params,
-        });
-
-        await clearTrackDraft(currentTrack.id, true);
-        setCurrentTrack((prev) =>
-          prev ? { ...prev, draft_parameters: null, status: "completed" } : null
-        );
-
-        logTrackEvent(user.id, currentTrack.id, "master_consolidated", {
-          name: masterName,
-          format,
-          preset_name: activePresetId ?? null,
-          storage_path: storagePath,
-          size_bytes: blob.size,
-        });
-
-        // Trigger local browser download as well
+        await chooseMaster(session.project_id, activePresetId, hasMix ? "mix" : "original");
+        const blob = await studio.download(format, activePresetId);
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        const stem = masterName.replace(/[^a-zA-Z0-9_\-\s]/g, "").trim().replace(/\s+/g, "_");
+        const base =
+          options?.name?.trim() ||
+          `${(session.original_filename ?? "master").replace(/\.[^/.]+$/, "")}_${activePresetId}`;
+        const stem = base.replace(/[^a-zA-Z0-9_\-\s]/g, "").trim().replace(/\s+/g, "_");
         a.download = `${stem}.${format}`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-
-        return masterRecord;
+        return null;
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Error al consolidar master";
-        console.error("[Mastering Consolidation Error]", rawMsg);
-        let userMsg = t(
+        console.error("[Mastering Consolidation Error]", err);
+        const userMsg = t(
           "mastering.consolidateError",
-          "No se pudo guardar la mezcla en la nube de Supabase. Revisa tu conexión o intenta nuevamente."
+          "No se pudo guardar el master en tu proyecto. Revisa tu conexión o intenta nuevamente.",
         );
-        if (rawMsg.toLowerCase().includes("row-level security") || rawMsg.toLowerCase().includes("rls")) {
-          userMsg = t(
-            "mastering.storagePermissionError",
-            "Permiso de almacenamiento restringido en Supabase. Se recomienda revisar las políticas RLS del bucket."
-          );
-        }
         setError(userMsg);
         throw new Error(userMsg);
       } finally {
         setIsConsolidating(false);
       }
     },
-    [session, user, currentTrack, activePresetId, params, t],
+    [session, studio, activePresetId, hasMix, t],
   );
 
-  /* ── Load Track from Library / History ─────────────── */
+  /* ── Open a project (URL `?project=`, library) ─────── */
   const [isLoadingTrackProject, setIsLoadingTrackProject] = useState(false);
 
-  const handleLoadTrackProject = useCallback(
-    async (track: Track) => {
+  const handleOpenProject = useCallback(
+    async (openProjectId: string, assetId?: string) => {
       abortRef.current?.abort();
       abortRef.current = null;
       setLoading(true);
       setIsLoadingTrackProject(true);
       setError(null);
-
       try {
-        currentTrackIdRef.current = track.id;
-        setCurrentTrack(track);
-
-        // 1. Restore draft parameters or active preset
-        const hasCustomDraft = Boolean(
-          track.draft_parameters && Object.keys(track.draft_parameters).length > 0
+        await openProject(openProjectId, assetId);
+        const backend = studioBackend({ mode: "project", projectId: openProjectId });
+        const state = await pollForAnalysis(() => backend.read(), ANALYSIS_TIMEOUT_MS);
+        if (!state) {
+          throw new Error(
+            t("errors.projectOpenFailed", "No se pudo abrir el proyecto. Prueba de nuevo."),
+          );
+        }
+        presetCacheRef.current.clear();
+        setSession(state);
+        onSessionLoaded?.(state);
+        const saved = state.parameters as Partial<MasteringParameters> | undefined;
+        setParams(
+          saved && Object.keys(saved).length > 0
+            ? ({ ...DEFAULT_PARAMS, ...saved } as MasteringParameters)
+            : genreToParams(state.analysis?.detected_genre ?? null),
         );
-        const restoredParams: MasteringParameters = hasCustomDraft
-          ? ({ ...DEFAULT_PARAMS, ...track.draft_parameters } as MasteringParameters)
-          : DEFAULT_PARAMS;
-        setParams(restoredParams);
-        setActivePresetId(track.active_preset ?? null);
-
-        // Check if an existing session in AudioMind is still alive and ready (prevents redundant DSP on reload)
-        const cachedSessionId =
-          typeof window !== "undefined"
-            ? sessionStorage.getItem(`waveai-track-session-${track.id}`) ||
-              (await idbGetSession<string>(`waveai-track-session-${track.id}`)) ||
-              localStorage.getItem(`waveai-track-session-${track.id}`)
-            : null;
-
-        if (cachedSessionId) {
-          try {
-            const existing = await getSession(cachedSessionId, sessionIdentity);
-            if (existing && existing.status === "completed" && existing.mastered_path) {
-              setSession(existing);
-              onSessionLoaded?.(existing);
-              setLoading(false);
-              setIsLoadingTrackProject(false);
-              return;
-            } else if (existing && existing.analysis) {
-              setSession(existing);
-              const targetParams: MasteringParameters = hasCustomDraft
-                ? restoredParams
-                : (existing.analysis?.detected_genre ? genreToParams(existing.analysis.detected_genre) : DEFAULT_PARAMS);
-              setParams(targetParams);
-              setLoading(false);
-              setIsLoadingTrackProject(false);
-              setProcessing(true);
-
-              const controller = new AbortController();
-              abortRef.current = controller;
-              const processed = await processAudio(
-                existing.session_id,
-                targetParams,
-                controller.signal,
-                track.active_preset ?? undefined,
-              );
-              completeProgress();
-              setSession(processed);
-              onSessionLoaded?.(processed);
-              return;
-            }
-          } catch (cachedErr) {
-            // An identity failure is not an expired cache: keep the pointers
-            // and surface the auth error, instead of re-uploading silently.
-            if (cachedErr instanceof ApiError && cachedErr.status === 401) {
-              throw cachedErr;
-            }
-            console.warn("[Project Restore] Cached audio engine session expired or unavailable:", cachedErr);
-            if (typeof window !== "undefined") {
-              sessionStorage.removeItem(`waveai-track-session-${track.id}`);
-              localStorage.removeItem(`waveai-track-session-${track.id}`);
-              void idbDelSession(`waveai-track-session-${track.id}`);
-            }
-          }
-        }
-
-        // 2. Get signed URL for original audio from Supabase
-        const signedUrl = await getOriginalSignedUrl(track.storage_path);
-        const res = await fetch(signedUrl);
-        if (!res.ok) throw new Error("No se pudo descargar el audio original del proyecto.");
-        const blob = await res.blob();
-        const file = new File([blob], track.original_filename || `${track.title}.wav`, {
-          type: blob.type || "audio/wav",
-        });
-
-        // 3. Upload to AudioMind engine
-        const sessionResult = await uploadAudio(file, setUploadProgress);
-        if (typeof window !== "undefined") {
-          sessionStorage.setItem(`waveai-track-session-${track.id}`, sessionResult.session_id);
-          void idbSetSession(`waveai-track-session-${track.id}`, sessionResult.session_id);
-        }
-        setSession(sessionResult);
-        onSessionLoaded?.(sessionResult);
-
-        setLoading(false);
-        setIsLoadingTrackProject(false);
-        setProcessing(true);
-
-        const analyzed = await waitForAnalysis(
-          sessionResult.session_id,
-          ANALYSIS_TIMEOUT_MS,
-          sessionIdentity,
-        );
-        if (!analyzed?.analysis) {
-          throw new Error("El análisis del audio tardó demasiado al restaurar el proyecto.");
-        }
-        setSession(analyzed);
-
-// 4. Decide: auto-resume ONLY a master interrupted mid-flight; never
-        //    auto-master on open. Opening a track restores its draft params
-        //    (or neutral defaults) and keeps the original as the preview
-        //    source until the user explicitly masters.
-        if (track.status === "mastering") {
-          const targetParams: MasteringParameters = track.draft_parameters
-            ? ({ ...DEFAULT_PARAMS, ...track.draft_parameters } as MasteringParameters)
-            : genreToParams(analyzed.analysis.detected_genre ?? null);
-          setParams(targetParams);
-
-          const controller = new AbortController();
-          abortRef.current = controller;
-          const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
-          try {
-            const processed = await processAudio(
-              analyzed.session_id,
-              targetParams,
-              controller.signal,
-              track.active_preset ?? undefined,
-            );
-            completeProgress();
-            setSession(processed);
-            onSessionLoaded?.(processed);
-            await updateTrackStatus(track.id, "completed");
-            if (user) {
-              logTrackEvent(user.id, track.id, "reprocessed", {
-                params: targetParams,
-                preset_id: track.active_preset ?? null,
-                resumed: true,
-              });
-            }
-          } catch (err) {
-            if (err instanceof DOMException && err.name === "AbortError") {
-              throw new Error(
-                t(
-                  "errors.processTimeout",
-                  "El procesamiento tardó demasiado y se canceló. Prueba de nuevo.",
-                ),
-              );
-            }
-            throw err;
-          } finally {
-            clearTimeout(watchdog);
-          }
-        }
       } catch (err) {
         const msg =
           err instanceof ApiError && err.status === 401
@@ -1099,21 +796,39 @@ export function useMasteringWorkflow(
                 "errors.authenticationRequired",
                 "Tu sesión de autenticación expiró o no se pudo recuperar. Inicia sesión nuevamente para continuar.",
               )
-            : err instanceof Error
-              ? err.message
-              : "Error al cargar proyecto";
+            : err instanceof ApiError
+              ? t("errors.projectOpenFailed", "No se pudo abrir el proyecto. Prueba de nuevo.")
+              : err instanceof Error
+                ? err.message
+                : t("errors.projectOpenFailed", "No se pudo abrir el proyecto. Prueba de nuevo.");
         setError(msg);
-        setErrorModal({
-          title: t("common.error", "Error"),
-          message: msg,
-        });
+        setErrorModal({ title: t("common.error", "Error"), message: msg });
       } finally {
         setLoading(false);
-        setProcessing(false);
         setIsLoadingTrackProject(false);
       }
     },
-    [completeProgress, onSessionLoaded, sessionIdentity, t, user],
+    [onSessionLoaded, t],
+  );
+
+  /** A library track opens its project; an older track (before projects) is listen-only. */
+  const handleLoadTrackProject = useCallback(
+    async (track: Track) => {
+      const ids = parseR2Key(track.storage_path);
+      if (!ids) {
+        const msg = t(
+          "library.legacyReadOnly",
+          "Esta canción es anterior a los proyectos: puedes escucharla y descargarla, pero no editarla.",
+        );
+        setError(msg);
+        setErrorModal({ title: t("common.error", "Error"), message: msg });
+        return;
+      }
+      currentTrackIdRef.current = track.id;
+      setCurrentTrack(track);
+      await handleOpenProject(ids.projectId, ids.assetId);
+    },
+    [handleOpenProject, t],
   );
 
   /* ── Over-master confirmations ─────────────────────── */
@@ -1121,6 +836,8 @@ export function useMasteringWorkflow(
     if (!overMasterWarning) return;
     const { analyzedSession, mappedParams } = overMasterWarning;
     setOverMasterWarning(null);
+    const backend = studioForSession(analyzedSession, sessionIdentity);
+    if (!backend) return;
 
     setProcessing(true);
     const controller = new AbortController();
@@ -1128,11 +845,7 @@ export function useMasteringWorkflow(
     const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
 
     try {
-      const processed = await processAudio(
-        analyzedSession.session_id,
-        mappedParams,
-        controller.signal,
-      );
+      const processed = await backend.process(mappedParams, { signal: controller.signal });
       completeProgress();
       await new Promise((r) => setTimeout(r, 300));
       setSession(processed);
@@ -1153,7 +866,7 @@ export function useMasteringWorkflow(
       setProcessing(false);
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [overMasterWarning, completeProgress, onSessionLoaded, t]);
+  }, [overMasterWarning, completeProgress, onSessionLoaded, sessionIdentity, t]);
 
   const handleOverMasterCancel = useCallback(() => {
     setOverMasterWarning(null);
@@ -1206,6 +919,8 @@ export function useMasteringWorkflow(
     handleDownload,
     handleConsolidateMaster,
     handleLoadTrackProject,
+    handleOpenProject,
+    studio,
     handleOverMasterConfirm,
     handleOverMasterCancel,
   };

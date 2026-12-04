@@ -55,6 +55,8 @@ function MezclasContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const trackIdParam = searchParams.get("track");
+  const projectParam = searchParams.get("project");
+  const assetParam = searchParams.get("asset");
   const modeParam = searchParams.get("mode");
   const isMobile = useIsMobile();
   const { t } = useTranslation();
@@ -158,6 +160,29 @@ function MezclasContent() {
     };
   }, [user, trackIdParam, trackIsLoaded, workflow]);
 
+  /* `?project=<id>&asset=<id>` opens a signed-in user's project (Bloque 3B,
+     ND9): the URL is how a project is found again, never a session id. */
+  const openedProjectRef = useRef<string | null>(null);
+  const openProjectFromUrl = workflow.handleOpenProject;
+  const openProjectId = workflow.session?.project_id ?? null;
+  useEffect(() => {
+    if (!user || !projectParam || openProjectId === projectParam) return;
+    const key = `${projectParam}:${assetParam ?? ""}`;
+    if (openedProjectRef.current === key) return;
+    openedProjectRef.current = key;
+    void openProjectFromUrl(projectParam, assetParam ?? undefined);
+  }, [user, projectParam, assetParam, openProjectId, openProjectFromUrl]);
+
+  // The open project is always in the URL, so a reload or a shared link finds it.
+  useEffect(() => {
+    if (!openProjectId || openProjectId === projectParam) return;
+    openedProjectRef.current = `${openProjectId}:`;
+    const params = new URLSearchParams();
+    params.set("project", openProjectId);
+    if (modeParam) params.set("mode", modeParam);
+    router.replace(`/mezclas?${params.toString()}`);
+  }, [openProjectId, projectParam, modeParam, router]);
+
   // If user visits /mezclas without an active session or track, send to /upload
   useEffect(() => {
     if (
@@ -165,11 +190,12 @@ function MezclasContent() {
       !workflow.loading &&
       !workflow.processing &&
       !workflow.isLoadingTrackProject &&
-      !trackIdParam
+      !trackIdParam &&
+      !projectParam
     ) {
       router.replace("/upload");
     }
-  }, [workflow.session, workflow.loading, workflow.processing, workflow.isLoadingTrackProject, trackIdParam, router]);
+  }, [workflow.session, workflow.loading, workflow.processing, workflow.isLoadingTrackProject, trackIdParam, projectParam, router]);
 
   // Right panel collapse state (manual mode analysis sidebar)
   const [rightPanelOpen, setRightPanelOpen] = useState(false);

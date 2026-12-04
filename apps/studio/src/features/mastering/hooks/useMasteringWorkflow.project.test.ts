@@ -1,0 +1,246 @@
+/**
+ * useMasteringWorkflow — a signed-in user masters a project (Bloque 3B S3b).
+ *
+ *  P1. Upload creates a project with its original, opens it and waits for the
+ *      analysis on /dsp; no demo upload, no track row, no session id.
+ *  P2. Mastering and presets go through the project routes (with the source).
+ *  P3. Opening a project from the URL reads its state; nothing is stored in
+ *      sessionStorage or IndexedDB.
+ *  P4. Keeping the master chooses it in the project and downloads it.
+ *  P5. A guest keeps the demo upload.
+ */
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/api", () => {
+  class ApiError extends Error {
+    status: number;
+    hasDetail: boolean;
+    constructor(message: string, status: number, hasDetail = true) {
+      super(message);
+      this.status = status;
+      this.hasDetail = hasDetail;
+    }
+  }
+  return {
+    ApiError,
+    DEFAULT_PARAMS: {},
+    getSession: vi.fn(),
+    getProcessingProgress: vi.fn(),
+    uploadAudio: vi.fn(),
+    processAudio: vi.fn(),
+    downloadMastered: vi.fn(),
+    splitStems: vi.fn(),
+    resetSession: vi.fn(),
+    renderReference: vi.fn(),
+    getAudioUrl: vi.fn(() => "demo-url"),
+    getMixAudioUrl: vi.fn(() => "demo-mix-url"),
+    getReferenceAudioUrl: vi.fn(() => "demo-ref-url"),
+  };
+});
+vi.mock("@/adapters/api/projects", () => ({
+  uploadOriginalToProject: vi.fn(),
+  openProject: vi.fn(),
+  getProjectDsp: vi.fn(),
+  processProject: vi.fn(),
+  resetProject: vi.fn(),
+  chooseMaster: vi.fn(),
+  downloadProjectMaster: vi.fn(),
+  renderProjectReference: vi.fn(),
+}));
+vi.mock("@/components/DeliveryPanel", () => ({ PLATFORM_DEFAULTS: {} }));
+vi.mock("@/components/StemSplitter", () => ({ createDefaultStemState: () => ({}) }));
+vi.mock("@/i18n/useTranslation", () => ({
+  useTranslation: () => ({ t: (_k: string, fallback?: string) => fallback ?? _k, locale: "es" }),
+}));
+vi.mock("@/features/auth/hooks/useAuth", () => ({ useAuth: () => mockUseAuth() }));
+vi.mock("@/features/tracks", () => ({
+  extractAudioMetadata: vi.fn(async () => ({ duration: 10, sampleRate: 44100, channels: 2, format: "wav" })),
+  uploadOriginalToR2: vi.fn(),
+  createTrackRecord: vi.fn(),
+  updateTrackStatus: vi.fn(async () => undefined),
+  uploadMasterAudio: vi.fn(),
+  createMasterRecord: vi.fn(),
+  clearTrackDraft: vi.fn(),
+  getOriginalSignedUrl: vi.fn(),
+  logTrackEvent: vi.fn(),
+}));
+vi.mock("./useAutosaveDraft", () => ({
+  useAutosaveDraft: () => ({ autosaveStatus: "idle", forceSave: vi.fn() }),
+}));
+vi.mock("@/lib/idbStore", () => ({
+  idbGetSession: vi.fn(async () => undefined),
+  idbSetSession: vi.fn(async () => undefined),
+  idbDelSession: vi.fn(async () => undefined),
+  idbMigrateFromLocalStorage: vi.fn(async () => undefined),
+}));
+
+const { mockUseAuth } = vi.hoisted(() => ({ mockUseAuth: vi.fn() }));
+
+import { processAudio, uploadAudio } from "@/lib/api";
+import * as projects from "@/adapters/api/projects";
+import * as tracks from "@/features/tracks";
+import { idbSetSession } from "@/lib/idbStore";
+import { useMasteringWorkflow } from "./useMasteringWorkflow";
+
+const PID = "p-1";
+const ANALYSIS = { detected_genre: "pop", is_already_mastered: false, mastering_confidence: 0.1 };
+
+function dsp(overrides: Record<string, unknown> = {}) {
+  return {
+    project_id: PID,
+    asset_id: "a-1",
+    status: "uploaded",
+    progress: 1,
+    error: null,
+    original_filename: "toma.wav",
+    reference_filename: null,
+    analysis: ANALYSIS,
+    verdict: null,
+    parameters: {},
+    master_result: null,
+    mastering_report: null,
+    validation: null,
+    reference_comparison: null,
+    preset_masters: {},
+    mix_status: "none",
+    mix_analysis: null,
+    change_report: null,
+    has_original: true,
+    has_master: false,
+    has_mix: false,
+    ...overrides,
+  };
+}
+
+const wav = () => new File([new Uint8Array([1, 2, 3])], "toma.wav", { type: "audio/wav" });
+
+describe("signed-in user: the workflow works on a project", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false });
+    vi.mocked(projects.uploadOriginalToProject).mockResolvedValue({ projectId: PID, assetId: "a-1" });
+    vi.mocked(projects.openProject).mockResolvedValue({
+      project_id: PID,
+      asset_id: "a-1",
+      status: "analyzing",
+      reused: false,
+    });
+    vi.mocked(projects.getProjectDsp)
+      .mockResolvedValueOnce(dsp({ status: "analyzing", analysis: null }) as never)
+      .mockResolvedValue(dsp() as never);
+  });
+  afterEach(() => cleanup());
+
+  it("P1: upload creates the project, opens it and waits for the analysis", async () => {
+    const { result } = renderHook(() => useMasteringWorkflow());
+
+    await act(async () => {
+      await result.current.handleFileSelected(wav());
+    });
+
+    expect(projects.uploadOriginalToProject).toHaveBeenCalledTimes(1);
+    expect(projects.openProject).toHaveBeenCalledWith(PID, "a-1");
+    expect(result.current.session?.project_id).toBe(PID);
+    expect(result.current.session?.session_id).toBe("");
+    expect(result.current.session?.analysis).toEqual(ANALYSIS);
+    expect(uploadAudio).not.toHaveBeenCalled();
+    expect(tracks.createTrackRecord).not.toHaveBeenCalled();
+    expect(tracks.uploadOriginalToR2).not.toHaveBeenCalled();
+  });
+
+  it("P2: mastering and presets go through the project routes", async () => {
+    vi.mocked(projects.processProject).mockResolvedValue(
+      dsp({ status: "completed", has_master: true }) as never,
+    );
+    const { result } = renderHook(() => useMasteringWorkflow());
+    await act(async () => {
+      await result.current.handleFileSelected(wav());
+    });
+
+    await act(async () => {
+      await result.current.handleProcess();
+    });
+    await act(async () => {
+      await result.current.handlePresetSelect({} as never, "fuego");
+    });
+
+    const calls = vi.mocked(projects.processProject).mock.calls;
+    expect(calls[0][0]).toBe(PID);
+    expect(calls[0][2]).toMatchObject({ source: "original" });
+    expect(calls[1][2]).toMatchObject({ presetId: "fuego" });
+    expect(processAudio).not.toHaveBeenCalled();
+    expect(result.current.session?.mastered_path).toBeTruthy();
+  });
+
+  it("P3: opening a project reads its state and stores no session pointer", async () => {
+    vi.mocked(projects.openProject).mockResolvedValue({
+      project_id: PID,
+      asset_id: "a-1",
+      status: "completed",
+      reused: true,
+    });
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(dsp({ has_master: true }) as never);
+    const { result } = renderHook(() => useMasteringWorkflow());
+
+    await act(async () => {
+      await result.current.handleOpenProject(PID, "a-1");
+    });
+
+    await waitFor(() => expect(result.current.session?.project_id).toBe(PID));
+    expect(projects.openProject).toHaveBeenCalledWith(PID, "a-1");
+    expect(sessionStorage.length).toBe(0);
+    expect(idbSetSession).not.toHaveBeenCalled();
+  });
+
+  it("P4: keeping the master chooses it in the project and downloads it", async () => {
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(
+      dsp({
+        status: "completed",
+        has_master: true,
+        preset_masters: {
+          fuego: { preset_id: "fuego", source: "original", status: "completed", progress: 1, error: null, created_at: null, master_result: null, validation: null },
+        },
+      }) as never,
+    );
+    vi.mocked(projects.chooseMaster).mockResolvedValue({ id: "m-1" });
+    vi.mocked(projects.downloadProjectMaster).mockResolvedValue(new Blob(["x"]));
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:x");
+    globalThis.URL.revokeObjectURL = vi.fn();
+    const { result } = renderHook(() => useMasteringWorkflow());
+    await act(async () => {
+      await result.current.handleOpenProject(PID);
+    });
+    act(() => result.current.setActivePresetId("fuego"));
+
+    await act(async () => {
+      await result.current.handleConsolidateMaster({ format: "wav" });
+    });
+
+    expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
+    expect(projects.downloadProjectMaster).toHaveBeenCalledWith(PID, "wav", "fuego");
+    expect(tracks.createMasterRecord).not.toHaveBeenCalled();
+    expect(tracks.uploadMasterAudio).not.toHaveBeenCalled();
+  });
+});
+
+describe("guest: the demo upload stays", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseAuth.mockReturnValue({ user: null, isLoading: false });
+  });
+  afterEach(() => cleanup());
+
+  it("P5: a guest uploads to a demo session and creates no project", async () => {
+    vi.mocked(uploadAudio).mockRejectedValue(new Error("stop here"));
+    const { result } = renderHook(() => useMasteringWorkflow());
+
+    await act(async () => {
+      await result.current.handleFileSelected(wav());
+    });
+
+    expect(uploadAudio).toHaveBeenCalledTimes(1);
+    expect(projects.uploadOriginalToProject).not.toHaveBeenCalled();
+  });
+});

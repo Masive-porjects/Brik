@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import LicenseGuard from "@/components/LicenseGuard";
 import MobileDrawer from "@/components/MobileDrawer";
 import { useTranslation } from "@/i18n";
@@ -18,7 +19,7 @@ import { fetchLatestUserTrack, type Track } from "@/features/tracks";
 
 export default function UploadPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const { t } = useTranslation();
   const workflow = useMastering();
 
@@ -86,6 +87,31 @@ export default function UploadPage() {
   return (
     <LicenseGuard>
       <main className="min-h-[100dvh] flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-y-auto font-sans relative selection:bg-[var(--accent-primary)] selection:text-white">
+        {!authLoading && !user && (
+          <div
+            role="note"
+            className="fixed top-4 left-1/2 z-40 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2 text-sm backdrop-blur-2xl"
+            style={{
+              background: "var(--bg-glass-elevated)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <span>
+              {t(
+                "upload.guestSaveRequiresAccount",
+                "Modo demo: nada se guarda. Crea una cuenta para guardar tus proyectos.",
+              )}
+            </span>
+            <Link
+              href="/register"
+              className="shrink-0 font-semibold transition-opacity hover:opacity-80"
+              style={{ color: "var(--accent-primary)" }}
+            >
+              {t("upload.guestCreateAccountCta", "Crear cuenta")}
+            </Link>
+          </div>
+        )}
         {workflow.cloudUploadError && (
           <div
             role="status"

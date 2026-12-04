@@ -252,7 +252,7 @@
     "consolidateSubtitle": "Export your definitive master to Supabase cloud",
     "consolidateSaving": "Saving to cloud...",
     "consolidateSuccess": "Final mix successfully uploaded to Supabase and downloaded!",
-    "consolidateError": "Could not save mix to Supabase cloud. Please check your connection or try again.",
+    "consolidateError": "The master could not be saved in your project. Check your connection or try again.",
     "consolidateAction": "Consolidate and Save",
     "retrySave": "Retry Save",
     "activePreset": "Active profile:",
@@ -371,7 +371,8 @@
       "youtube": "YouTube (-14 LUFS / -1.0 dBTP)",
       "tidal": "Tidal (-14 LUFS / -1.0 dBTP)",
       "custom": "Custom"
-    }
+    },
+    "choosePresetToKeep": "Choose a preset to save the master in your project."
   },
   "upload": {
     "heroPrefix": "Master Your",
@@ -392,7 +393,9 @@
     "changeTrack": "Drag a different track",
     "cloudUploading": "Saving to secure cloud storage...",
     "cloudStored": "Track saved to your library",
-    "or": "or"
+    "or": "or",
+    "guestSaveRequiresAccount": "Demo mode: nothing is saved. Create an account to save your projects.",
+    "guestCreateAccountCta": "Create account"
   },
   "splitter": {
     "title": "Stem",
@@ -736,7 +739,9 @@
     "engineUnreachable": "Could not reach the audio engine. Check your connection or try again later.",
     "cloudUploadFailed": "The track could not be saved to your library. The mastering session is still available, but it will not appear in My Songs.",
     "noMasterAvailable": "No master available to download. Process the track first.",
-    "emptyMaster": "The downloaded master is empty. Try again or reprocess the track."
+    "emptyMaster": "The downloaded master is empty. Try again or reprocess the track.",
+    "stemSplitUnavailable": "Stem separation is not available in your projects yet.",
+    "projectOpenFailed": "The project could not be opened. Please try again."
   },
   "theme": {
     "toggleDark": "Switch to dark theme",
@@ -777,7 +782,8 @@
     "loudnessTarget": "Loudness",
     "truePeak": "True-Peak Ceiling",
     "exportFormat": "Format",
-    "dspChain": "Modifications:"
+    "dspChain": "Modifications:",
+    "legacyReadOnly": "This song predates projects: you can listen to it and download it, but not edit it."
   },
   "resume": {
     "title": "Welcome back, {name}!",

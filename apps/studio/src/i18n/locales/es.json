@@ -252,7 +252,7 @@
     "consolidateSubtitle": "Exporta tu master definitivo a la nube de Supabase",
     "consolidateSaving": "Guardando en la nube...",
     "consolidateSuccess": "¡Mezcla final subida a Supabase y descargada con éxito!",
-    "consolidateError": "No se pudo guardar la mezcla en la nube de Supabase. Revisa tu conexión o intenta nuevamente.",
+    "consolidateError": "No se pudo guardar el master en tu proyecto. Revisa tu conexión o intenta nuevamente.",
     "consolidateAction": "Consolidar y Guardar",
     "retrySave": "Reintentar Guardado",
     "activePreset": "Perfil activo:",
@@ -371,7 +371,8 @@
       "youtube": "YouTube (-14 LUFS / -1.0 dBTP)",
       "tidal": "Tidal (-14 LUFS / -1.0 dBTP)",
       "custom": "Personalizado"
-    }
+    },
+    "choosePresetToKeep": "Elige un preset para guardar el master en tu proyecto."
   },
   "upload": {
     "heroPrefix": "Masteriza Tu",
@@ -392,7 +393,9 @@
     "changeTrack": "Arrastra un track diferente",
     "cloudUploading": "Guardando en almacenamiento seguro...",
     "cloudStored": "Track guardado en tu biblioteca",
-    "or": "o"
+    "or": "o",
+    "guestSaveRequiresAccount": "Modo demo: nada se guarda. Crea una cuenta para guardar tus proyectos.",
+    "guestCreateAccountCta": "Crear cuenta"
   },
   "splitter": {
     "title": "Stem",
@@ -736,7 +739,9 @@
     "engineUnreachable": "No se pudo conectar con el motor de audio. Verifica tu conexión o intenta más tarde.",
     "cloudUploadFailed": "El track no se pudo guardar en tu biblioteca. La sesión de mastering sigue disponible, pero no aparecerá en Mis Canciones.",
     "noMasterAvailable": "No hay master disponible para descargar. Procesa el track primero.",
-    "emptyMaster": "El master descargado está vacío. Prueba de nuevo o reprocesa el track."
+    "emptyMaster": "El master descargado está vacío. Prueba de nuevo o reprocesa el track.",
+    "stemSplitUnavailable": "La separación en stems todavía no está disponible en tus proyectos.",
+    "projectOpenFailed": "No se pudo abrir el proyecto. Prueba de nuevo."
   },
   "theme": {
     "toggleDark": "Cambiar a tema oscuro",
@@ -777,7 +782,8 @@
     "loudnessTarget": "Loudness",
     "truePeak": "Techo True-Peak",
     "exportFormat": "Formato",
-    "dspChain": "Modificaciones:"
+    "dspChain": "Modificaciones:",
+    "legacyReadOnly": "Esta canción es anterior a los proyectos: puedes escucharla y descargarla, pero no editarla."
   },
   "resume": {
     "title": "¡Hola, {name}!",
