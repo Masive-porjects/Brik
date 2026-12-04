@@ -53,6 +53,44 @@ class ProjectChatRequest(BaseModel):
     history: list[dict[str, Any]] | None = None
 
 
+_PRIVATE_KEYS = ("session_id", "stems_dir", "file_path", "local_path")
+
+
+def _without_session(node: Any, session_id: str | None) -> Any:
+    """``node`` without what a project client never sees, at any depth.
+
+    A job runs on the project's session, so its result can name the session
+    and the files on the container disk (an agent's tool log carries stem
+    paths). By project the client gets neither: entries named like the
+    session id or a path are dropped, and so is any text naming the session
+    (a disk path). A signed ``http(s)`` URL stays: its object key carries the
+    session id, as every signed medium of the project does.
+    """
+    if isinstance(node, dict):
+        return {
+            k: _without_session(v, session_id)
+            for k, v in node.items()
+            if not (isinstance(k, str) and (k in _PRIVATE_KEYS or k.endswith("_path")))
+            and not _names_session(v, session_id)
+        }
+    if isinstance(node, list):
+        return [
+            _without_session(item, session_id)
+            for item in node
+            if not _names_session(item, session_id)
+        ]
+    return node
+
+
+def _names_session(value: Any, session_id: str | None) -> bool:
+    return (
+        bool(session_id)
+        and isinstance(value, str)
+        and str(session_id) in value
+        and not value.startswith(("https://", "http://"))
+    )
+
+
 def _stamp(job_id: str, ctx: UserContext, project_id: str) -> None:
     """Tie the job to its project and owner (``dsp_jobs.meta``)."""
     get_job_store().update(job_id, meta={"user_id": ctx.user_id, "project_id": project_id})
@@ -154,14 +192,13 @@ def get_project_job(
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, _JOB_NOT_FOUND)
     view = public_view(record)
-    view.pop("session_id", None)
     if is_stale(record):
-        return {**view, "status": "error", "error": "The job was interrupted"}
-    if record.kind == "mix":
-        return {**view, **jobs_api._fresh_download(record)}
-    if record.kind in ("agent", "agent_analyze"):
-        return {**view, **jobs_api._fresh_agent_assets(record)}
-    return view
+        view = {**view, "status": "error", "error": "The job was interrupted"}
+    elif record.kind == "mix":
+        view = {**view, **jobs_api._fresh_download(record)}
+    elif record.kind in ("agent", "agent_analyze"):
+        view = {**view, **jobs_api._fresh_agent_assets(record)}
+    return dict(_without_session(view, record.session_id))
 
 
 @router.post("/{project_id}/agent/chat", response_model=ChatResponse)

@@ -293,6 +293,12 @@ def _session_references(session: SessionRef) -> Iterable[tuple[str, str]]:
         key = _key_value(getattr(session, field, None))
         if key is not None:
             yield (field, key)
+    # A project's stems (Bloque 3B S5); absent on sessions that predate them.
+    stems = _optional_mapping(getattr(session, "stem_r2_keys", None), "stem_r2_keys") or {}
+    for stem in sorted(stems):
+        stem_key = _key_value(stems[stem])
+        if stem_key is not None:
+            yield (f"stem_r2_keys.{stem}", stem_key)
     presets = _optional_mapping(session.preset_masters, "preset_masters")
     if presets is None:
         return

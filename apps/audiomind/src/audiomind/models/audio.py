@@ -946,6 +946,7 @@ SESSION_RESPONSE_EXCLUDE: dict[str, Any] = {
     "original_r2_key": True,
     "master_r2_key": True,
     "mix_r2_key": True,
+    "stem_r2_keys": True,
     "preset_masters": {"__all__": {"r2_key"}},
 }
 
@@ -1045,6 +1046,10 @@ class SessionData(BaseModel):
             "sobrevive al redeploy cuando el archivo local se pierde."
         ),
     )
+
+    # Stems of a project's original (Bloque 3B S5), by stem name: R2 keys in
+    # the owner's scope, signed on demand. Sessions persisted before keep {}.
+    stem_r2_keys: dict[str, str] = Field(default_factory=dict)
 
     # ── Chat Transcript (T4) ──────────────────────────────────────────────
     # Historial de conversación con Brik. Máximo 20 turnos (FIFO) para

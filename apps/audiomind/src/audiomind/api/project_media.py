@@ -44,13 +44,14 @@ from audiomind.api.projects import (
 from audiomind.api.upload import sessions
 from audiomind.models.audio import MasterSource, ProcessingStatus, SessionData
 from audiomind.processing.presets import PRESET_CHAINS
+from audiomind.processing.splitter import STEM_NAMES
 from audiomind.services import object_keys, session_fencing, storage
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
-MediaKind = Literal["original", "master", "mix", "reference"]
+MediaKind = Literal["original", "master", "mix", "reference", "stem"]
 
 #: Same charset as a preset segment of an object key (no path tricks).
 _PRESET_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,63}$"
@@ -155,7 +156,15 @@ async def _session_media_key(
     kind: MediaKind,
     preset_id: str | None,
     source: str,
+    stem: str | None = None,
 ) -> str:
+    if kind == "stem":
+        if stem not in STEM_NAMES:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Stem desconocido.")
+        stem_key = session.stem_r2_keys.get(stem)
+        if not stem_key:
+            raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
+        return stem_key
     if kind == "original":
         if not session.original_r2_key:
             raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
@@ -186,6 +195,7 @@ async def project_media(
     preset_id: Annotated[str | None, Query(pattern=_PRESET_PATTERN)] = None,
     source: MasterSource = "original",
     asset_id: str | None = None,
+    stem: str | None = None,
 ) -> MediaUrlOut:
     """Sign a short-lived R2 URL for one medium of a project the caller owns.
 
@@ -204,7 +214,7 @@ async def project_media(
     else:
         session = _open_session(project_id, ctx.user_id)
         key = await _session_media_key(
-            session, ctx.user_id, project_id, kind, preset_id, source
+            session, ctx.user_id, project_id, kind, preset_id, source, stem
         )
     # RLS lets a user write any key into their own rows, and a session may
     # point anywhere: only a key in the caller's own scope is ever signed.

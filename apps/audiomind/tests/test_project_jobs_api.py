@@ -148,3 +148,44 @@ def test_chat_by_project_uses_the_project_session(
     assert resp.status_code == 200, resp.text
     assert resp.json()["reply"] == "ok"
     assert seen == [session.session_id]
+
+
+def test_agent_result_names_no_session_and_no_local_path(
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+) -> None:
+    """An agent job's result (Bloque 3B S5): no session id, no disk path, at any depth."""
+    session = _open(db, r2)
+    sid = session.session_id
+    stems_dir = f"/app/outputs/{sid}/stems"
+    record = _jobs.create(
+        "agent",
+        session_id=sid,
+        meta={"user_id": session.owner_id, "project_id": PROJECT},
+    )
+    _jobs.update(
+        record.job_id,
+        status=JobStatus.COMPLETED,
+        result={
+            "session_id": sid,
+            "diagnosis": "ok",
+            "audio": {
+                "mix": {"local_path": f"/app/outputs/{sid}/mix.wav", "url": None},
+                "master": {"url": f"https://r2.test/{sid}/master.wav"},
+            },
+            "tools_executed": [
+                {
+                    "tool": "trigger_stem_separation",
+                    "payload": {"stems": {"vocals": f"{stems_dir}/vocals.wav"}, "stems_dir": stems_dir},
+                }
+            ],
+        },
+    )
+
+    resp = client.get(f"{BASE}/jobs/{record.job_id}", headers=_auth("tok_a"))
+
+    assert resp.status_code == 200, resp.text
+    assert "session_id" not in set(_walk_keys(resp.json()))
+    assert f"/app/outputs/{sid}" not in resp.text
+    assert "local_path" not in resp.text and "stems_dir" not in resp.text
+    assert resp.json()["result"]["diagnosis"] == "ok"
+    assert resp.json()["result"]["audio"]["master"]["url"] == f"https://r2.test/{sid}/master.wav"

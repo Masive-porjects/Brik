@@ -18,6 +18,7 @@ from audiomind.api.project_dsp import router as project_dsp_router
 from audiomind.api.project_jobs_api import router as project_jobs_api_router
 from audiomind.api.project_media import router as project_media_router
 from audiomind.api.project_sessions import router as project_sessions_router
+from audiomind.api.project_stems import router as project_stems_router
 from audiomind.api.projects import router as projects_router
 from audiomind.api.songstarter import router as songstarter_router
 from audiomind.api.splitter import router as splitter_router
@@ -98,6 +99,7 @@ app.include_router(project_dsp_router, prefix="/api")
 app.include_router(project_media_router, prefix="/api")
 app.include_router(project_jobs_api_router, prefix="/api")
 app.include_router(project_album_router, prefix="/api")
+app.include_router(project_stems_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 
 

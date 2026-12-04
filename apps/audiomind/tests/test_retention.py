@@ -724,3 +724,21 @@ def test_live_project_asset_has_no_grace_deadline():
 
     assert verdict.status is ReferenceStatus.REFERENCED
     assert verdict.grace_until is None
+
+
+def test_stem_referenced_by_session_stem_r2_keys():
+    """A project's stems (Bloque 3B S5) are pointers of their session."""
+    verdict = _evaluate(
+        sessions=_sessions(SessionData(session_id="s1", stem_r2_keys={"vocals": _KEY}))
+    )
+
+    assert verdict.status is ReferenceStatus.REFERENCED
+    assert _locators(verdict) == ((ReferenceSource.SESSIONS, "stem_r2_keys.vocals"),)
+
+
+def test_session_keys_include_stems():
+    from audiomind.services.r2_ledger import session_keys
+
+    session = SessionData(session_id="s1", mix_r2_key="m", stem_r2_keys={"bass": "b", "vocals": "v"})
+
+    assert session_keys(session) == {"m", "b", "v"}

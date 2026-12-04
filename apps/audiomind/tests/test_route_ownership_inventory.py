@@ -118,6 +118,8 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/agent/chat": _PROJECT_JOBS,
     "POST /api/projects/{project_id}/album/negotiate": "tests/test_project_album.py",
     "POST /api/projects/{project_id}/album/process": "tests/test_project_album.py",
+    "POST /api/projects/{project_id}/split": "tests/test_project_stems.py",
+    "GET /api/projects/{project_id}/stems": "tests/test_project_stems.py",
     "POST /api/projects/{project_id}/dsp/process": _PROJECT_DSP,
     "POST /api/projects/{project_id}/dsp/reset": _PROJECT_DSP,
     "POST /api/projects/{project_id}/dsp/reference/{preset_id}": _PROJECT_DSP,

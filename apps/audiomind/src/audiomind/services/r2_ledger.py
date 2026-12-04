@@ -142,6 +142,10 @@ def session_keys(session: Any) -> set[str]:
         value = getattr(entry, "r2_key", None)
         if isinstance(value, str) and value:
             keys.add(value)
+    stems = getattr(session, "stem_r2_keys", None) or {}
+    for value in stems.values():
+        if isinstance(value, str) and value:
+            keys.add(value)
     return keys
 
 
