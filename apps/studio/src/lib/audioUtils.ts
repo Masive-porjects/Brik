@@ -162,10 +162,6 @@ export function clampProgress(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-export function percentString(value: number): string {
-  return `${clampProgress(value)}%`;
-}
-
 /* ── Progress percentage with rounding ─────────────────── */
 
 export function progressPct(value: number): number {

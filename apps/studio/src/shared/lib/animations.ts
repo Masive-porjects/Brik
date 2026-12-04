@@ -40,17 +40,3 @@ export const transitions = {
   // Fast UI feedback (buttons, chips)
   uiFast: { duration: 0.15, ease: easings.power2Out },
 } as const;
-
-/** Helper to add will-change for GPU acceleration */
-export const gpuAccelerate = {
-  style: {
-    willChange: "transform, opacity",
-  },
-} as const;
-
-/** Reduced motion guard - respects prefers-reduced-motion */
-export const reducedMotionGuard = {
-  initial: false,
-  animate: false,
-  transition: { duration: 0 },
-} as const;
