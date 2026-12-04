@@ -52,6 +52,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from audiomind.api.auth import UserContext, get_user_context
+from audiomind.config import settings
 from audiomind.models.project_document import ProjectDocument, default_document
 from audiomind.services import object_keys, storage, supabase_client
 from audiomind.services.compile_project import (
@@ -121,6 +122,28 @@ def _client_for(ctx: UserContext) -> Any:
                 "Supabase no está configurado; no se puede guardar el "
                 "proyecto. Configurá AUDIOMIND_SUPABASE_URL y la service key."
             ),
+        )
+    return client
+
+
+def _key_writer() -> Any:
+    """Service-role client: the only writer of ``audio_assets.r2_key`` (Bloque 3B S2b).
+
+    The ``authenticated`` role loses the column privilege on ``r2_key``, so a
+    row that carries a key is written here, after the caller's own token has
+    proved ownership of the project through RLS. Without a service-role key
+    there is no way to register the asset: 503, nothing written.
+    """
+    if not settings.supabase_service_role_key.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se puede registrar el archivo ahora. Prueba de nuevo más tarde.",
+        )
+    client = supabase_client.get_supabase_client()
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No se puede registrar el archivo ahora. Prueba de nuevo más tarde.",
         )
     return client
 
@@ -509,7 +532,9 @@ async def presign_asset(
         "r2_key": r2_key,
         "original_filename": payload.original_filename,
     }
-    resp = client.table("audio_assets").insert(row).execute()
+    # Ownership was proved above with the caller's token; the row (with its
+    # key) is written by the service role only (Bloque 3B S2b).
+    resp = _key_writer().table("audio_assets").insert(row).execute()
     if not _data(resp):
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

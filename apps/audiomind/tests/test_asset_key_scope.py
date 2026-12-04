@@ -139,3 +139,99 @@ class TestDownloadSignsOnlyOwnerScopedKeys:
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Archivo no encontrado."
         assert signed == [], "a key outside the owner's scope was signed"
+
+
+# ── Bloque 3B S2b: only the service role writes ``r2_key`` ─────────────────
+
+
+class _ColumnGrantClient:
+    """A token-scoped client under the S2b migration: ``r2_key`` is not writable.
+
+    Delegates everything to the shared fake, except that inserting or updating
+    an ``audio_assets`` row with ``r2_key`` fails the way PostgREST does when
+    the ``authenticated`` role lacks the column privilege.
+    """
+
+    def __init__(self, inner: _FakeClient) -> None:
+        self._inner = inner
+        self.auth = inner.auth
+
+    def table(self, name: str) -> Any:
+        table = self._inner.table(name)
+        if name != "audio_assets":
+            return table
+        for op in ("insert", "update", "upsert"):
+            original = getattr(table, op)
+
+            def _guarded(payload: Any, *a: Any, _orig: Any = original, **k: Any) -> Any:
+                if isinstance(payload, dict) and "r2_key" in payload:
+                    raise RuntimeError("permission denied for table audio_assets (r2_key)")
+                return _orig(payload, *a, **k)
+
+            setattr(table, op, _guarded)
+        return table
+
+
+class TestOnlyTheServiceRoleWritesTheKey:
+    @pytest.fixture
+    def column_grant(
+        self, db: _FakeClient, monkeypatch: pytest.MonkeyPatch
+    ) -> list[str | None]:
+        """Token clients lack the column privilege; the service client has it."""
+        import audiomind.api.projects as projects_mod
+        from audiomind.config import settings
+
+        tokens: list[str | None] = []
+
+        def _factory(token: str | None = None) -> Any:
+            tokens.append(token)
+            return _ColumnGrantClient(db) if token else db
+
+        monkeypatch.setattr(projects_mod.supabase_client, "get_supabase_client", _factory)
+        monkeypatch.setattr(settings, "supabase_service_role_key", "service-role-for-tests")
+        return tokens
+
+    def test_presign_registers_the_key_through_the_service_role(
+        self, db: _FakeClient, signed: list[str], column_grant: list[str | None]
+    ) -> None:
+        asset = _original("tok_a")
+
+        stored = next(r for r in db.tables["audio_assets"] if r["id"] == asset["asset_id"])
+        assert stored["r2_key"] == asset["r2_key"]
+        assert stored["user_id"] == "user-a"
+        assert None in column_grant, "the key was never written with the service role"
+
+    def test_presign_still_checks_ownership_with_the_callers_token(
+        self, db: _FakeClient, signed: list[str], column_grant: list[str | None]
+    ) -> None:
+        pid = client.post("/api/projects", json={"name": "P"}, headers=_auth("tok_a")).json()["id"]
+
+        resp = client.post(
+            f"/api/projects/{pid}/assets/presign",
+            json={"kind": "original", "original_filename": "x.wav", "content_type": "audio/wav"},
+            headers=_auth("tok_b"),
+        )
+
+        assert resp.status_code == 404
+        assert db.tables["audio_assets"] == []
+
+    def test_presign_without_a_service_role_key_writes_nothing(
+        self,
+        db: _FakeClient,
+        signed: list[str],
+        column_grant: list[str | None],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from audiomind.config import settings
+
+        monkeypatch.setattr(settings, "supabase_service_role_key", "")
+        pid = client.post("/api/projects", json={"name": "P"}, headers=_auth("tok_a")).json()["id"]
+
+        resp = client.post(
+            f"/api/projects/{pid}/assets/presign",
+            json={"kind": "original", "original_filename": "x.wav", "content_type": "audio/wav"},
+            headers=_auth("tok_a"),
+        )
+
+        assert resp.status_code == 503
+        assert db.tables["audio_assets"] == []

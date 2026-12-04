@@ -164,7 +164,13 @@ def test_does_not_touch_existing_tables() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    sorted(Path(__file__).resolve().parents[3].glob("supabase/migrations/*.sql")),
+    sorted(
+        [
+            *Path(__file__).resolve().parents[3].glob("supabase/migrations/*.sql"),
+            # Ready but not applied (Bloque 3B): same sanity net.
+            *Path(__file__).resolve().parents[3].glob("supabase/pending-migrations/*.sql"),
+        ]
+    ),
 )
 def test_every_migration_declares_a_table(path: Path) -> None:
     """Cheap sanity net so an accidentally empty migration file is caught.
@@ -184,6 +190,7 @@ def test_every_migration_declares_a_table(path: Path) -> None:
         # Policy and data migrations (Bloque 3A U4) are real statements too.
         "alter policy",
         "create policy",
+        "create trigger",
         "update public.",
     )
     assert any(statement in sql for statement in statements), (

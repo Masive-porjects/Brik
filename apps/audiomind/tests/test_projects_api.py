@@ -156,6 +156,9 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
         projects_mod.supabase_client, "get_supabase_client", lambda *_a, **_k: fake
     )
     monkeypatch.setattr(settings, "license_key", "")
+    # The presign writes the asset row with the service role (Bloque 3B S2b);
+    # never depend on a developer .env for it.
+    monkeypatch.setattr(settings, "supabase_service_role_key", "service-role-for-tests")
     return fake
 
 
