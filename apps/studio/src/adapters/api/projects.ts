@@ -336,6 +336,19 @@ export async function loadProjectMasterIntent(projectId: string): Promise<Projec
   };
 }
 
+/** Copy a saved beat ("Mis beats") into a project as its original. The beat
+ *  stays in "Mis beats"; the answer is the new asset (no storage key). */
+export async function attachBeatToProject(
+  projectId: string,
+  beatId: string,
+): Promise<{ id: string }> {
+  const res = await apiRequest(
+    projectUrl(projectId, "/assets/from-beat"),
+    jsonInit("POST", { beat_id: beatId }),
+  );
+  return res.json();
+}
+
 /** The stems of a project already in storage, playable by name. */
 export async function listProjectStems(projectId: string): Promise<{ stems: string[] }> {
   const res = await apiRequest(projectUrl(projectId, "/stems"));

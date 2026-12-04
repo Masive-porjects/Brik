@@ -39,6 +39,8 @@ interface MasteringCanvasProps {
   /** Gate de mezcla (T4): solo se renderiza en el tab de master y solo
    *  bloquea cuando hay una mezcla iniciada sin audio entregado. */
   mixGate?: MixGateState;
+  /** Signed-in only: open a project (a beat attached from "Mis beats"). */
+  onOpenProject?: (projectId: string, assetId?: string) => void;
 }
 
 export default function MasteringCanvas({
@@ -58,6 +60,7 @@ export default function MasteringCanvas({
   onNavigateTab,
   onMixSettled,
   mixGate,
+  onOpenProject,
 }: MasteringCanvasProps) {
   const { t } = useTranslation();
 
@@ -191,6 +194,7 @@ export default function MasteringCanvas({
         <div className="w-full">
           <SongStarter
             sessionId={session?.session_id ?? null}
+            onOpenProject={onOpenProject}
             disabled={processing}
           />
         </div>

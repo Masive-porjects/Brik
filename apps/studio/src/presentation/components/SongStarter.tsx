@@ -21,6 +21,8 @@ import {
 import { createBlobUrlCache } from "@/adapters/api/blobCache";
 import GrooveSequencer from "@/components/audio/GrooveSequencer";
 import { useTranslation } from "@/i18n";
+import Link from "next/link";
+import AttachBeatToProject from "@/features/projects/components/AttachBeatToProject";
 
 /* ── Constants ─────────────────────────────────────── */
 
@@ -174,9 +176,17 @@ function StemRow({
 interface SongStarterProps {
   sessionId: string | null;
   disabled?: boolean;
+  /** Signed-in only ("Mis beats", Bloque 3B S6): open the project a saved
+   *  beat was attached to. A guest has no project and no "Mis beats". */
+  onOpenProject?: (projectId: string, assetId?: string) => void;
 }
 
-export default function SongStarter({ sessionId: sessionIdProp, disabled }: SongStarterProps) {
+export default function SongStarter({
+  sessionId: sessionIdProp,
+  disabled,
+  onOpenProject,
+}: SongStarterProps) {
+  const signedIn = Boolean(onOpenProject);
   const { t } = useTranslation();
   const [params, setParams] = useState<BeatParams>(DEFAULT_BEAT_PARAMS);
   const [generating, setGenerating] = useState(false);
@@ -445,9 +455,11 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
   }, []);
 
   useEffect(() => {
+    // "Mis beats" belongs to an account: a guest has none to read.
+    if (!signedIn) return;
     const t = setTimeout(() => refreshBeats(), 0);
     return () => clearTimeout(t);
-  }, [refreshBeats]);
+  }, [refreshBeats, signedIn]);
 
   // Generate a beat
   const handleGenerate = useCallback(async () => {
@@ -718,7 +730,8 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
               <span className="text-[10px] text-[var(--text-muted)]">
                 {beat.bpm} BPM · {beat.scale} · {beat.root_note} · {beat.duration.toFixed(1)}s
               </span>
-              {/* Save button */}
+              {/* Save button: saving goes to "Mis beats", an account's collection. */}
+              {signedIn && (
               <button
                 onClick={handleSave}
                 disabled={disabled || saving || saved}
@@ -746,6 +759,7 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
                     ? t("songstarter.saved", "Guardado")
                     : t("songstarter.saveBeat", "Guardar")}
               </button>
+              )}
             </div>
           </div>
 
@@ -799,8 +813,9 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-            {t("songstarter.savedBeats", "Beats Guardados")}
+            {t("songstarter.myBeats", "Mis beats")}
           </h3>
+          {signedIn && (
           <button
             onClick={refreshBeats}
             disabled={loadingBeats}
@@ -808,9 +823,30 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
           >
             {loadingBeats ? t("common.loading", "Cargando...") : t("common.refresh", "Actualizar")}
           </button>
+          )}
         </div>
 
-        {savedBeats.length === 0 && !loadingBeats && (
+        {!signedIn && (
+          <div
+            className="rounded-xl p-4 text-center"
+            style={{ background: "var(--surface-hover)", border: "1px solid var(--border-subtle)" }}
+          >
+            <p className="text-xs text-[var(--text-muted)]">
+              {t(
+                "songstarter.myBeatsSignIn",
+                "Crea una cuenta para guardar tus beats en Mis beats y usarlos en tus proyectos.",
+              )}
+            </p>
+            <Link
+              href="/register"
+              className="mt-2 inline-block text-xs font-semibold text-[var(--accent-primary)] hover:underline"
+            >
+              {t("songstarter.myBeatsSignInCta", "Crear cuenta")}
+            </Link>
+          </div>
+        )}
+
+        {signedIn && savedBeats.length === 0 && !loadingBeats && (
           <div
             className="rounded-xl p-4 text-center"
             style={{ background: "var(--surface-hover)", border: "1px solid var(--border-subtle)" }}
@@ -880,6 +916,12 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
                 >
                   <Trash2 size={14} />
                 </button>
+              </div>
+              <div className="mt-2">
+                <AttachBeatToProject
+                  beat={{ id: saved.id, name: saved.name }}
+                  onAttached={(projectId, assetId) => onOpenProject?.(projectId, assetId)}
+                />
               </div>
             </div>
           ))}

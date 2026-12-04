@@ -444,6 +444,7 @@ function MezclasContent() {
                             stemState={workflow.stemState}
                             setStemState={workflow.setStemState}
                             onStemSplit={workflow.handleStemSplit}
+                            onOpenProject={user ? workflow.handleOpenProject : undefined}
                             masteringMode={masteringMode}
                             onNavigateTab={handleModuleClick}
                             onMixSettled={workflow.handleMixSettled}
@@ -564,6 +565,7 @@ function MezclasContent() {
                                 stemState={workflow.stemState}
                                 setStemState={workflow.setStemState}
                                 onStemSplit={workflow.handleStemSplit}
+                                onOpenProject={user ? workflow.handleOpenProject : undefined}
                                 masteringMode={masteringMode}
                                 onNavigateTab={handleModuleClick}
                                 onMixSettled={workflow.handleMixSettled}
@@ -643,6 +645,7 @@ function MezclasContent() {
               stemState={workflow.stemState}
               setStemState={workflow.setStemState}
               onStemSplit={workflow.handleStemSplit}
+              onOpenProject={user ? workflow.handleOpenProject : undefined}
               masteringMode={masteringMode}
               onNavigateTab={handleModuleClick}
               onMixSettled={workflow.handleMixSettled}

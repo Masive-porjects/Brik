@@ -657,7 +657,6 @@
     "stop": "Detener",
     "ready": "Listo",
     "playing": "Reproduciendo",
-    "savedBeats": "Beats Guardados",
     "noSavedBeats": "No hay beats guardados todavía. Genera y guarda uno arriba.",
     "generateBeat": "Generar Beat",
     "regenerate": "Regenerar Beat",
@@ -682,7 +681,15 @@
     },
     "load": "Cargar",
     "generatingBeat": "Generando beat...",
-    "startPrompt": "Ajusta los parámetros y presiona \"Generar Beat\" para empezar."
+    "startPrompt": "Ajusta los parámetros y presiona \"Generar Beat\" para empezar.",
+    "myBeats": "Mis beats",
+    "myBeatsSignIn": "Crea una cuenta para guardar tus beats en Mis beats y usarlos en tus proyectos.",
+    "myBeatsSignInCta": "Crear cuenta",
+    "attachToProject": "Adjuntar a proyecto",
+    "attachTarget": "Proyecto",
+    "attachNewProject": "Proyecto nuevo",
+    "attachError": "No se pudo adjuntar el beat. Prueba de nuevo.",
+    "attachConfirm": "Adjuntar y abrir"
   },
   "analysis": {
     "openAnalysis": "Abrir Análisis →",
