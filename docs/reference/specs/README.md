@@ -18,12 +18,12 @@ Este índice reúne la documentación de arquitectura que une las dos ideas del 
 
 | Doc | Contenido |
 |-----|-----------|
-| [01_vision_unificada.md](01_vision_unificada.md) | La visión: masterizar primero, tocar el resultado en vivo |
+| [01_vision_unificada.md](../../archive/specs/01_vision_unificada.md) (archivado) | La visión: masterizar primero, tocar el resultado en vivo |
 | [03_waveai_backend_mastering.md](03_waveai_backend_mastering.md) | Idea 2 — Capa de producción: backend de mastering (FastAPI) |
 | [04_waveai_sistema_diseno.md](04_waveai_sistema_diseno.md) | Idea 2 — Sistema de diseño del studio (Next.js) |
-| [05_live_engine_gestos_a_master.md](05_live_engine_gestos_a_master.md) | ⭐ El puente: Live Engine — master + FX en tiempo real con gestos |
-| [06_roadmap_unificado.md](06_roadmap_unificado.md) | Roadmap conjunto de ambas ideas |
-| [07_estrategia_equipo_5devs.md](07_estrategia_equipo_5devs.md) | ⭐ Estrategia para 5 devs: roles, contratos, SOLID, UX/UI, plan 7 días |
+| [05_live_engine_gestos_a_master.md](../../archive/specs/05_live_engine_gestos_a_master.md) (archivado) | ⭐ El puente: Live Engine — master + FX en tiempo real con gestos |
+| [06_roadmap_unificado.md](../../archive/specs/06_roadmap_unificado.md) (archivado) | Roadmap conjunto de ambas ideas |
+| [07_estrategia_equipo_5devs.md](../../archive/specs/07_estrategia_equipo_5devs.md) (archivado) | ⭐ Estrategia para 5 devs: roles, contratos, SOLID, UX/UI, plan 7 días |
 | [08_implementacion_llm.md](08_implementacion_llm.md) | ⭐ Prompt para LLM: crea el proyecto completo (fases, contratos, verificación) |
 
 ---

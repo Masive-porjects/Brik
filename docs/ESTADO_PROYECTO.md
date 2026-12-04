@@ -263,7 +263,7 @@ Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/a
 
 **Canónica** (`docs/reference/`, `docs/runbooks/`, `docs/manual/`, `docs/evidence/`): índice central `docs/README.md` (**stale — ver #P20**) · specs de implementación (`08_implementacion_llm.md` prompt exacto de implementación) · `COMPLIANCE_PHASE1.md` · `DSP_INDUSTRY_REVIEW.md` · `DESIGN` · SETUP/DOCKER/DEPLOY · `project_document_v1_spec.md`.
 
-**Histórica** (`docs/archive/`): integración, workplan, plan original. `05_live_engine_gestos_a_master.md` es **histórico** del engine removido; `INTEGRATION_REPORT.md` archivado.
+**Histórica** (`docs/archive/`): integración, workplan, plan original. `archive/specs/05_live_engine_gestos_a_master.md` es **histórico** del engine removido; `INTEGRATION_REPORT.md` archivado.
 
 **Local-only (excluida de git)**:
 
