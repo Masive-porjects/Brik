@@ -101,22 +101,3 @@ export async function processAlbum(
   }
   return res.json();
 }
-
-export async function downloadAlbumZip(albumId: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/album/${albumId}/download`, {
-    headers: { ...licenseHeaders() },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Album download failed" }));
-    throw new Error(err.detail || "Album download failed");
-  }
-  return res.blob();
-}
-
-export async function getAlbumReport(albumId: string): Promise<AlbumReport> {
-  const res = await fetch(`${API_BASE}/album/${albumId}/report`, {
-    headers: { ...licenseHeaders() },
-  });
-  if (!res.ok) throw new Error("Failed to fetch album report");
-  return res.json();
-}
