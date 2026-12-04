@@ -33,6 +33,7 @@ import threading
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from audiomind.analysis.analyzer import analyze_audio
@@ -43,9 +44,16 @@ from audiomind.processing.agentic_loop import (
     AgentState,
     Decision,
     DecisionRecord,
+    PublishGate,
     ToolResult,
 )
-from audiomind.services import demo_guard, object_keys, session_fencing, storage
+from audiomind.services import (
+    demo_guard,
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+)
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 from audiomind.services.narrative import build_narrative
 from audiomind.services.session_fencing import FenceToken
@@ -65,6 +73,36 @@ def _session_fence(session_id: str) -> FenceToken | None:
 
     session = sessions.get(session_id)
     return session_fencing.snapshot(session) if session is not None else None
+
+
+def _publish_gate(session_id: str, token: FenceToken | None) -> PublishGate:
+    """The loop's ``PublishGate`` for this job: the session fence of ``token``.
+
+    The callback (promote the agent's render, point the state at it) runs
+    inside ``session_fencing.hold`` only while the token may publish an entry:
+    a reset, a delete, or another owner behind the same id since the job was
+    submitted turns the render away. ``None`` is the unfenced legacy caller.
+    """
+
+    def gate(publish: Callable[[], None]) -> bool:
+        from audiomind.api.upload import sessions
+
+        with session_fencing.hold(token, sessions.get(session_id)) as fence:
+            if fence.entry:
+                publish()
+                return True
+        return False
+
+    return gate
+
+
+def _may_publish_entry(session_id: str, token: FenceToken | None) -> bool:
+    """Whether the job's fence still lets it publish an entry right now."""
+    if token is None:
+        return True
+    from audiomind.api.upload import sessions
+
+    return session_fencing.may_publish_entry(token, sessions.get(session_id))
 
 #: Progress while the loop runs. Not a guess at a percentage: the run is
 #: genuinely not finished, so it reports nothing accomplished.
@@ -433,9 +471,10 @@ def run_agent_job(
             decision=decision,
             transport=transport,
             on_stems_completed=publish_stems,
+            token=token,
         )
         _remember_treatment(state, token=token)
-        result = build_agent_result(state, _deliver(state))
+        result = build_agent_result(state, _deliver(state, token=token))
         result["change_report"] = _change_report_block(state, token=token)
         store.update(
             job_id,
@@ -464,6 +503,7 @@ def _execute(
     decision: Decision,
     transport: Any | None,
     on_stems_completed: Callable[[list[str]], None] | None = None,
+    token: FenceToken | None = None,
 ) -> AgentState:
     """Resolve the session's audio and run the loop on the gated DSP pool.
 
@@ -478,6 +518,9 @@ def _execute(
     Future (they may carry different prompts). Waiting on the Future is safe
     because a Starlette background task runs in its own threadpool, never in the
     (possibly single-worker) DSP pool.
+
+    ``token`` is the job's session fence: the loop publishes its mix only
+    through it (``_publish_gate``).
     """
     input_path = _original_path(session_id)
     captured: dict[str, AgentState] = {}
@@ -510,6 +553,7 @@ def _execute(
             reference_is_mastered=reference_is_mastered,
             initial_intent=initial_intent,
             on_stems_completed=on_stems_completed,
+            publish_gate=_publish_gate(session_id, token),
         )
 
     future = demo_guard.get_or_create_flight(session_id, f"job:{job_id}", _work)
@@ -691,7 +735,9 @@ def _remember_treatment(state: AgentState, *, token: FenceToken | None = None) -
         )
 
 
-def _deliver(state: AgentState) -> dict[str, dict[str, Any] | None]:
+def _deliver(
+    state: AgentState, *, token: FenceToken | None = None
+) -> dict[str, dict[str, Any] | None]:
     """Upload the agent's outputs to R2 and describe how to fetch them.
 
     Mirrors ``mix_jobs._deliver``: the LOCAL path never travels as the
@@ -702,11 +748,51 @@ def _deliver(state: AgentState) -> dict[str, dict[str, Any] | None]:
     metrics are this job's primary deliverable and are already computed, so
     failing the run over an unconfigured bucket would throw away minutes of DSP.
     The asset degrades to a local path explicitly labelled as ephemeral.
+
+    The mix is fenced (Bloque 3B, ``_deliver_mix``); ``token=None`` is the
+    unfenced legacy caller.
     """
     return {
-        "mix": _upload("mix", state.mix_path, state.session_id),
+        "mix": _deliver_mix(state, token),
         "master": _upload("master", state.master_path, state.session_id),
     }
+
+
+def _deliver_mix(
+    state: AgentState, token: FenceToken | None
+) -> dict[str, Any] | None:
+    """Upload the agent's mix only while the job's fence lets it publish.
+
+    A session reset, deleted or of another owner since the job was submitted
+    gets no mix asset: the run's mix files are removed instead of uploaded.
+    The upload runs outside the fence (it is network I/O), so the fence is
+    checked again after it; an object uploaded in that window is recorded in
+    the ledger as superseded (``stale_fence``) and not delivered.
+    """
+    if not _may_publish_entry(state.session_id, token):
+        logger.info(
+            "Session %s moved on: the agent mix was not delivered", state.session_id
+        )
+        agentic_loop.drop_agent_mix(state)
+        return None
+
+    asset = _upload("mix", state.mix_path, state.session_id)
+    if asset is None or _may_publish_entry(state.session_id, token):
+        return asset
+
+    logger.info(
+        "Session %s moved on during the upload: the agent mix was not delivered",
+        state.session_id,
+    )
+    if asset.get("r2_key"):
+        r2_ledger.record_superseded(
+            SimpleNamespace(session_id=state.session_id),
+            [asset["r2_key"]],
+            replaced_by=None,
+            reason="stale_fence",
+        )
+    agentic_loop.drop_agent_mix(state)
+    return None
 
 
 def _upload(

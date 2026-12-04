@@ -87,7 +87,7 @@ bloquea").
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -558,6 +558,7 @@ def build_mix(
     character_seed: int | None = None,
     progress_cb: Callable[[float, str], None] | None = None,
     output_path: str | Path | None = None,
+    version_paths: Mapping[str, str | Path] | None = None,
 ) -> dict[str, Any]:
     """Run the per-stem routing pipeline for a session.
 
@@ -710,6 +711,13 @@ def build_mix(
             session routes pass a unique temp file and rename it over the
             shared mix under their fence (Bloque 3A S3), so a stale mix never
             overwrites the published one.
+        version_paths: Where each ALTERNATIVE version WAV is written, by
+            version name (``vocal_up``, ``vocal_down``, ``instrumental``,
+            ``tv_mix``); the ``versions`` payload reports these paths. ``None``
+            (default) or a name left out keeps the shared
+            ``outputs/{session_id}_mix_{name}.wav``. The agent passes files
+            of its own so its run never writes the names every mix route
+            shares (Bloque 3B). Only where the bytes land changes.
 
     Returns:
         ``{
@@ -1235,8 +1243,11 @@ def build_mix(
                 version_bus, _ = _apply_bus_profile(
                     version_bus, target_sr, bpm_used, bus_profile
                 )
+            chosen_path = (version_paths or {}).get(version_name)
             version_path = (
-                settings.output_dir / f"{session_id}_mix_{version_name}.wav"
+                Path(chosen_path)
+                if chosen_path is not None
+                else settings.output_dir / f"{session_id}_mix_{version_name}.wav"
             ).resolve()
             write_output(version_bus, version_path, target_sr, bit_depth=24)
             version_outputs[version_name] = {

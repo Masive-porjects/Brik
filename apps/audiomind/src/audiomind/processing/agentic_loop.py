@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -62,7 +63,9 @@ from audiomind.processing.engine import process_audio
 from audiomind.processing.mapper import map_intent_to_mastering
 from audiomind.processing.mix_engine import build_mix
 from audiomind.processing.mix_mapper import MixSettings, map_intent_to_mix
+from audiomind.processing.render_versions import VERSION_TRIMS_DB
 from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.services.render_paths import RenderTarget
 from audiomind.session_store import load_sessions
 
 log = logging.getLogger(__name__)
@@ -104,6 +107,13 @@ _MASTER_KNOBS: tuple[str, ...] = ("target_lufs_db", "output_bit_depth")
 #: Consulta al RAG: ``(query, k) -> [{"citation", "text", "book_id", ...}]``.
 #: Sin inyección, el agente no ve la herramienta de conocimiento.
 RAGQuery = Callable[[str, int], list[dict[str, Any]]]
+
+#: Publishes one finished agent render under the session fence (Bloque 3B):
+#: runs the callback only while the fence lets this run publish, holding the
+#: fence for the whole callback, and says whether it ran. The job
+#: (``services.agent_jobs``) injects it; ``None`` is the unfenced direct caller
+#: (tests, scripts), which publishes exactly as before fencing existed.
+PublishGate = Callable[[Callable[[], None]], bool]
 
 ToolName = Literal[
     "analyze_original_audio",
@@ -381,6 +391,17 @@ class AgentState:
     #: Consulta al RAG. ``None`` = el agente no ve ``search_knowledge``.
     rag: RAGQuery | None = None
 
+    #: Session fence of the run (see ``PublishGate``). ``None`` = unfenced.
+    publish_gate: PublishGate | None = None
+
+    #: Names the files this run renders, so two runs of one session never
+    #: write each other's mix, and no run writes the session's published mix.
+    run_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+    #: Files this run promoted (its mix and its versions). Removed when the
+    #: fence turns the run away, so a fenced-off run leaves nothing behind.
+    mix_files: set[str] = field(default_factory=set)
+
     #: Veredicto de Brik sobre este audio (``audiomind.analysis.verdict``).
     #: ``None`` = nadie lo calculó, y la compuerta cae en el comportamiento
     #: histórico de cuatro fases. Es el artefacto que explica la ruta elegida.
@@ -538,20 +559,75 @@ def _trigger_stem_separation(
     )
 
 
+def _agent_mix_targets(
+    state: AgentState, with_versions: bool
+) -> tuple[RenderTarget, dict[str, RenderTarget]]:
+    """Where this run renders its mix and, if asked, its alternative versions.
+
+    Each output renders to a unique temp file and is promoted to a name of
+    this run (``{sid}_agent_mix_{run_id}[_{version}].wav``): never the
+    session's published ``{sid}_mix.wav`` nor the ``{sid}_mix_<version>.wav``
+    names every mix route shares (Bloque 3B). A later iteration of the same
+    run replaces the run's own files, as the single mix file used to be.
+    """
+    stem = f"{state.session_id}_agent_mix_{state.run_id}"
+    principal = RenderTarget.for_final(settings.output_dir / f"{stem}.wav")
+    versions = (
+        {
+            name: RenderTarget.for_final(settings.output_dir / f"{stem}_{name}.wav")
+            for name in VERSION_TRIMS_DB
+            if name != "principal"
+        }
+        if with_versions
+        else {}
+    )
+    return principal, versions
+
+
+def _publish_unfenced(publish: Callable[[], None]) -> bool:
+    """The gate of a run with no session fence: always publishes."""
+    publish()
+    return True
+
+
+def drop_agent_mix(state: AgentState) -> None:
+    """Remove every file this run promoted and forget its mix path.
+
+    For a run the session fence turned away (a reset, a delete, another
+    owner): nothing of it stays on disk or in the state that is delivered.
+    Only the run's own files go; the session's published mix is not one.
+    Never raises.
+    """
+    for name in sorted(state.mix_files):
+        try:
+            Path(name).unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("Could not remove the agent mix %s: %s", Path(name).name, exc)
+    state.mix_files.clear()
+    state.mix_path = None
+
+
 def _render_mix(state: AgentState, args: RenderMixArgs) -> ToolResult:
     """Construye el bus con la intención pendiente. ÚNICO punto con costo real.
 
     Aplica lo que `adjust_stem_parameters` dejó pendiente y devuelve, en la
     misma pasada, el `qc_report` y el `balance_report` que el motor ya calcula.
+
+    The engine writes temp files only; they are promoted to this run's own
+    names, and the state points at them, inside ``state.publish_gate`` (the
+    session fence). A render the fence turns away publishes nothing and
+    removes every file of the run.
     """
     settings_ = state.pending_settings or MixSettings()
     # Un seed sin perfil no tiene etapa que sembrar: se descarta para que la
     # ruta neutral siga siendo la misma de siempre (etapa Character apagada).
     character = args.character
     character_seed = args.character_seed if character is not None else None
+    principal, versions = _agent_mix_targets(state, args.with_versions)
+    targets = [principal, *versions.values()]
     try:
         started = time.perf_counter()
-        state.render = build_mix(
+        render = build_mix(
             session_id=state.session_id,
             input_path=state.input_path,
             stem_trims=settings_.stem_trims,
@@ -559,14 +635,47 @@ def _render_mix(state: AgentState, args: RenderMixArgs) -> ToolResult:
             with_versions=args.with_versions,
             character=character,
             character_seed=character_seed,
+            output_path=principal.temp,
+            version_paths={name: target.temp for name, target in versions.items()},
         )
         render_seconds = time.perf_counter() - started
+
+        def publish() -> None:
+            for target in targets:
+                target.promote()
+            relocated = render
+            for target in targets:
+                relocated = target.relocated(relocated)
+            state.render = relocated
+            state.mix_path = relocated.get("mix_path")
+            state.mix_files.update(
+                str(target.final) for target in targets if target.final.exists()
+            )
+
+        published = (state.publish_gate or _publish_unfenced)(publish)
     except Exception as exc:  # noqa: BLE001
         return ToolResult.fail("render_mix", f"render falló: {exc}")
+    finally:
+        # Whatever was not promoted goes: a failed or rejected render.
+        for target in targets:
+            target.discard()
+
+    if not published:
+        log.info(
+            "Session %s moved on (reset, delete or another owner): the agent "
+            "mix was not published",
+            state.session_id,
+        )
+        drop_agent_mix(state)
+        state.render = None
+        return ToolResult.fail(
+            "render_mix",
+            "la sesión cambió (reinicio o borrado) durante el render: "
+            "el mix no se publica.",
+        )
 
     state.pending_settings = None
     state.iteration += 1
-    state.mix_path = state.render.get("mix_path")
 
     log.info(
         "[TIMING] render_mix %.2fs (splitter.py registra arriba si Demucs corrió)",
@@ -1525,6 +1634,7 @@ def run(
     reference_is_mastered: bool = False,
     initial_intent: IntentProfile | None = None,
     on_stems_completed: Callable[[list[str]], None] | None = None,
+    publish_gate: PublishGate | None = None,
     **transport_kwargs: Any,
 ) -> AgentState:
     """Corre el flujo: diagnóstico -> [desmontaje -> bucle] -> cierre.
@@ -1551,13 +1661,20 @@ def run(
     ``initial_intent`` es el punto de partida del TRATAMIENTO: el intent con el
     que terminó el barrido anterior de esta sesión. ``None`` arranca en
     ``IntentProfile.neutral()``, el comportamiento histórico exacto.
+    ``publish_gate`` is the session fence the run's mix is published under
+    (see ``PublishGate``); ``None`` publishes unfenced, as before.
     Todo con default: llamar ``run()`` como se llamaba antes corre las cuatro
     fases igual que siempre.
     """
     if transport is None:
         transport = default_transport(**transport_kwargs)
 
-    state = AgentState(session_id=session_id, input_path=Path(input_path), rag=rag)
+    state = AgentState(
+        session_id=session_id,
+        input_path=Path(input_path),
+        rag=rag,
+        publish_gate=publish_gate,
+    )
     # El tratamiento heredado entra ANTES de la fase 1: el contexto del
     # diagnóstico (``prompts.context_block(state.intent...)``) ya lo ve, así
     # que el segundo barrido diagnostica desde donde quedó, no desde cero.
