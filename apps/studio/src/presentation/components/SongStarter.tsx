@@ -10,7 +10,7 @@ import {
   createSession,
   deleteBeat,
   fetchBeatAudioBlob,
-  fetchSavedBeatAudioBlob,
+  getSavedBeatAudioUrl,
   generateBeat,
   listBeats,
   saveBeat,
@@ -251,14 +251,16 @@ export default function SongStarter({ sessionId: sessionIdProp, disabled }: Song
 
     // 3. Obtener (fetch autenticado + blob URL) para mix y cada stem.
     const fetchOne = async (key: string) => {
+      // A saved beat ("Mis beats") plays from its signed R2 URL directly; it
+      // keeps only the mix, so a saved beat has no stems to fetch.
+      if (audioMode === "projects") {
+        const { url } = await getSavedBeatAudioUrl(beat.beat_id);
+        return { key, url };
+      }
       const blob =
         key === "mix"
-          ? audioMode === "projects"
-            ? await fetchSavedBeatAudioBlob(beat.beat_id)
-            : await fetchBeatAudioBlob(sessionId, beat.beat_id)
-          : audioMode === "projects"
-            ? await fetchSavedBeatAudioBlob(beat.beat_id, key)
-            : await fetchBeatAudioBlob(sessionId, beat.beat_id, key);
+          ? await fetchBeatAudioBlob(sessionId, beat.beat_id)
+          : await fetchBeatAudioBlob(sessionId, beat.beat_id, key);
       const url = await cacheRef.current.get(key, () => Promise.resolve(blob));
       return { key, url };
     };

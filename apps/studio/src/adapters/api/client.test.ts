@@ -18,7 +18,7 @@ import {
   getBeat,
   deleteBeat,
   fetchBeatAudioBlob,
-  fetchSavedBeatAudioBlob,
+  getSavedBeatAudioUrl,
   mixTracks,
   processAudio,
   submitMixJob,
@@ -1779,14 +1779,15 @@ describe('SongStarter auth headers', () => {
     );
   });
 
-  it('fetchSavedBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
+  it('getSavedBeatAudioUrl envía Authorization y devuelve la URL firmada', async () => {
+    const signed = { url: 'https://r2.example/beat.wav?sig=1', expires_in: 900 };
     const fetchMock = stubFetch(
-      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+      new Response(JSON.stringify(signed), {
         status: 200,
+        headers: { 'Content-Type': 'application/json' },
       }),
     );
-    const blob = await fetchSavedBeatAudioBlob(BEAT_ID);
-    expect(blob).toBeInstanceOf(Blob);
+    expect(await getSavedBeatAudioUrl(BEAT_ID)).toEqual(signed);
     expect(fetchMock).toHaveBeenCalledWith(
       `${API}/beat/${BEAT_ID}/audio`,
       expect.objectContaining({

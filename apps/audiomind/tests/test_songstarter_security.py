@@ -25,7 +25,9 @@ from fastapi.testclient import TestClient
 import audiomind.api.upload as upload_mod
 from audiomind.config import settings
 from audiomind.main import app
+from audiomind.services import object_keys
 from audiomind.services import supabase_client as supabase_client_mod
+from tests.test_my_beats import FakeS3, s3  # noqa: F401  (fixture)
 
 client = TestClient(app)
 
@@ -97,8 +99,8 @@ def fake_auth(monkeypatch: pytest.MonkeyPatch) -> _FakeClient:
 
 
 @pytest.fixture
-def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Redirect SongStarter storage into ``tmp_path`` and isolate sessions."""
+def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, s3: FakeS3) -> Path:  # noqa: F811
+    """Redirect SongStarter storage into ``tmp_path`` and an in-memory R2."""
     outputs = tmp_path / "outputs"
     projects = tmp_path / "projects"
     outputs.mkdir()
@@ -337,11 +339,11 @@ class TestSessionOwnership:
 
 class TestBeatOwnership:
     def test_save_stamps_owner_id(
-        self, env: Path, fake_auth: _FakeClient
+        self, env: Path, fake_auth: _FakeClient, s3: FakeS3  # noqa: F811
     ) -> None:
         _, beat_id = _owned_saved_beat("tok_a")
         metadata = json.loads(
-            (env / "projects" / beat_id / "beat.json").read_text(encoding="utf-8")
+            s3.objects[object_keys.beat_object_key(USER_A, beat_id, "beat.json")]
         )
         assert metadata["owner_id"] == USER_A
 
@@ -431,12 +433,13 @@ class TestBeatOwnership:
         listed = client.get("/api/beats", headers=_auth("tok_a")).json()
         assert all(b["id"] != "legacy000001" for b in listed)
 
-    def test_explicit_dev_fallback_keeps_access_to_legacy_unowned_beats(
+    def test_dev_fallback_no_longer_reads_beats_from_local_disk(
         self,
         env: Path,
         fake_auth: _FakeClient,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        """Saved beats live in R2 ("Mis beats"); a local-disk beat is never served."""
         _write_legacy_beat(env / "projects", "legacy000002")
         monkeypatch.setattr(settings, "allow_dev_auth", True)
         monkeypatch.setattr(
@@ -447,8 +450,7 @@ class TestBeatOwnership:
             "/api/beat/legacy000002", headers=_auth("dev-token")
         )
 
-        assert response.status_code == 200, response.text
-        assert response.json()["id"] == "legacy000002"
+        assert response.status_code == 404, response.text
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -498,7 +500,8 @@ class TestInputValidation:
         _try_symlink(link, outside / "victim000001")
 
         resp = client.delete("/api/beat/linked000001", headers=_auth("tok_a"))
-        assert resp.status_code == 400, resp.text
+        # Saved beats live in R2: the local link is never even looked at.
+        assert resp.status_code == 404, resp.text
         # The outside directory was not touched.
         assert (outside / "victim000001" / "beat.json").is_file()
 

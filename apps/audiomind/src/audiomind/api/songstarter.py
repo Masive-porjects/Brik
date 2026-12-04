@@ -1,17 +1,19 @@
 """SongStarter API endpoints.
 
-POST /api/session/{session_id}/beat/generate  — generate a beat
-GET  /api/session/{session_id}/beat/{beat_id}/audio — serve WAV (optional stem= param)
-POST /api/beat/save  — save beat to projects/
-GET  /api/beats  — list saved beats owned by the caller
-GET  /api/beat/{beat_id}  — load saved beat metadata
-GET  /api/beat/{beat_id}/audio  — serve saved beat WAV
-DELETE /api/beat/{beat_id}  — delete saved beat
+POST   /api/session/{session_id}/beat/generate  — generate a beat
+GET    /api/session/{session_id}/beat/{beat_id}/audio — serve WAV (optional stem= param)
+POST   /api/beat/save  — save a beat to the caller's "Mis beats" (R2)
+GET    /api/beats  — list the caller's saved beats
+GET    /api/beat/{beat_id}  — load saved beat metadata
+GET    /api/beat/{beat_id}/audio  — signed URL of the saved beat WAV
+DELETE /api/beat/{beat_id}  — tombstone a saved beat (objects are kept)
+POST   /api/projects/{project_id}/assets/from-beat  — attach a beat to a project
 
 Security model
 --------------
 Every route is private: it depends on :func:`get_user_context`, so a missing
-or invalid Bearer token is rejected before any filesystem access.
+or invalid Bearer token (a guest) is rejected with 401 before any filesystem
+or storage access.
 
 Session-scoped routes (generate, audio) require the session to exist and to be
 owned by the caller. ``session_id`` is a UUID, but the UUID is only an
@@ -19,41 +21,56 @@ identifier: ownership is the authorization check. A foreign session is a 404,
 never a 403, so the endpoint does not confirm that someone else's session
 exists.
 
-Saved beats live on disk (``projects/{beat_id}/``) with their metadata in
-``beat.json``. ``save_beat`` stamps ``owner_id`` from the authenticated caller;
-``list_beats`` filters by it and the read/delete routes return 404 when it does
-not match. Beats written before ownership existed have no ``owner_id``; they
-are usable only by the explicit dev fallback (``ctx.token is None``), never by
-a production caller.
+"Mis beats" (Bloque 3B, ND5)
+----------------------------
+Saved beats live in R2, not on the container disk (which a restart wipes):
+``{owner_scope}/beats/{beat_id}/beat.wav`` plus ``beat.json`` (metadata with
+the WAV's ``media_hash``). Keys are minted by :mod:`services.object_keys` from
+the caller's id, so a route can only ever address the caller's own scope and
+another user's beat is a 404. Delete writes ``deleted_at`` into ``beat.json``
+and keeps both objects (physical deletion stays OFF). Beats saved on local disk
+by earlier builds are no longer read.
 
 Path containment
 ----------------
-Identifiers are validated before they touch the filesystem: ``beat_id`` is a
-bounded slug, ``session_id`` is a UUID and ``stem`` is an allowlist of the
-stems the generator actually writes. ``_safe_path`` then resolves the candidate
-and refuses anything outside its base directory, which also blocks symlink
-escapes. ``list_beats`` skips symlinks and ``delete_beat`` rejects them.
+Identifiers are validated before they touch the filesystem or a key:
+``beat_id`` is a bounded slug, ``session_id`` is a UUID and ``stem`` is an
+allowlist of the stems the generator actually writes. ``_safe_path`` then
+resolves the candidate and refuses anything outside its base directory, which
+also blocks symlink escapes.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import logging
 import re
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.ownership import require_owner
+from audiomind.api.projects import (
+    _asset_out,
+    _client_for,
+    _data,
+    _get_owned_project,
+    _key_writer,
+)
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import BeatData, SessionData
+from audiomind.services import object_keys, storage
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -147,34 +164,6 @@ def _require_session_owner(session_id: str, ctx: UserContext) -> SessionData:
         allow_dev_fallback=True,
     )
     return session
-
-
-def _require_beat_owner(data: dict[str, Any], ctx: UserContext, beat_id: str) -> None:
-    """Reject a beat whose ``owner_id`` is not the caller's."""
-    owner = data.get("owner_id")
-    require_owner(
-        owner,
-        ctx,
-        f"Saved beat {beat_id} not found.",
-        allow_dev_fallback=True,
-    )
-
-
-def _read_beat_metadata(beat_dir: Path, beat_id: str) -> dict[str, Any]:
-    """Read ``beat.json`` from an already-contained beat directory."""
-    beat_json = _safe_path(beat_dir, "beat.json")
-    if not beat_json.is_file():
-        raise HTTPException(status_code=404, detail=f"Saved beat {beat_id} not found.")
-    try:
-        data = json.loads(beat_json.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to read beat metadata: {e}",
-        ) from e
-    if not isinstance(data, dict):
-        raise HTTPException(status_code=500, detail="Invalid beat metadata.")
-    return data
 
 
 # ── Request models ─────────────────────────────────────────────────────────
@@ -317,38 +306,38 @@ async def save_beat(
     params: SaveBeatParams,
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> dict[str, str]:
-    """Save a generated beat to the projects directory.
+    """Save a generated beat to the caller's "Mis beats" collection in R2.
 
-    Copies the WAV files from ``outputs/{session_id}/{beat_id}/`` to
-    ``projects/{beat_id}/`` and writes a ``beat.json`` metadata file stamped
-    with the caller's ``owner_id``.
+    Uploads ``outputs/{session_id}/{beat_id}/mix.wav`` to
+    ``{owner_scope}/beats/{beat_id}/beat.wav`` and then writes ``beat.json``
+    (metadata with the WAV's ``media_hash``). The manifest goes last, so a
+    beat is listed only once both objects exist. Nothing is kept on the
+    container disk, which a restart wipes.
     """
     session_id = _validate_session_id(params.session_id)
     beat_id = _validate_beat_id(params.beat_id)
     _require_session_owner(session_id, ctx)
 
     src_dir = _safe_path(settings.output_dir, session_id, beat_id)
-    if not src_dir.is_dir() or not (src_dir / "mix.wav").is_file():
+    mix_path = _safe_path(src_dir, "mix.wav")
+    if not mix_path.is_file():
         raise HTTPException(
             status_code=404,
             detail=f"Beat {params.beat_id} not found in outputs. "
             "Generate it first.",
         )
 
-    # Reject a symlink at the destination before resolving it: ``copytree``
-    # would otherwise write through the link to wherever it points.
-    dest_candidate = settings.projects_dir / beat_id
-    if dest_candidate.is_symlink():
-        raise HTTPException(status_code=400, detail="Invalid path.")
-    dest_dir = _safe_path(settings.projects_dir, beat_id)
-    if dest_dir.exists():
+    wav_key, json_key = _beat_keys(ctx, beat_id)
+    presence = await asyncio.to_thread(storage.exists, json_key)
+    if presence.presence is storage.ObjectPresence.PRESENT:
         raise HTTPException(
             status_code=409,
             detail=f"Beat {params.beat_id} is already saved.",
         )
+    if presence.presence is storage.ObjectPresence.UNKNOWN:
+        raise _storage_unavailable(None)
 
-    shutil.copytree(str(src_dir), str(dest_dir))
-
+    wav = mix_path.read_bytes()
     metadata = {
         "id": beat_id,
         "owner_id": ctx.user_id,
@@ -358,22 +347,16 @@ async def save_beat(
         "root_note": params.root_note,
         "swing_amount": params.swing_amount,
         "duration": params.duration,
+        "media_hash": hashlib.sha256(wav).hexdigest(),
+        "size_bytes": len(wav),
         "created_at": datetime.now(UTC).isoformat(),
+        "deleted_at": None,
     }
-
-    beat_json_path = dest_dir / "beat.json"
     try:
-        beat_json_path.write_text(
-            json.dumps(metadata, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-    except OSError as e:
-        # Clean up partial copy if metadata write fails
-        shutil.rmtree(str(dest_dir))
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to write beat metadata: {e}",
-        ) from e
+        await asyncio.to_thread(storage.put_bytes, wav_key, wav, "audio/wav")
+        await asyncio.to_thread(_write_manifest, json_key, metadata)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
 
     return {"message": "Beat saved successfully", "beat_id": beat_id}
 
@@ -382,36 +365,32 @@ async def save_beat(
 async def list_beats(
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> list[dict[str, Any]]:
-    """List the saved beats owned by the caller.
+    """List the caller's saved beats, newest first.
 
-    Scans the ``projects/`` directory for ``beat.json`` files, skips symlinks
-    and anything whose resolved parent is not ``projects/``, and returns only
-    the caller's metadata in reverse chronological order.
+    Only the caller's own ``{owner_scope}/beats/`` prefix is listed, so another
+    user's beat can never appear. Tombstoned and unreadable manifests are
+    skipped.
     """
-    if not settings.projects_dir.exists():
-        return []
+    try:
+        prefix = object_keys.beats_prefix(ctx.user_id)
+        keys = await asyncio.to_thread(storage.list_keys, prefix)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
 
-    base = settings.projects_dir.resolve()
     beats: list[dict[str, Any]] = []
-    for entry in sorted(base.iterdir(), reverse=True):
-        if entry.is_symlink() or not entry.is_dir():
-            continue
-        resolved = entry.resolve()
-        if resolved.parent != base:
-            continue
-        beat_json = resolved / "beat.json"
-        if not beat_json.is_file():
+    for key in keys:
+        beat_id, _, filename = key[len(prefix):].partition("/")
+        if filename != "beat.json" or not _BEAT_ID_RE.fullmatch(beat_id):
             continue
         try:
-            data = json.loads(beat_json.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            data = await asyncio.to_thread(_read_manifest, key)
+        except storage.StorageError:
             continue
-        if not isinstance(data, dict):
+        if data is None or data.get("deleted_at") or data.get("owner_id") != ctx.user_id:
             continue
-        owner = data.get("owner_id")
-        if owner == ctx.user_id or (owner is None and ctx.token is None):
-            beats.append(data)
+        beats.append(object_keys.strip_storage_keys(data))
 
+    beats.sort(key=lambda b: str(b.get("created_at") or ""), reverse=True)
     return beats
 
 
@@ -420,56 +399,33 @@ async def get_beat(
     beat_id: str,
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> dict[str, Any]:
-    """Load a saved beat's metadata from ``beat.json``."""
+    """Load one of the caller's saved beats (``beat.json``)."""
     beat_id = _validate_beat_id(beat_id)
-    beat_dir = _safe_path(settings.projects_dir, beat_id)
-    data = _read_beat_metadata(beat_dir, beat_id)
-    _require_beat_owner(data, ctx, beat_id)
-    return data
+    data = await _live_beat(ctx, beat_id)
+    result: dict[str, Any] = object_keys.strip_storage_keys(data)
+    return result
 
 
 @router.get("/beat/{beat_id}/audio")
 async def get_saved_beat_audio(
     beat_id: str,
     ctx: Annotated[UserContext, Depends(get_user_context)],
-    stem: str | None = Query(None),
-) -> FileResponse:
-    """Serve a saved beat's audio from the projects directory.
+) -> dict[str, Any]:
+    """A short-lived signed URL of the caller's saved beat WAV.
 
-    Without ``stem``: returns the full mix.
-    With ``stem``: returns the individual stem WAV.
+    The key is minted in the caller's scope and checked with
+    :func:`object_keys.belongs_to_owner` before anything is signed.
     """
     beat_id = _validate_beat_id(beat_id)
-    stem = _validate_stem(stem)
-    beat_dir = _safe_path(settings.projects_dir, beat_id)
-    data = _read_beat_metadata(beat_dir, beat_id)
-    _require_beat_owner(data, ctx, beat_id)
-
-    if stem:
-        stem_path = _safe_path(beat_dir, "stems", f"{stem}.wav")
-        if not stem_path.is_file():
-            raise HTTPException(
-                status_code=404,
-                detail=f"Stem '{stem}' not found for saved beat {beat_id}",
-            )
-        return FileResponse(
-            str(stem_path),
-            media_type="audio/wav",
-            filename=f"{beat_id}_{stem}.wav",
-        )
-
-    mix_path = _safe_path(beat_dir, "mix.wav")
-    if not mix_path.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail=f"Saved beat {beat_id} audio not found.",
-        )
-
-    return FileResponse(
-        str(mix_path),
-        media_type="audio/wav",
-        filename=f"{beat_id}_mix.wav",
-    )
+    await _live_beat(ctx, beat_id)
+    wav_key, _ = _beat_keys(ctx, beat_id)
+    if not object_keys.belongs_to_owner(wav_key, ctx.user_id):
+        raise HTTPException(status_code=404, detail=f"Saved beat {beat_id} not found.")
+    try:
+        url = await asyncio.to_thread(storage.presigned_url, wav_key, _AUDIO_URL_SECONDS)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
+    return {"url": url, "expires_in": _AUDIO_URL_SECONDS}
 
 
 @router.delete("/beat/{beat_id}")
@@ -477,21 +433,143 @@ async def delete_beat(
     beat_id: str,
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> dict[str, str]:
-    """Delete a saved beat and its directory from ``projects/``."""
+    """Hide a saved beat: tombstone its manifest, keep both objects.
+
+    Physical deletion stays OFF (Bloque 3B): ``deleted_at`` is written into
+    ``beat.json`` and every reader treats the beat as gone.
+    """
     beat_id = _validate_beat_id(beat_id)
-
-    # A symlink is never a legitimate saved beat: reject it before resolving,
-    # so ``rmtree`` can never be pointed at an outside directory.
-    candidate = settings.projects_dir / beat_id
-    if candidate.is_symlink():
-        raise HTTPException(status_code=400, detail="Invalid path.")
-
-    beat_dir = _safe_path(settings.projects_dir, beat_id)
-    if beat_dir.parent != settings.projects_dir.resolve():
-        raise HTTPException(status_code=400, detail="Invalid path.")
-
-    data = _read_beat_metadata(beat_dir, beat_id)
-    _require_beat_owner(data, ctx, beat_id)
-
-    shutil.rmtree(str(beat_dir))
+    data = await _live_beat(ctx, beat_id)
+    _, json_key = _beat_keys(ctx, beat_id)
+    data["deleted_at"] = datetime.now(UTC).isoformat()
+    try:
+        await asyncio.to_thread(_write_manifest, json_key, data)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
     return {"message": f"Beat {beat_id} deleted successfully"}
+
+
+class AttachBeatParams(BaseModel):
+    """Payload to attach a saved beat to a project."""
+
+    beat_id: str
+
+
+@router.post(
+    "/projects/{project_id}/assets/from-beat",
+    status_code=status.HTTP_201_CREATED,
+)
+async def attach_beat_to_project(
+    project_id: str,
+    payload: AttachBeatParams,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> dict[str, Any]:
+    """Copy a saved beat into a project as a confirmed ``kind='original'`` asset.
+
+    Ownership of the project is proved with the caller's token (RLS); the beat
+    is read from the caller's own scope. The WAV is copied server-side to the
+    project's minted key and the row, with its ``media_hash``, is written by
+    the service role, so ``POST /projects/{id}/session`` accepts it. The beat
+    stays in "Mis beats".
+    """
+    beat_id = _validate_beat_id(payload.beat_id)
+    db = _client_for(ctx)
+    _get_owned_project(db, project_id, ctx.user_id)
+    data = await _live_beat(ctx, beat_id)
+    media_hash = data.get("media_hash")
+    if not isinstance(media_hash, str) or not media_hash:
+        raise HTTPException(status_code=409, detail="El beat no se puede adjuntar.")
+    writer = _key_writer()
+
+    asset_id = str(uuid.uuid4())
+    wav_key, _ = _beat_keys(ctx, beat_id)
+    try:
+        dest_key = object_keys.project_asset_key(
+            ctx.user_id, project_id, "original", f"{asset_id}.wav"
+        )
+        await asyncio.to_thread(storage.copy_object, wav_key, dest_key)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
+
+    name = data.get("name") if isinstance(data.get("name"), str) else None
+    row = {
+        "id": asset_id,
+        "project_id": project_id,
+        "user_id": ctx.user_id,
+        "kind": "original",
+        # Develop keeps a legacy NOT NULL ``type`` column; it mirrors ``kind``.
+        "type": "original",
+        "r2_key": dest_key,
+        "media_hash": media_hash,
+        "original_filename": f"{name or beat_id}.wav",
+        "format": "wav",
+        "size_bytes": data.get("size_bytes"),
+        "duration_seconds": data.get("duration") or None,
+    }
+    resp = writer.table("audio_assets").insert(row).execute()
+    rows = _data(resp)
+    if not rows:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="No se pudo registrar el archivo.",
+        )
+    result: dict[str, Any] = object_keys.strip_storage_keys(
+        _asset_out(rows[0]).model_dump()
+    )
+    return result
+
+
+# ── "Mis beats" storage helpers ────────────────────────────────────────────
+
+#: Lifetime of a saved-beat playback URL (within the global read-URL cap).
+_AUDIO_URL_SECONDS = storage.MAX_PRESIGNED_READ_SECONDS
+
+
+def _storage_unavailable(exc: Exception | None) -> HTTPException:
+    if exc is not None:
+        logger.warning("Saved-beat storage failed: %s", exc)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Beat storage is unavailable. Try again later.",
+    )
+
+
+def _beat_keys(ctx: UserContext, beat_id: str) -> tuple[str, str]:
+    """``(beat.wav, beat.json)`` keys of ``beat_id`` in the caller's scope."""
+    try:
+        return (
+            object_keys.beat_object_key(ctx.user_id, beat_id, "beat.wav"),
+            object_keys.beat_object_key(ctx.user_id, beat_id, "beat.json"),
+        )
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
+
+
+def _write_manifest(key: str, metadata: dict[str, Any]) -> None:
+    body = json.dumps(metadata, indent=2, ensure_ascii=False).encode("utf-8")
+    storage.put_bytes(key, body, "application/json")
+
+
+def _read_manifest(key: str) -> dict[str, Any] | None:
+    """The parsed manifest, or ``None`` when it is absent or malformed."""
+    try:
+        raw = storage.read_bytes(key)
+    except storage.ObjectNotFoundError:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def _live_beat(ctx: UserContext, beat_id: str) -> dict[str, Any]:
+    """The caller's non-tombstoned beat manifest, or 404."""
+    _, json_key = _beat_keys(ctx, beat_id)
+    try:
+        data = await asyncio.to_thread(_read_manifest, json_key)
+    except storage.StorageError as exc:
+        raise _storage_unavailable(exc) from exc
+    if data is None or data.get("deleted_at") or data.get("owner_id") != ctx.user_id:
+        raise HTTPException(status_code=404, detail=f"Saved beat {beat_id} not found.")
+    return data

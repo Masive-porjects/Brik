@@ -14,8 +14,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from audiomind.main import app
+from tests.test_my_beats import FakeS3, s3  # noqa: F401  (fixture)
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _in_memory_r2(s3: FakeS3) -> FakeS3:  # noqa: F811
+    """Saved beats live in R2 ("Mis beats"); keep them in memory here."""
+    return s3
 
 AUTH = {"Authorization": "Bearer test-token"}
 

@@ -82,6 +82,16 @@ def project_asset_key(owner_id: str, project_id: str, *parts: str) -> str:
     return storage.build_key(owner_scope(owner_id), "projects", project_id, *parts)
 
 
+def beats_prefix(owner_id: str) -> str:
+    """Prefix of every saved beat of ``owner_id``: ``{owner_scope}/beats/`` (ND5)."""
+    return storage.build_key(owner_scope(owner_id), "beats") + "/"
+
+
+def beat_object_key(owner_id: str, beat_id: str, filename: str) -> str:
+    """Key of one saved-beat object: ``{owner_scope}/beats/{beat_id}/{filename}`` (ND5)."""
+    return storage.build_key(owner_scope(owner_id), "beats", beat_id, filename)
+
+
 def belongs_to_owner(key: str | None, owner_id: str | None) -> bool:
     """Whether ``key`` lies in the opaque scope of ``owner_id`` (Bloque 3B S2a).
 

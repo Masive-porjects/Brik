@@ -367,6 +367,88 @@ def delete_file(key: str) -> DeleteResult:
     return DeleteResult(DeleteOutcome.DELETED, key)
 
 
+class ObjectNotFoundError(StorageError):
+    """The provider itself answered that the object does not exist."""
+
+
+def put_bytes(
+    key: str,
+    data: bytes,
+    content_type: str = "application/octet-stream",
+) -> str:
+    """Write ``data`` to ``key`` and return the key, verified like :func:`upload_file`.
+
+    For small server-side objects (a manifest, an already-loaded WAV) that do
+    not need a local file. Guarded by :func:`refuse_production_writes`.
+    """
+    refuse_production_writes()
+    client = get_s3_client()
+    try:
+        client.put_object(
+            Bucket=settings.r2_bucket, Key=key, Body=data, ContentType=content_type
+        )
+        head = client.head_object(Bucket=settings.r2_bucket, Key=key)
+    except Exception as exc:
+        logger.debug("R2 put of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(
+            f"R2 put failed for {redact_key(key)}: {type(exc).__name__}"
+        ) from exc
+    if int(head.get("ContentLength", -1)) != len(data):
+        raise StorageError(f"R2 stored a short object for {redact_key(key)}")
+    return key
+
+
+def read_bytes(key: str) -> bytes:
+    """The whole object at ``key``. Read-only.
+
+    Raises :class:`ObjectNotFoundError` only when the provider confirms the
+    object is absent, and :class:`StorageError` for every other failure, so a
+    caller never mistakes an outage for "this object does not exist".
+    """
+    try:
+        client = get_s3_client()
+        response = client.get_object(Bucket=settings.r2_bucket, Key=key)
+        body = response["Body"]
+        data = body.read()
+    except StorageError:
+        raise
+    except Exception as exc:
+        if _is_confirmed_absent(exc):
+            raise ObjectNotFoundError(f"R2 object {redact_key(key)} does not exist") from exc
+        logger.debug("R2 read of %s failed for key %s: %s", redact_key(key), key, exc)
+        raise StorageError(
+            f"R2 read failed for {redact_key(key)}: {type(exc).__name__}"
+        ) from exc
+    return bytes(data)
+
+
+def copy_object(source_key: str, dest_key: str) -> str:
+    """Server-side copy inside the bucket; returns ``dest_key``.
+
+    The bytes never pass through the container. Guarded by
+    :func:`refuse_production_writes` and verified with ``head_object``.
+    """
+    refuse_production_writes()
+    client = get_s3_client()
+    try:
+        client.copy_object(
+            Bucket=settings.r2_bucket,
+            Key=dest_key,
+            CopySource={"Bucket": settings.r2_bucket, "Key": source_key},
+        )
+        head = client.head_object(Bucket=settings.r2_bucket, Key=dest_key)
+    except Exception as exc:
+        logger.debug(
+            "R2 copy %s -> %s failed: %s", redact_key(source_key), redact_key(dest_key), exc
+        )
+        raise StorageError(
+            f"R2 copy to {redact_key(dest_key)} failed: {type(exc).__name__}"
+        ) from exc
+    if int(head.get("ContentLength", 0)) <= 0:
+        raise StorageError(f"R2 copy produced an empty object for {redact_key(dest_key)}")
+    return dest_key
+
+
 def list_keys(prefix: str = "", *, page_size: int = 1000) -> list[str]:
     """Every object key under ``prefix``, across all pages.
 

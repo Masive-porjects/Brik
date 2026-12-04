@@ -1713,17 +1713,19 @@ export async function fetchBeatAudioBlob(
 /**
  * Obtiene el audio de un beat guardado (projects) como un Blob, autenticado.
  */
-export async function fetchSavedBeatAudioBlob(
+/**
+ * Signed R2 URL of a saved beat's mix ("Mis beats"). The URL goes straight
+ * into an <audio> src: it carries its own authorization, so no header (and
+ * never the bearer) is sent to the storage host. Saved beats keep only the mix.
+ */
+export async function getSavedBeatAudioUrl(
   beatId: string,
-  stem?: string,
-): Promise<Blob> {
-  let url = `${API_BASE}/beat/${beatId}/audio`;
-  if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  const res = await fetch(url, {
+): Promise<{ url: string; expires_in: number }> {
+  const res = await fetch(`${API_BASE}/beat/${beatId}/audio`, {
     headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to fetch saved beat audio");
-  return res.blob();
+  return res.json();
 }
 
 export async function downloadMastered(
