@@ -109,7 +109,7 @@ Reglas de interacción:
 | `PlatformSelector` | Chips de target loudness: Automático (engine deriva del ceiling), Spotify/YouTube/Tidal/Deezer/SoundCloud −14, Apple Music −16. Chip activo tintado; valores con minus tipográfico (−) |
 | `ProcessingOverlay` | Modal global: anillo de progreso con progreso real (poll 500 ms), subtextos por fase, check, salida vigilada |
 | `LicenseGuard` | Envuelve toda la app. Estados: `loading` → `locked` (fantasma recostado en el key form de vidrio + notas orbitando) → `unlocked` (fade GSAP). `checkLicense()` en mount contra `/license/status`; entornos dev sin licencia pasan gratis. Key en `sessionStorage` + header `X-License-Key` |
-| Legacy sin referencia | `hooks/useAudioProcessor.ts`, `components/MasteringControls.tsx`, `PresetSelector.tsx` — no importados en el árbol activo; candidatos a borrado |
+| Legacy sin referencia | `hooks/useAudioProcessor.ts`, `components/MasteringControls.tsx`, `PresetSelector.tsx` (eliminado en Bloque 3A U6, lote B1) — no importados en el árbol activo; candidatos a borrado |
 
 ## 7. Responsive y pulido
 

@@ -164,7 +164,7 @@ Untracked que **no** se comitea: `apps/orchestrator/.wrangler/` (excluido por `.
 
 ### 4.2 Landing page — en producción (Vercel)
 
-19 componentes `.tsx` en `presentation/components/landing/` (`LandingScreen`, `LandingHeader`, `LandingHero`, `LandingBrikIA`, `LandingPresets`, `LandingABPlayer`, `LandingNavigation`, `LandingPricing`, `LandingFAQ`, `LandingFooter`, `LandingFounders`, `LandingHeroModal`, `DynamicsDiagram`, `Reveal`, etc.). `page.tsx` con JSON-LD `FAQPage` desde `es.json` y `alternates.canonical`. `LandingABPlayer` con tono sintético (saw 110 Hz + sub 55 Hz → lowpass Q 0.7, anti-zipper con `setTargetAtTime`) y waveform Canvas de 96 barras. Fonts self-hosted (Syne, Plus Jakarta Sans, JetBrains Mono, Instrument Serif). GSAP con `useHeroGSAP`/`useTaglineReveal` y gates por viewport. **3 decisiones de producto abiertas**: `--font-sans` sin mapear en el hero, controles 27–36 px, precios placeholder (#P3).
+19 componentes `.tsx` en `presentation/components/landing/` (`LandingScreen`, `LandingHeader`, `LandingHero`, `LandingBrikIA`, `LandingPresets`, `LandingABPlayer`, `LandingNavigation`, `LandingPricing`, `LandingFAQ`, `LandingFooter`, `LandingFounders`, `DynamicsDiagram`, `Reveal`, etc.). `page.tsx` con JSON-LD `FAQPage` desde `es.json` y `alternates.canonical`. `LandingABPlayer` con tono sintético (saw 110 Hz + sub 55 Hz → lowpass Q 0.7, anti-zipper con `setTargetAtTime`) y waveform Canvas de 96 barras. Fonts self-hosted (Syne, Plus Jakarta Sans, JetBrains Mono, Instrument Serif). GSAP con `useHeroGSAP`/`useTaglineReveal` y gates por viewport. **3 decisiones de producto abiertas**: `--font-sans` sin mapear en el hero, controles 27–36 px, precios placeholder (#P3).
 
 ### 4.3 apps/agent (`@midimastering/agent`)
 
