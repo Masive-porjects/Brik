@@ -1,0 +1,258 @@
+/**
+ * Project-scoped API (Bloque 3B, F2–F8): the Studio drives a signed-in user's
+ * work by project and asset id. Nothing here names a DSP session, a track id
+ * or a storage key: the backend resolves the caller's project session from
+ * `{projectId}` and the bearer (`/api/projects/{id}/...`).
+ *
+ * Guests have no project (decision 4): they keep the demo session routes in
+ * `client.ts`.
+ */
+
+import {
+  ApiError,
+  apiRequest,
+  completeAsset,
+  createProject,
+  presignAsset,
+} from "./client";
+import { API_BASE } from "./config";
+
+export type MasterSource = "original" | "mix";
+export type MediaKind = "original" | "master" | "mix" | "reference";
+
+/** One preset's master as the project state shows it (no path, no key). */
+export interface ProjectPresetMaster {
+  preset_id: string;
+  source: MasterSource;
+  status: string;
+  progress: number;
+  error: string | null;
+  created_at: number | null;
+  master_result: Record<string, unknown> | null;
+  validation: Record<string, unknown> | null;
+}
+
+/** `GET /projects/{id}/dsp`: the project's DSP state, whitelisted by the backend. */
+export interface ProjectDspState {
+  project_id: string;
+  asset_id: string | null;
+  status: string;
+  progress: number;
+  error: string | null;
+  original_filename: string | null;
+  reference_filename: string | null;
+  analysis: Record<string, unknown> | null;
+  verdict: Record<string, unknown> | null;
+  parameters: Record<string, unknown>;
+  master_result: Record<string, unknown> | null;
+  mastering_report: Record<string, unknown> | null;
+  validation: Record<string, unknown> | null;
+  reference_comparison: Record<string, unknown> | null;
+  preset_masters: Record<string, ProjectPresetMaster>;
+  mix_status: string;
+  mix_analysis: Record<string, unknown> | null;
+  change_report: Record<string, unknown> | null;
+  has_original: boolean;
+  has_master: boolean;
+  has_mix: boolean;
+}
+
+/** `POST /projects/{id}/session`. */
+export interface OpenedProject {
+  project_id: string;
+  asset_id: string;
+  status: string;
+  reused: boolean;
+}
+
+/** A signed media URL; `expires_in` is in seconds. */
+export interface SignedMedia {
+  url: string;
+  expires_in: number;
+}
+
+export interface MediaQuery {
+  kind?: MediaKind;
+  presetId?: string;
+  source?: MasterSource;
+  assetId?: string;
+}
+
+/** A project's job, as `GET /projects/{id}/jobs` lists it. */
+export interface ProjectJob {
+  job_id: string;
+  kind: string;
+  status: string;
+}
+
+/** What the browser could read of the file before uploading it. */
+export interface OriginalMeta {
+  duration?: number;
+  sampleRate?: number;
+  channels?: number;
+  format?: string;
+}
+
+/** Answer of the job submit routes: polled by project. */
+export interface SubmittedProjectJob {
+  job_id: string;
+  status: string;
+  poll_url: string;
+}
+
+const projectUrl = (projectId: string, path = ""): string =>
+  `${API_BASE}/projects/${encodeURIComponent(projectId)}${path}`;
+
+const jsonInit = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+/** Hex SHA-256 of the file's bytes: the asset's `media_hash`. */
+export async function sha256Hex(file: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Create a project and upload `file` as its original: presign, PUT straight
+ * to storage (no bearer leaves for the storage host), then confirm with the
+ * size and `media_hash`.
+ */
+export async function uploadOriginalToProject(
+  file: File,
+  opts: {
+    projectName?: string;
+    meta?: OriginalMeta;
+    signal?: AbortSignal;
+    onProgress?: (pct: number) => void;
+  } = {},
+): Promise<{ projectId: string; assetId: string }> {
+  const name = opts.projectName ?? file.name.replace(/\.[^/.]+$/, "");
+  const project = await createProject(name);
+  const presigned = await presignAsset(project.id, {
+    kind: "original",
+    originalFilename: file.name,
+    contentType: file.type || "audio/wav",
+  });
+  const put = await fetch(presigned.putUrl, {
+    method: "PUT",
+    headers: { "Content-Type": presigned.contentType },
+    body: file,
+    signal: opts.signal,
+  });
+  if (!put.ok) {
+    throw new ApiError(`Upload failed with status ${put.status}`, put.status, false);
+  }
+  opts.onProgress?.(90);
+  const ext = file.name.includes(".") ? file.name.split(".").pop()?.toLowerCase() : undefined;
+  await completeAsset(project.id, presigned.assetId, {
+    durationSeconds: opts.meta?.duration || undefined,
+    sampleRate: opts.meta?.sampleRate || undefined,
+    channels: opts.meta?.channels || undefined,
+    format: opts.meta?.format || ext,
+    sizeBytes: file.size,
+    mediaHash: await sha256Hex(file),
+  });
+  opts.onProgress?.(100);
+  return { projectId: project.id, assetId: presigned.assetId };
+}
+
+/** Open (or reuse) the project's DSP session on `assetId` (default: newest original). */
+export async function openProject(projectId: string, assetId?: string): Promise<OpenedProject> {
+  const res = await apiRequest(
+    projectUrl(projectId, "/session"),
+    jsonInit("POST", assetId ? { asset_id: assetId } : {}),
+  );
+  return res.json();
+}
+
+/** The project's DSP state; `null` when no session is open (409 `session_not_open`). */
+export async function getProjectDsp(projectId: string): Promise<ProjectDspState | null> {
+  try {
+    const res = await apiRequest(projectUrl(projectId, "/dsp"));
+    return await res.json();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) return null;
+    throw err;
+  }
+}
+
+/** Master the project's audio with `params`, optionally as preset `presetId`. */
+export async function processProject(
+  projectId: string,
+  params: Record<string, unknown>,
+  opts: { presetId?: string; source?: MasterSource } = {},
+): Promise<ProjectDspState> {
+  const query = new URLSearchParams();
+  if (opts.presetId) query.set("preset_id", opts.presetId);
+  if (opts.source) query.set("source", opts.source);
+  const qs = query.toString();
+  const res = await apiRequest(
+    projectUrl(projectId, `/dsp/process${qs ? `?${qs}` : ""}`),
+    jsonInit("POST", params),
+  );
+  return res.json();
+}
+
+/** Drop the project session's master (back to the analysed original). */
+export async function resetProject(projectId: string): Promise<ProjectDspState> {
+  const res = await apiRequest(projectUrl(projectId, "/dsp/reset"), jsonInit("POST"));
+  return res.json();
+}
+
+/** Keep preset `presetId` (of `source`) as the project's durable master. */
+export async function chooseMaster(
+  projectId: string,
+  presetId: string,
+  source: MasterSource = "original",
+): Promise<Record<string, unknown>> {
+  const res = await apiRequest(
+    projectUrl(projectId, "/masters"),
+    jsonInit("POST", { preset_id: presetId, source }),
+  );
+  return res.json();
+}
+
+/** A signed, short-lived URL of a project's media (asset or session render). */
+export async function getMediaUrl(projectId: string, query: MediaQuery): Promise<SignedMedia> {
+  const params = new URLSearchParams();
+  if (query.kind) params.set("kind", query.kind);
+  if (query.presetId) params.set("preset_id", query.presetId);
+  if (query.source) params.set("source", query.source);
+  if (query.assetId) params.set("asset_id", query.assetId);
+  const res = await apiRequest(projectUrl(projectId, `/media?${params.toString()}`));
+  return res.json();
+}
+
+/** Queue the mix of the project's session. */
+export async function submitProjectSessionMix(
+  projectId: string,
+  options: Record<string, unknown> = {},
+): Promise<SubmittedProjectJob> {
+  const res = await apiRequest(projectUrl(projectId, "/jobs/session-mix"), jsonInit("POST", options));
+  return res.json();
+}
+
+/** The project's jobs, newest first (`active`: only those still running). */
+export async function listProjectJobs(projectId: string, active = false): Promise<ProjectJob[]> {
+  const res = await apiRequest(projectUrl(projectId, `/jobs${active ? "?active=1" : ""}`));
+  return res.json();
+}
+
+/** Status and result of one job of the project. */
+export async function getProjectJob(
+  projectId: string,
+  jobId: string,
+): Promise<Record<string, unknown>> {
+  const res = await apiRequest(projectUrl(projectId, `/jobs/${encodeURIComponent(jobId)}`));
+  return res.json();
+}
+
+/** Soft-delete the project: hidden at once, its audio kept 30 days. */
+export async function deleteProject(projectId: string): Promise<void> {
+  await apiRequest(projectUrl(projectId), { method: "DELETE" });
+}
