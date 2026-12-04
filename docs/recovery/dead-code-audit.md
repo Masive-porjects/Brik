@@ -249,3 +249,15 @@ Solo se aplican los lotes SEGURO, un commit por lote con checks completos. PROBA
 
 | Lote | Estado | Commit | Checks |
 |---|---|---|---|
+| B1 (módulos Studio sin importadores) | aplicado | `b0b5329` | tsc, lint (54 warnings, 0 errores), vitest 340, next build |
+| B2 (exports Studio sin uso) | aplicado | `e93a080` | tsc, lint, vitest 340, next build |
+| B3 (iconos de la plantilla create-next-app) | aplicado | `3de222f` | tsc, lint, vitest 340, next build |
+| B4 (andamiaje FASE 1–3 de `engine.py`) | aplicado | `e224b64` | pytest 2235 passed, ruff, mypy 37 → 31 |
+| B5 (símbolos backend sin uso) | aplicado | `b19b922` | pytest 2235 passed, ruff, mypy 37 |
+| B6 (`apps/audiomind/4`, `e2e/helpers/__init__.py`) | aplicado | `485a768` | pytest 2235 passed, ruff, mypy 31 |
+| D1 (auditoría raíz y reporte IA viejo → `docs/archive/`) | archivado | `7be1703` | enlaces revisados |
+| D2 (specs 01, 05, 06, 07 → `docs/archive/specs/`) | archivado | `697bc6e` | enlaces actualizados en `AGENTS.md`, `docs/README.md`, `ESTADO_PROYECTO.md` y el índice de specs |
+| P2 (cola nocturna 6) | aplicado | `d5c0ce3` | tsc, lint, vitest 340, next build |
+| P3 (cola nocturna 6) | aplicado | `a1536c3` + `ea669ae` (import sobrante) | tsc, lint 54 warnings, vitest 340, next build |
+
+Resto de PROBABLE: no se aplicó ninguno. P8 tiene una duda de convención (los barrels son la API pública del slice), no solo "sin referencias". P1, P4, P5, P6, P7, P9 a P14 tienen dudas de documentación, tests, dependencias o uso manual. Todos quedan para el dueño, igual que los DUDOSO.
