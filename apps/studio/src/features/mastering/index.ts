@@ -1,6 +1,5 @@
 export { useMasteringWorkflow } from "./hooks/useMasteringWorkflow";
 export { useProcessingProgress } from "./hooks/useProcessingProgress";
-export { useMasteringJob } from "./hooks/useMasteringJob";
 export { MasteringProvider, useMastering } from "./context/MasteringContext";
 export { default as MasteringHeader } from "./components/MasteringHeader";
 export { default as MasteringOverlays } from "./components/MasteringOverlays";

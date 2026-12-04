@@ -53,8 +53,6 @@ import {
   submitAgentAnalyzeJob,
   chatWithBrik,
   downloadMastered,
-  submitMasterJob,
-  getMasterJobStatus,
   type ProjectDocumentV1,
 } from '@/adapters/api/client';
 
@@ -1841,8 +1839,6 @@ describe('session/job routes — Supabase bearer (ownership)', () => {
     { name: 'streamAgentJobEvents', url: `${API}/jobs/agent/${JOB}/events`, run: () => drain(streamAgentJobEvents(JOB)) },
     { name: 'chatWithBrik', url: `${API}/agent/chat`, run: () => chatWithBrik(SID, 'hola') },
     { name: 'downloadMastered', url: `${API}/session/${SID}/download/wav`, run: () => downloadMastered(SID, 'wav') },
-    { name: 'submitMasterJob', url: `${API}/jobs/master`, run: () => submitMasterJob({ track_id: 't1' }) },
-    { name: 'getMasterJobStatus', url: `${API}/jobs/master/${JOB}`, run: () => getMasterJobStatus(JOB) },
   ];
 
   let fetchMock: ReturnType<typeof vi.fn>;
