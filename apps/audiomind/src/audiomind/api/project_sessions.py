@@ -1,0 +1,203 @@
+"""DSP session bound to a project (docs/design/studio-projects.md, phase 1).
+
+``POST /api/projects/{project_id}/session`` gives the Studio a backend DSP
+session for the project's original asset without uploading the audio again:
+
+* ownership comes from the project row (the caller's token, RLS), so another
+  user's project answers 404 exactly like one that does not exist;
+* the source is the newest ``kind='original'`` asset whose upload was
+  confirmed (``media_hash`` set by ``PATCH /projects/{id}/assets/{aid}``);
+* the session's ``original_r2_key`` IS that asset's key: the backend downloads
+  the object once (:func:`ensure_original_local`) and every later rehydration
+  reads the same object, so R2 never holds a second copy;
+* a live session for the same project, owner and original is reused;
+* the response carries ids only, never an R2 key.
+
+Nothing here deletes R2 objects: the asset's object belongs to the project.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
+
+from audiomind.api.auth import UserContext, get_user_context
+from audiomind.api.projects import _client_for, _get_owned_project
+from audiomind.api.session_access import ensure_original_local
+from audiomind.api.upload import sessions
+from audiomind.models.audio import ProcessingStatus, SessionData
+from audiomind.services import session_fencing
+from audiomind.services.project_jobs import _resolve_original_asset
+from audiomind.session_store import (
+    forget_session,
+    persist_session_confirmed,
+    save_sessions,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/projects", tags=["projects"])
+
+#: One lock per project, so two concurrent opens create a single session.
+_open_locks: dict[str, asyncio.Lock] = {}
+
+#: Background analyses, kept referenced until they finish.
+_background_tasks: set[asyncio.Future[Any]] = set()
+
+_NO_ORIGINAL_DETAIL = "El proyecto no tiene un audio original listo."
+_ORIGINAL_UNAVAILABLE_DETAIL = "No se pudo recuperar el audio original del proyecto."
+_PERSIST_FAILED_DETAIL = "No se pudo guardar la sesión. Prueba de nuevo."
+
+
+class ProjectSessionOut(BaseModel):
+    """The DSP session of a project. Ids only: no storage key is exposed."""
+
+    project_id: str
+    asset_id: str
+    session_id: str
+    status: str
+    reused: bool
+
+
+def _confirmed_original(client: Any, project_id: str, user_id: str) -> dict[str, Any]:
+    """The newest original asset with a confirmed upload, or 409."""
+    try:
+        asset = _resolve_original_asset(client, project_id, user_id, None)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL) from exc
+    if not asset.get("r2_key") or not asset.get("media_hash"):
+        raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
+    # RLS lets a user write any ``r2_key`` into their own row. Only the key the
+    # presign minted for this project and asset is ever read with the service
+    # credentials (``projects/{project_id}/original/{asset_id}.{ext}``).
+    minted = f"projects/{project_id}/original/{asset.get('id', '')}.".lower()
+    if not str(asset["r2_key"]).lower().startswith(minted):
+        logger.warning("Project %s original asset has a foreign key; refusing it", project_id)
+        raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
+    return asset
+
+
+def _live_session(project_id: str, user_id: str, key: str) -> SessionData | None:
+    """A reusable session of this project, owner and original, if any."""
+    for session in sessions.values():
+        if (
+            session.project_id == project_id
+            and session.owner_id == user_id
+            and session.original_r2_key == key
+            and session.status != ProcessingStatus.ERROR
+        ):
+            return session
+    return None
+
+
+def _out(session: SessionData, *, reused: bool) -> ProjectSessionOut:
+    return ProjectSessionOut(
+        project_id=str(session.project_id),
+        asset_id=str(session.project_asset_id),
+        session_id=session.session_id,
+        status=session.status.value,
+        reused=reused,
+    )
+
+
+def _discard_local(session: SessionData) -> None:
+    session_fencing.forget(session.session_id)
+    if session.original_path:
+        Path(session.original_path).unlink(missing_ok=True)
+
+
+def _roll_back_unpersisted(session: SessionData) -> None:
+    """Undo a session the store did not confirm: memory and durable row together.
+
+    Same contract as the upload rollback: the row may have landed after a
+    timeout, so it is deleted through ``forget_session``; the local copy is
+    removed only when that rollback was confirmed. The R2 object belongs to
+    the project and is never touched.
+    """
+    if forget_session(sessions, session.session_id):
+        _discard_local(session)
+    else:
+        logger.warning("Rollback of project session %s was not confirmed", session.session_id)
+
+
+def _analyze(path: str) -> Any:
+    from audiomind.analysis.analyzer import analyze_audio
+
+    return analyze_audio(path)
+
+
+def _finish_analysis(session: SessionData, token: session_fencing.FenceToken) -> None:
+    """Analyze the original and publish it unless the session moved on.
+
+    Runs off the event loop. The result lands only while the fence token is
+    current (no reset or delete since the session opened) and the session is
+    still ``ANALYZING``, so a late analysis never overwrites newer state.
+    """
+    try:
+        analysis = _analyze(str(session.original_path))
+    except Exception:
+        logger.warning("Analysis of project session %s failed", session.session_id)
+        analysis = None
+    with session_fencing.hold(token, session) as verdict:
+        if not (verdict.entry and session.status == ProcessingStatus.ANALYZING):
+            return
+        session.analysis = analysis
+        session.status = ProcessingStatus.UPLOADED
+    save_sessions(sessions)
+
+
+def _schedule_analysis(session: SessionData) -> None:
+    token = session_fencing.snapshot(session)
+    task = asyncio.get_running_loop().run_in_executor(None, _finish_analysis, session, token)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+@router.post("/{project_id}/session", response_model=ProjectSessionOut)
+async def open_project_session(
+    project_id: str,
+    response: Response,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> ProjectSessionOut:
+    """Open (201) or reuse (200) the DSP session of a project the caller owns."""
+    client = _client_for(ctx)
+    _get_owned_project(client, project_id, ctx.user_id)
+    asset = _confirmed_original(client, project_id, ctx.user_id)
+    key = str(asset["r2_key"])
+
+    lock = _open_locks.setdefault(project_id, asyncio.Lock())
+    async with lock:
+        live = _live_session(project_id, ctx.user_id, key)
+        if live is not None:
+            response.status_code = status.HTTP_200_OK
+            return _out(live, reused=True)
+
+        session = SessionData(
+            session_id=str(uuid.uuid4()),
+            owner_id=ctx.user_id,
+            is_demo=False,
+            status=ProcessingStatus.ANALYZING,
+            original_filename=asset.get("original_filename"),
+            original_r2_key=key,
+            project_id=project_id,
+            project_asset_id=str(asset.get("id", "")),
+        )
+        # Downloads the asset's own object; never writes to R2.
+        if not await asyncio.to_thread(ensure_original_local, session):
+            _discard_local(session)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, _ORIGINAL_UNAVAILABLE_DETAIL)
+
+        sessions[session.session_id] = session
+        if not persist_session_confirmed(sessions, session.session_id):
+            _roll_back_unpersisted(session)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _PERSIST_FAILED_DETAIL)
+
+        _schedule_analysis(session)
+        response.status_code = status.HTTP_201_CREATED
+        return _out(session, reused=False)

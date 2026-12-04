@@ -134,6 +134,8 @@ Cada fase es un PR chico con sus tests, y el sistema queda usable después de ca
 | F7 Stems y beats durables | Stems y beats se suben a R2 como assets | reinicio del Container → stems siguen disponibles | Nada del usuario vive solo en disco local |
 | F8 Limpieza | Se retiran `session_id`/`trackId` del cliente, escrituras a `tracks`/`masters`/Storage y código muerto | suites completas + e2e | El cliente solo conoce `project_id`, `asset_id` y `job_id` |
 
+**Estado de F1:** implementada en la rama `feature/studio-projects` (`api/project_sessions.py`, pruebas en `tests/test_project_sessions.py`). Además de los criterios de la tabla: un original cuya subida no se confirmó (`media_hash` vacío) responde 409; si la sesión no se puede persistir, responde 503 y se revierte; el análisis solo publica si la sesión no se reseteó. Ninguna pantalla del Studio la usa todavía (F2).
+
 **Restricción de Supabase:** la base `cugltenppujxjuesrqim` es producción compartida (D5). Las migraciones de F3 en
 adelante se escriben en el repo pero **no se aplican** hasta que exista el proyecto develop separado (bloque 4) o el
 owner lo autorice con respaldo previo.
