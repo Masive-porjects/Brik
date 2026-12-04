@@ -308,6 +308,8 @@ def _register_stem(
         "project_id": project_id,
         "user_id": user_id,
         "kind": "stem",
+        # Develop keeps a legacy NOT NULL ``type`` column; it mirrors ``kind``.
+        "type": "stem",
         "stem_name": stem_name,
         "r2_key": r2_key,
         # The stem inherits the SOURCE media_hash: it is the lineage key that

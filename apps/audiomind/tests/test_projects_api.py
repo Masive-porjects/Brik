@@ -286,6 +286,8 @@ class TestPresignAssets:
         stored = fake_db.tables["audio_assets"][0]
         assert stored["user_id"] == "user-a"
         assert stored["r2_key"] == body["r2_key"]
+        # Develop still has the legacy NOT NULL ``type`` column (Bloque 3A U2).
+        assert stored["type"] == stored["kind"] == "original"
 
     def test_presign_on_a_foreign_project_is_404(self, fake_db: _FakeClient) -> None:
         pid = self._project("tok_a")

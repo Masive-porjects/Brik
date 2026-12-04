@@ -441,6 +441,8 @@ def _register_master_asset(
         "project_id": project_id,
         "user_id": user_id,
         "kind": "master",
+        # Develop keeps a legacy NOT NULL ``type`` column; it mirrors ``kind``.
+        "type": "master",
         "r2_key": r2_key,
         "duration_seconds": duration_seconds,
         "sample_rate": sample_rate,

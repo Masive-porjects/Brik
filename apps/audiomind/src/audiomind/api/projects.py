@@ -490,6 +490,8 @@ async def presign_asset(
         "project_id": project_id,
         "user_id": ctx.user_id,
         "kind": payload.kind,
+        # Develop keeps a legacy NOT NULL ``type`` column; it mirrors ``kind``.
+        "type": payload.kind,
         "stem_name": payload.stem_name,
         "r2_key": r2_key,
         "original_filename": payload.original_filename,
