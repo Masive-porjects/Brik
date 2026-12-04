@@ -254,11 +254,13 @@ def prune_expired_sessions(now: float | None = None) -> list[str]:
                 # Forget the idle mark either way; the next use touches it again.
                 _activity.pop(session_id, None)
             continue  # owned: memory and durable row always stay
+        # Fence the session off FIRST: a render still in flight (a preset, a
+        # pre-render) must never publish into it (or into a later session
+        # behind the same id), and a file it promoted before this line is
+        # deleted below (review #4, R4-11).
+        session_fencing.forget(session_id)
         _remove_session_files(session_id, _prerender_cache)
         sessions.pop(session_id, None)
-        # A render still in flight for this session must never publish into
-        # it (or into a later session behind the same id).
-        session_fencing.forget(session_id)
         _activity.pop(session_id, None)
         mark_deleted(session_id)
         pruned.append(session_id)

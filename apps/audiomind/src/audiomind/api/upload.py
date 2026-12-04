@@ -205,6 +205,7 @@ async def upload_audio(
                         session_id=session_id,
                         input_path=str(file_path),
                         analysis=session.analysis,
+                        token=token,
                     )
                 except Exception:
                     pass  # Pre-render is best-effort; never break upload

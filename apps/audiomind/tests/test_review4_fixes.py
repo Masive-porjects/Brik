@@ -10,6 +10,10 @@
 * F3 (B2b R4-10): the upload's background analysis sets ``uploaded`` only
   while the session is still the one it analyzed and still ``analyzing``; a
   master request that started meanwhile keeps its ``processing``.
+* F4 (B2b R4-11): the demo prune fences the session off (``forget``) before
+  it deletes its files and state, and a pre-render still running at prune
+  time publishes nothing (no file, no cache entry). A reset does not fence
+  the pre-render cache off: it renders the original, which a reset keeps.
 
 Isolation follows ``test_session_fencing.py`` (two DSP slots, in-memory R2,
 gated DSP fake that writes at the end).
@@ -31,7 +35,8 @@ import audiomind.api.mastering as mastering_mod
 from audiomind.api.auth import DEV_USER_ID, UserContext
 from audiomind.api.upload import sessions
 from audiomind.config import settings
-from audiomind.services import demo_guard, storage
+from audiomind.processing.presets import PRESET_CHAINS
+from audiomind.services import demo_guard, session_fencing, storage
 from tests.test_render_temp_paths import (
     _eventually,
     _parts,
@@ -57,6 +62,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     sessions.clear()
     mastering_mod._prerender_cache.clear()
     demo_guard.clear_flights()
+    demo_guard.clear_activity()
     monkeypatch.setattr(settings, "license_key", "")
     monkeypatch.setattr(settings, "demo_max_duration_seconds", 0.0)
     monkeypatch.setattr(settings, "prebuilt_dir", tmp_path / "prebuilt")
@@ -72,6 +78,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     settings.max_concurrent_dsp = previous_width
     demo_guard.reset_gate()
     demo_guard.clear_flights()
+    demo_guard.clear_activity()
     sessions.clear()
     mastering_mod._prerender_cache.clear()
 
@@ -277,3 +284,77 @@ class TestUploadAnalysisKeepsNewerState:
         asyncio.run(scenario())
 
         assert seen["after_analysis"] == "processing", "the analysis overwrote it"
+
+
+# ── F4 (B2b R4-11) the demo prune fences the session off first ──────────
+
+
+def _trigger_prerender(sid: str) -> None:
+    asyncio.run(mastering_mod.trigger_prerender(sid, sessions[sid], None))
+
+
+def _drain_prerender() -> None:
+    """The pre-render pool has one worker: a no-op job runs after every render."""
+    mastering_mod._prerender_executor.submit(lambda: None).result(timeout=_WAIT)
+
+
+class TestPruneFencesInFlightWork:
+    def _idle_demo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+        monkeypatch.setattr(settings, "session_ttl_minutes", 60)
+        sid = _register(tmp_path, owner_id=None)
+        sessions[sid].is_demo = True
+        demo_guard.touch(sid, now=1000)
+        return sid
+
+    def test_the_prune_fences_the_session_off_before_it_deletes_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = self._idle_demo(tmp_path, monkeypatch)
+        session = sessions[sid]
+        token = session_fencing.snapshot(session)
+        publishable_while_deleting: list[bool] = []
+        real_remove = demo_guard._remove_session_files
+
+        def _spy_remove(session_id: str, cache: Any) -> None:
+            publishable_while_deleting.append(
+                session_fencing.may_publish_entry(token, session)
+            )
+            real_remove(session_id, cache)
+
+        monkeypatch.setattr(demo_guard, "_remove_session_files", _spy_remove)
+
+        assert demo_guard.prune_expired_sessions(now=100000) == [sid]
+        assert publishable_while_deleting == [False]
+        assert sid not in sessions
+
+    def test_a_prerender_running_at_prune_time_publishes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsp: GatedDsp
+    ) -> None:
+        sid = self._idle_demo(tmp_path, monkeypatch)
+        dsp.gate(0)
+        _trigger_prerender(sid)
+        _wait(dsp.entered[0])
+
+        assert demo_guard.prune_expired_sessions(now=100000) == [sid]
+        dsp.release[0].set()
+        _drain_prerender()
+
+        assert list(settings.output_dir.glob(f"{sid}*")) == []
+        assert sid not in mastering_mod._prerender_cache
+
+    def test_a_reset_during_a_prerender_still_fills_the_cache(
+        self, tmp_path: Path, dsp: GatedDsp
+    ) -> None:
+        sid = _register(tmp_path)
+        dsp.gate(0)
+        _trigger_prerender(sid)
+        _wait(dsp.entered[0])
+
+        assert client.post(f"/api/session/{sid}/reset").status_code == 200
+        dsp.release[0].set()
+        _drain_prerender()
+
+        first = next(iter(PRESET_CHAINS))
+        entry = mastering_mod._prerender_cache[sid][first]
+        assert entry["status"] == "completed"
+        assert Path(entry["output_path"]).read_bytes() == b"RENDER-0"

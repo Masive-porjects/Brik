@@ -155,21 +155,29 @@ def _prerender_single_preset(
     preset_id: str,
     input_path: str,
     analysis: AnalysisResult | None,
+    token: FenceToken | None = None,
 ) -> None:
     """Process a single preset and store the result in _prerender_cache.
 
-    Runs inside _prerender_executor — one thread per preset.
+    Runs inside _prerender_executor — one thread per preset. ``token`` is the
+    fence the pre-render was scheduled under: once the session is deleted or
+    pruned it renders nothing and publishes nothing (``None``: unfenced).
     """
+    if token is not None and not session_fencing.may_publish_cache(
+        token, sessions.get(session_id)
+    ):
+        return  # deleted before this preset's turn came
     cache = _prerender_cache.get(session_id, {})
     entry = cache.get(preset_id, {})
     entry["status"] = "processing"
     entry["progress"] = 0.0
 
-    # The cache is not session state, so there is no fence to check. It
-    # therefore owns its own file, never one a session publishes (the
-    # on-demand ``{sid}_{preset}_mastered.wav`` can be the active master), and
-    # still lands on a temp file first so a reader never sees half of it
-    # (Bloque 3A S3). Adoption copies from it or points at it, under the fence.
+    # The cache is not session state: a reset keeps it (it renders the
+    # original), only a delete or prune fences it off. It owns its own file,
+    # never one a session publishes (the on-demand
+    # ``{sid}_{preset}_mastered.wav`` can be the active master), and still
+    # lands on a temp file first so a reader never sees half of it (Bloque 3A
+    # S3). Adoption copies from it or points at it, under the fence.
     target = RenderTarget.for_final(_prerender_output_path(session_id, preset_id))
     try:
         params = _build_preset_params(preset_id)
@@ -186,9 +194,13 @@ def _prerender_single_preset(
             progress_cb=update_progress,
         )
         published = target.published_path(result.get("output_path"))
-        target.promote()
-
-        entry["output_path"] = str(published)
+        # A prune deletes the session's files after it forgets the fence, so
+        # a file promoted here is either deleted by it or never promoted.
+        with session_fencing.hold(token, sessions.get(session_id)) as fence:
+            if not fence.cache:
+                return  # pruned or deleted meanwhile: the temp is discarded
+            target.promote()
+            entry["output_path"] = str(published)
         entry["master_result"] = _master_result_from_engine(result)
         entry["progress"] = 1.0
 
@@ -217,12 +229,18 @@ def _prerender_all_presets(
     session_id: str,
     input_path: str,
     analysis: AnalysisResult | None,
+    token: FenceToken | None = None,
 ) -> None:
     """Launch pre-rendering of all presets in parallel (background task).
 
     Called after upload/analysis completes. Each preset runs in its own
     thread via _prerender_executor. Results are stored in _prerender_cache.
+    ``token`` is a fence snapshot taken while the session was live.
     """
+    if token is not None and not session_fencing.may_publish_cache(
+        token, sessions.get(session_id)
+    ):
+        return  # deleted before scheduling: no cache for a gone session
     _prerender_cache[session_id] = {}
     for preset_id in PRESET_CHAINS:
         _prerender_cache[session_id][preset_id] = {
@@ -239,6 +257,7 @@ def _prerender_all_presets(
             preset_id,
             input_path,
             analysis,
+            token,
         )
 _RETRY_INTENSITY_SCALE = 0.8
 
@@ -1788,6 +1807,8 @@ async def trigger_prerender(
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
         )
+    # Taken before the analysis await: a prune meanwhile fences the renders off.
+    token = session_fencing.snapshot(session)
 
     # If already pre-rendered, return current status
     if session_id in _prerender_cache:
@@ -1816,6 +1837,7 @@ async def trigger_prerender(
         session_id=session_id,
         input_path=session.original_path,
         analysis=session.analysis,
+        token=token,
     )
     save_sessions(sessions)
 

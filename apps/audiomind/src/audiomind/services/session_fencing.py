@@ -26,7 +26,10 @@ between the check and the stamp, inside :func:`hold`:
   current epoch AND generation: only the newest master request publishes;
 * an ENTRY (a preset cache entry, the mix, the agent's treatment) needs the
   same session, the same owner and a current epoch: a newer master request
-  does not invalidate a finished preset render, a reset or delete does.
+  does not invalidate a finished preset render, a reset or delete does;
+* the PRE-RENDER cache (``_prerender_cache``: factory presets rendered from
+  the original) needs the same session and owner, and no delete since the
+  token: a reset keeps the original, so it does not fence the cache off.
 
 :func:`snapshot` captures the current values without bumping the generation,
 for background jobs (mix, agent) that a newer master request must not stop.
@@ -56,6 +59,9 @@ _epochs = itertools.count(1)
 class _FenceState:
     epoch: int
     generation: int = 0
+    #: The epoch the state was created with. It never changes, so it tells
+    #: one lifetime of a session id from the next (a delete, then a lookup).
+    born: int = 0
 
 
 _states: dict[str, _FenceState] = {}
@@ -69,6 +75,7 @@ class FenceToken:
     owner_id: str | None
     epoch: int
     generation: int
+    born: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,13 +84,15 @@ class FenceVerdict:
 
     active: bool
     entry: bool
+    cache: bool = True
 
 
 def _state_for(session_id: str) -> _FenceState:
     """The state of ``session_id``, created on first use. Caller holds the lock."""
     state = _states.get(session_id)
     if state is None:
-        state = _FenceState(epoch=next(_epochs))
+        epoch = next(_epochs)
+        state = _FenceState(epoch=epoch, born=epoch)
         _states[session_id] = state
     return state
 
@@ -94,6 +103,7 @@ def _token(session: Any, state: _FenceState) -> FenceToken:
         owner_id=getattr(session, "owner_id", None),
         epoch=state.epoch,
         generation=state.generation,
+        born=state.born,
     )
 
 
@@ -150,6 +160,13 @@ def may_publish_active(token: FenceToken, session: Any) -> bool:
         )
 
 
+def may_publish_cache(token: FenceToken, session: Any) -> bool:
+    """Same session and owner, and no delete since the token (a reset is fine)."""
+    with _lock:
+        state = _same_session(token, session)
+        return state is not None and state.born == token.born
+
+
 @contextmanager
 def hold(token: FenceToken | None, session: Any) -> Iterator[FenceVerdict]:
     """Check ``token`` and keep the fence closed while the caller stamps.
@@ -164,11 +181,12 @@ def hold(token: FenceToken | None, session: Any) -> Iterator[FenceVerdict]:
     """
     with _lock:
         if token is None:
-            yield FenceVerdict(active=True, entry=True)
+            yield FenceVerdict(active=True, entry=True, cache=True)
             return
         yield FenceVerdict(
             active=may_publish_active(token, session),
             entry=may_publish_entry(token, session),
+            cache=may_publish_cache(token, session),
         )
 
 
