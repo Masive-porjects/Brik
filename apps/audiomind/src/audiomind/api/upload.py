@@ -16,7 +16,13 @@ from audiomind.models.audio import (
     ProcessingStatus,
     SessionData,
 )
-from audiomind.services import demo_guard, object_keys, r2_ledger, storage
+from audiomind.services import (
+    demo_guard,
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+)
 from audiomind.services.audio_formats import (
     SUPPORTED_FORMATS_TEXT,
     AudioFormatError,
@@ -169,6 +175,10 @@ async def upload_audio(
     # Auto-analyze the uploaded audio in the background so the upload
     # returns immediately and the event loop never blocks on librosa.
     loop = asyncio.get_running_loop()
+    # The analysis only closes the state it started from: a master request,
+    # a reset or a delete while it runs is newer and keeps its own status
+    # (review #4, R4-10).
+    token = session_fencing.snapshot(session)
 
     def _analyze() -> None:
         try:
@@ -178,7 +188,9 @@ async def upload_audio(
         except Exception:
             pass  # Analysis is optional on upload; process will do it if needed
         finally:
-            session.status = ProcessingStatus.UPLOADED
+            with session_fencing.hold(token, session) as fence:
+                if fence.entry and session.status == ProcessingStatus.ANALYZING:
+                    session.status = ProcessingStatus.UPLOADED
             # Trigger pre-render of all presets once analysis is ready —
             # ONLY in the default "all" mode. Demo ("on_demand") uploads
             # finish with status "uploaded" and zero automatic preset DSP.

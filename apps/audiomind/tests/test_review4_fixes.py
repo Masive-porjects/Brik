@@ -7,6 +7,9 @@
   the source, so a request after a reset, or for the other source, never
   joins (and publishes) a render it did not ask for; requests that do share
   a flight upload its bytes once.
+* F3 (B2b R4-10): the upload's background analysis sets ``uploaded`` only
+  while the session is still the one it analyzed and still ``analyzing``; a
+  master request that started meanwhile keeps its ``processing``.
 
 Isolation follows ``test_session_fencing.py`` (two DSP slots, in-memory R2,
 gated DSP fake that writes at the end).
@@ -14,13 +17,18 @@ gated DSP fake that writes at the end).
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Iterator
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import UploadFile
 
 import audiomind.api.mastering as mastering_mod
+from audiomind.api.auth import DEV_USER_ID, UserContext
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.services import demo_guard, storage
@@ -209,3 +217,63 @@ class TestPresetFlightKey:
         assert len(r2.uploads) == 1, "the shared render was uploaded twice"
         assert session.master_r2_key == entry.r2_key == r2.keys[0]
         assert session.mastered_path == entry.output_path
+
+
+# ── F3 (B2b R4-10) the upload analysis never overwrites a newer state ───
+
+
+class TestUploadAnalysisKeepsNewerState:
+    def test_a_master_started_during_the_analysis_stays_processing(
+        self, dsp: GatedDsp, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The upload runs on a loop of its own that stays open, so the
+        background analysis really overlaps the master request (a TestClient
+        upload would wait for it before returning)."""
+        import audiomind.analysis.analyzer as analyzer
+        import audiomind.api.upload as upload_mod
+
+        monkeypatch.setattr(settings, "prerender_mode", "on_demand")
+        entered, release = threading.Event(), threading.Event()
+
+        def _slow_analysis(_path: Any) -> Any:
+            entered.set()
+            assert release.wait(_WAIT), "the test never released the analysis"
+            return _analysis()
+
+        saved = threading.Event()
+        real_save = upload_mod.save_sessions
+
+        def _spy_save(store: Any) -> None:
+            try:
+                real_save(store)
+            finally:
+                saved.set()
+
+        monkeypatch.setattr(analyzer, "analyze_audio", _slow_analysis)
+        monkeypatch.setattr(upload_mod, "save_sessions", _spy_save)
+        dsp.gate(0)
+        seen: dict[str, str] = {}
+
+        def _while_the_analysis_runs(sid: str) -> None:
+            _wait(entered)
+            pool, render = _in_background(lambda: _process(sid))
+            _wait(dsp.entered[0])
+            assert sessions[sid].status.value == "processing"
+            saved.clear()
+            release.set()  # the analysis finishes while the master renders
+            assert saved.wait(_WAIT), "the analysis never finished"
+            seen["after_analysis"] = sessions[sid].status.value
+            dsp.release[0].set()
+            assert render.result(timeout=_WAIT).status_code == 200
+            pool.shutdown()
+
+        async def scenario() -> None:
+            upload = UploadFile(file=BytesIO(_wav_bytes()), filename="tema.wav")
+            session = await upload_mod.upload_audio(
+                UserContext(user_id=DEV_USER_ID, token=None), upload
+            )
+            await asyncio.to_thread(_while_the_analysis_runs, session.session_id)
+
+        asyncio.run(scenario())
+
+        assert seen["after_analysis"] == "processing", "the analysis overwrote it"
