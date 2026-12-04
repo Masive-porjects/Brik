@@ -13,6 +13,7 @@ and the R2 ledger is pinned into ``tmp_path`` by ``conftest.py``.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -662,3 +663,139 @@ class TestUnfencedBehaviorStillWorks:
         assert sessions[sid].mix_status == "completed"
         assert sessions[sid].mix_r2_key == r2.keys[-1]
         assert _ledger("stale_fence") == []
+
+
+# ── Review #4 regressions ──────────────────────────────────────────────
+
+
+def _download_then(monkeypatch: pytest.MonkeyPatch, during: Callable[[], None]) -> None:
+    """A fake R2 download that lets ``during`` run while the bytes are in flight."""
+
+    def fake(_key: str, local: str) -> str:
+        Path(local).write_bytes(b"REHYDRATED-OLD-BYTES")
+        during()
+        return local
+
+    monkeypatch.setattr(storage, "download_to", fake)
+
+
+class TestRehydrationIsFenced:
+    """Review #4 finding 1: rehydration wrote pointers after its download."""
+
+    def test_a_reset_during_master_rehydration_does_not_restore_the_master(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        session.master_r2_key = K_OLD
+
+        def reset() -> None:
+            session_fencing.invalidate(sid)
+            session.mastered_path = None
+            session.master_r2_key = None
+
+        _download_then(monkeypatch, reset)
+        asyncio.run(mastering_mod._resolve_master_file(session, None, missing_detail="none"))
+
+        assert session.mastered_path is None
+        assert session.master_r2_key is None
+
+    def test_a_master_published_during_rehydration_keeps_its_pointer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        session.master_r2_key = K_OLD
+        newer = settings.output_dir / f"{sid}_newer.wav"
+        newer.write_bytes(b"NEW")
+
+        def publish() -> None:
+            session.mastered_path = str(newer)
+            session.master_r2_key = K_FUEGO
+
+        _download_then(monkeypatch, publish)
+        asyncio.run(mastering_mod._resolve_master_file(session, None, missing_detail="none"))
+
+        assert session.mastered_path == str(newer)
+        assert session.master_r2_key == K_FUEGO
+
+    def test_a_mix_published_during_mix_rehydration_is_not_replaced(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        session.mix_r2_key = K_OLD
+        newer = settings.output_dir / f"{sid}_newer_mix.wav"
+        newer.write_bytes(b"NEW-MIX")
+
+        def publish() -> None:
+            session.mix_path = str(newer)
+            session.mix_r2_key = K_CINTA
+
+        _download_then(monkeypatch, publish)
+        result = asyncio.run(mastering_mod._hydrate_mix_from_r2(session))
+
+        assert session.mix_path == str(newer)
+        assert session.mix_r2_key == K_CINTA
+        assert result != str((settings.output_dir / f"{sid}_mix_from_r2.wav").resolve())
+
+    def test_rehydration_still_caches_the_pointer_when_nothing_changed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        session.master_r2_key = K_OLD
+        _download_then(monkeypatch, lambda: None)
+
+        target = asyncio.run(
+            mastering_mod._resolve_master_file(session, None, missing_detail="none")
+        )
+
+        assert session.mastered_path == str(target)
+
+
+class TestLateUploadAfterSwitchBack:
+    """Review #4 finding 3: a switch-back during the preset's own upload left
+    master_r2_key empty although the active master is that preset."""
+
+    def test_the_late_upload_aligns_the_master_key_with_the_active_preset(
+        self, tmp_path: Path
+    ) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        fuego = _completed_entry(sid, "fuego", None)
+        token = session_fencing.acquire(session)  # the fuego request
+        # The user switches to cinta and back to fuego while fuego uploads.
+        session_fencing.acquire(session)
+        session_fencing.acquire(session)
+        session.mastered_path = fuego.output_path
+        session.master_r2_key = None
+
+        key = asyncio.run(
+            mastering_mod._persist_master_to_r2(
+                session, fuego.output_path, preset_id="fuego", token=token
+            )
+        )
+
+        assert key is not None
+        assert fuego.r2_key == key
+        assert session.master_r2_key == key
+
+    def test_the_late_upload_leaves_another_active_preset_alone(self, tmp_path: Path) -> None:
+        sid = _register(tmp_path)
+        session = sessions[sid]
+        fuego = _completed_entry(sid, "fuego", None)
+        cinta = _completed_entry(sid, "cinta", K_CINTA)
+        token = session_fencing.acquire(session)
+        session_fencing.acquire(session)
+        session.mastered_path = cinta.output_path
+        session.master_r2_key = K_CINTA
+
+        key = asyncio.run(
+            mastering_mod._persist_master_to_r2(
+                session, fuego.output_path, preset_id="fuego", token=token
+            )
+        )
+
+        assert fuego.r2_key == key
+        assert session.master_r2_key == K_CINTA

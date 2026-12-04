@@ -288,6 +288,9 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
         return None
 
     target = (settings.output_dir / f"{session.session_id}_mix_from_r2.wav").resolve()
+    # Taken before the download: a reset or a newer mix published while the
+    # bytes are in flight must win over this (older) copy (review #4).
+    token = session_fencing.snapshot(session)
     try:
         settings.output_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(storage.download_to, key, str(target))
@@ -316,8 +319,16 @@ async def _hydrate_mix_from_r2(session: SessionData) -> str | None:
         return None
 
     # Cache the recovered pointer so the next master run is a plain local read
-    # and the session is self-healing across further requests.
-    session.mix_path = str(target)
+    # and the session is self-healing across further requests, but only while
+    # the session still names the key just fetched and no reset happened.
+    with session_fencing.hold(token, session) as verdict:
+        current = verdict.entry and session.mix_r2_key == key
+        if current:
+            session.mix_path = str(target)
+    if not current:
+        _log_fenced("mix rehydration", session)
+        newer = session.mix_path
+        return newer if newer and Path(newer).exists() else None
     save_sessions(sessions)
     logger.info(
         "Rehydrated mix for session %s from R2 key %s (%d bytes)",
@@ -439,7 +450,9 @@ async def _persist_master_to_r2(
             save_sessions(sessions)
         return None
 
-    previous = _stamp_master_keys(session, key, preset_id=preset_id, token=token)
+    previous = _stamp_master_keys(
+        session, key, preset_id=preset_id, token=token, source=source
+    )
     if previous is None:
         _log_fenced("master upload", session)
         # Nothing points at the uploaded object: retention must see it.
@@ -463,6 +476,7 @@ def _stamp_master_keys(
     *,
     preset_id: str | None,
     token: FenceToken | None,
+    source: Path | None = None,
 ) -> list[str | None] | None:
     """Point the master pointers at ``key`` (``None`` clears them), fenced.
 
@@ -485,7 +499,34 @@ def _stamp_master_keys(
             previous.append(session.master_r2_key)
             session.master_r2_key = key
             stamped = True
+        elif (
+            key is not None
+            and preset_id
+            and verdict.entry
+            and _is_active_file(session, preset_id, source)
+        ):
+            # The user switched back to this preset while its upload was in
+            # flight (review #4, finding 3): the active master IS these bytes,
+            # so its durable key follows, even though this request no longer
+            # owns the active generation.
+            previous.append(session.master_r2_key)
+            session.master_r2_key = key
     return previous if stamped else None
+
+
+def _is_active_file(session: SessionData, preset_id: str, source: Path | None) -> bool:
+    """Whether the active master and the preset entry both point at ``source``."""
+    entry = session.preset_masters.get(preset_id)
+    if source is None or entry is None or not entry.output_path or not session.mastered_path:
+        return False
+    try:
+        wanted = source.resolve()
+        return (
+            Path(entry.output_path).resolve() == wanted
+            and Path(session.mastered_path).resolve() == wanted
+        )
+    except OSError:
+        return False
 
 
 def _master_hydration_target(session: SessionData, preset_id: str | None) -> Path:
@@ -546,6 +587,9 @@ async def _resolve_master_file(
         raise HTTPException(status_code=missing_status, detail=missing_detail)
 
     target = _master_hydration_target(session, preset_id)
+    # Taken before the download: a reset or a newer master published while
+    # the bytes are in flight must win over this copy (review #4, finding 1).
+    token = session_fencing.snapshot(session)
     try:
         settings.output_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(storage.download_to, key, str(target))
@@ -585,15 +629,27 @@ async def _resolve_master_file(
             ),
         )
 
-    # Cache the recovered pointer so the next request is a plain local read.
-    if entry is not None:
-        entry.output_path = str(target)
-    # ``mastered_path`` is repaired too when the key just fetched is its OWN
-    # durable pointer (the preset paths stamp both from one upload), so a
-    # preset lookup also un-breaks the legacy pointer. Never otherwise: a
-    # different key means different bytes.
-    if not preset_id or key == session.master_r2_key:
-        session.mastered_path = str(target)
+    # Cache the recovered pointer so the next request is a plain local read,
+    # only while the session still names the key just fetched and no reset
+    # happened during the download. Otherwise this request is still answered
+    # with the bytes it asked for, but the session keeps its newer state.
+    with session_fencing.hold(token, session) as verdict:
+        live = session.preset_masters.get(preset_id) if preset_id else None
+        current_key = live.r2_key if preset_id and live is not None else (
+            None if preset_id else session.master_r2_key
+        )
+        current = verdict.entry and current_key == key
+        if current:
+            if live is not None:
+                live.output_path = str(target)
+            # ``mastered_path`` is repaired too when the key just fetched is
+            # its OWN durable pointer (the preset paths stamp both from one
+            # upload). Never otherwise: a different key means different bytes.
+            if not preset_id or key == session.master_r2_key:
+                session.mastered_path = str(target)
+    if not current:
+        _log_fenced(f"{label} rehydration", session)
+        return target
     save_sessions(sessions)
     logger.info(
         "Rehydrated the %s of session %s from R2 key %s (%d bytes)",
