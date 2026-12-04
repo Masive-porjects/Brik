@@ -49,16 +49,19 @@ en vez de acotarlo, y no habría forma de distinguir el demo propio del ajeno.
 **Cómo aplicarlo:** quien sube en el demo y luego inicia sesión empieza de nuevo. Heredar el demo al iniciar sesión
 queda como idea de producto en el backlog.
 
-## D5 — La ref de Supabase de producción está PROHIBIDA (Bloque 2b, 2026-12-03)
+## D5 — Supabase: una sola base, COMPARTIDA por develop y producción (Bloque 2b, corregida en Bloque 3A, 2026-12-04)
 
-**Decisión:** todo comando remoto de Supabase apunta solo a develop, ref `cugltenppujxjuesrqim` ("WaveIA-database"),
-y se verifica la ref antes de cada comando. Producción queda prohibida en cualquier operación.
+**Decisión:** la ref `cugltenppujxjuesrqim` ("WaveIA-database") es la ÚNICA base de Supabase. Es PRODUCCIÓN
+(Vercel Production apunta ahí; el dashboard la marca main · PRODUCTION; plan Free, sin backups) y develop también la
+usa, hasta que se cree un proyecto develop separado (bloque 4). Toda operación sobre ella se trata con criterio de
+producción: verificar la ref antes de cada comando, respaldo con `supabase db dump` (esquema y datos por separado,
+fuera del repo, en `BrikMaster2027-preservation/supabase-backup-<fecha>/`) antes de cualquier cambio, y solo cambios
+autorizados explícitamente por el owner.
 
-**Qué se sabe de la ref de producción:** `supabase projects list` con la sesión de la CLI del owner devuelve un único
-proyecto, `cugltenppujxjuesrqim`. Producción no es visible para esa cuenta, así que la CLI no puede alcanzarla por
-error. La única otra ref en el repo es `jbvhqwnkqzfmtrsdllzb` (`docs/evidence/reports/REPORT_FASE_6.md`), sin
-confirmar si es producción o un proyecto antiguo: se trata como **PROHIBIDA**. El owner debe confirmar cuál es la
-ref de producción y actualizar esta entrada.
+**Corrección (2026-12-04):** la versión anterior de D5 la trataba como "develop". Por eso las migraciones del bloque 2b
+(`20261203120000_reconcile_project_schema_additive.sql`, aditiva) y del bloque 3A U4 se aplicaron sobre producción.
+La ref `jbvhqwnkqzfmtrsdllzb` NO existe en la cuenta: solo aparece en reportes históricos
+(`docs/evidence/reports/REPORT_FASE_3.md:20`, `REPORT_FASE_6.md:18,103`) y no se usa.
 
 ## D6 — Janitor de TTL apagado también en producción (Bloque 2b, 2026-12-03)
 
