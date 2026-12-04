@@ -353,41 +353,6 @@ class TestHappyPathsRenderToATempFile:
         assert _parts() == []
 
 
-class TestPresetFlightJoinedAfterAReset:
-    def test_the_request_that_owns_the_session_promotes_the_fenced_job_render(
-        self, tmp_path: Path, dsp: GatedDsp, r2: FakeR2
-    ) -> None:
-        """The job's own fence (pre-reset) rejects its render; a request that
-        joined the flight after the reset still owns the session, so it
-        renames the temp file and publishes it."""
-        sid = _register(tmp_path)
-        dsp.gate(0)
-
-        pool, first = _in_background(lambda: _process(sid, "fuego"))
-        _wait(dsp.entered[0])
-        assert client.post(f"/api/session/{sid}/reset").status_code == 200
-        joiner_pool, joiner = _in_background(lambda: _process(sid, "fuego"))
-        deadline = time.monotonic() + _WAIT
-        while sum(mastering_mod._flight_waiters.values()) < 2:
-            assert time.monotonic() < deadline, "the second request never joined"
-            time.sleep(0.01)
-        dsp.release[0].set()
-        assert first.result(timeout=_WAIT).status_code == 200
-        assert joiner.result(timeout=_WAIT).status_code == 200
-        pool.shutdown()
-        joiner_pool.shutdown()
-
-        session = sessions[sid]
-        final = (settings.output_dir / f"{sid}_fuego_mastered.wav").resolve()
-        assert len(dsp.calls) == 1, "the joiner must not run a second render"
-        assert session.mastered_path == str(final)
-        assert session.preset_masters["fuego"].status == "completed"
-        assert final.read_bytes() == b"RENDER-0"
-        assert _uploaded(r2, session.master_r2_key) == b"RENDER-0"
-        assert mastering_mod._flight_waiters == {}
-        assert _parts() == []
-
-
 # ── 5. a rejected render leaves no temporary file behind ────────────────
 
 

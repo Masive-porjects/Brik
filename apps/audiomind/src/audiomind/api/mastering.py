@@ -991,6 +991,8 @@ class _PresetRender(NamedTuple):
 #: How many requests await each preset flight. The event loop joins and
 #: leaves; the flight's done callback (a DSP thread) reads it, hence the lock.
 _flight_waiters: dict[Any, int] = {}
+#: Flights whose render one of the waiters already uploads (same lock).
+_flight_uploads: set[Any] = set()
 _flight_waiters_lock = threading.Lock()
 
 
@@ -1075,9 +1077,12 @@ async def _process_preset_on_demand(
         return session
 
     # Only the flight that is created uses its target: a request that joins
-    # an existing flight shares the target the job already writes to.
+    # an existing flight shares the target the job already writes to. A mix
+    # master has its own preset file: flights of the two sources may now run
+    # side by side and must never rename over each other's bytes.
+    suffix = "_mix" if master_input.source == "mix" else ""
     target = RenderTarget.for_final(
-        settings.output_dir / f"{session_id}_{preset_id}_mastered.wav"
+        settings.output_dir / f"{session_id}_{preset_id}{suffix}_mastered.wav"
     )
 
     def _job() -> _PresetRender:
@@ -1096,8 +1101,13 @@ async def _process_preset_on_demand(
     _publish_active(
         session, token, status=ProcessingStatus.PROCESSING, progress=0.0
     )
-    # CASE 1 / CASE 3 — create or join the shared flight future.
-    future = demo_guard.get_or_create_flight(session_id, preset_id, _job)
+    # CASE 1 / CASE 3 — create or join the shared flight future. The key
+    # carries the fence epoch and the source (review #4, R4-7/8): a request
+    # after a reset never joins (and publishes) a render started before it,
+    # and a mix master never joins a master of the original, or vice versa.
+    epoch = (token if token is not None else session_fencing.snapshot(session)).epoch
+    flight_key = f"{preset_id}:{master_input.source}:{epoch}"
+    future = demo_guard.get_or_create_flight(session_id, flight_key, _job)
     with _flight_waiters_lock:
         _flight_waiters[future] = _flight_waiters.get(future, 0) + 1
     # Every waiter may be gone (cancelled requests) when the job finishes.
@@ -1119,6 +1129,10 @@ async def _process_preset_on_demand(
 
         finished = render
         published = _publish_preset_render(session, preset_id, render, token)
+        # One upload per render, whoever of its waiters gets here first. The
+        # others have all published (they resume together), so the upload's
+        # stamp aligns ``master_r2_key`` for the active one (``_is_active_file``).
+        uploader = _claim_flight_upload(future)
     finally:
         _leave_flight(future, finished)
     if not published:
@@ -1132,12 +1146,21 @@ async def _process_preset_on_demand(
     # request still makes its finished preset entry durable (entry fence); a
     # reset or delete stops it here, before any upload.
     current = session.preset_masters.get(preset_id)
-    if current is not None and current.output_path == render.output_path:
+    if uploader and current is not None and current.output_path == render.output_path:
         if token is None or session_fencing.may_publish_entry(token, session):
             await _persist_master_to_r2(
                 session, render.output_path, preset_id=preset_id, token=token
             )
     return session
+
+
+def _claim_flight_upload(future: Any) -> bool:
+    """Whether this waiter uploads the flight's render (the first one does)."""
+    with _flight_waiters_lock:
+        if future in _flight_uploads:
+            return False
+        _flight_uploads.add(future)
+        return True
 
 
 def _leave_flight(future: Any, render: _PresetRender | None) -> None:
@@ -1152,6 +1175,7 @@ def _leave_flight(future: Any, render: _PresetRender | None) -> None:
             _flight_waiters[future] = remaining
             return
         _flight_waiters.pop(future, None)
+        _flight_uploads.discard(future)
     if render is not None:
         render.target.discard()
 

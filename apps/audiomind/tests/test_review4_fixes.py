@@ -3,6 +3,10 @@
 * F1 (B2b R4-5): ``GET /prerender/{preset}`` takes the active generation; a
   ``POST /process`` still rendering can then publish nothing, so the session
   must not be left in ``processing``.
+* F2 (B2b R4-7/8): the preset single-flight is keyed by the fence epoch and
+  the source, so a request after a reset, or for the other source, never
+  joins (and publishes) a render it did not ask for; requests that do share
+  a flight upload its bytes once.
 
 Isolation follows ``test_session_fencing.py`` (two DSP slots, in-memory R2,
 gated DSP fake that writes at the end).
@@ -12,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +24,12 @@ import audiomind.api.mastering as mastering_mod
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.services import demo_guard, storage
+from tests.test_render_temp_paths import (
+    _eventually,
+    _parts,
+    _uploaded,
+    _with_completed_mix,
+)
 from tests.test_session_fencing import (
     _WAIT,
     FakeR2,
@@ -110,3 +121,91 @@ class TestPrerenderPlaybackPublishesACompletedMaster:
         assert session.status.value == "completed", "the session stayed processing"
         assert session.progress == 1.0
         assert session.error is None
+
+
+# ── F2 (B2b R4-7/8) single-flight keyed by epoch and source ─────────────
+
+
+class TestPresetFlightKey:
+    def test_a_request_after_a_reset_runs_its_own_render(
+        self, tmp_path: Path, dsp: GatedDsp, r2: FakeR2
+    ) -> None:
+        sid = _register(tmp_path)
+        dsp.gate(0)
+
+        pool, before = _in_background(lambda: _process(sid, "fuego"))
+        _wait(dsp.entered[0])
+        assert client.post(f"/api/session/{sid}/reset").status_code == 200
+        after = _process(sid, "fuego")  # must not join the pre-reset flight
+        assert after.status_code == 200, after.text
+        dsp.release[0].set()
+        assert before.result(timeout=_WAIT).status_code == 200
+        pool.shutdown()
+
+        session = sessions[sid]
+        assert len(dsp.calls) == 2, "the post-reset request joined the old flight"
+        assert Path(session.mastered_path).read_bytes() == b"RENDER-1"
+        assert _uploaded(r2, session.master_r2_key) == b"RENDER-1"
+        assert _parts() == []
+
+    def test_a_mix_request_never_joins_an_original_flight(
+        self, tmp_path: Path, dsp: GatedDsp, r2: FakeR2, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sid = _register(tmp_path)
+        _with_completed_mix(sid)
+        inputs: list[str] = []
+
+        def _spy(input_path: Any = None, **kwargs: Any) -> dict[str, Any]:
+            inputs.append(str(input_path))
+            return dsp(input_path=input_path, **kwargs)
+
+        monkeypatch.setattr(mastering_mod, "process_audio", _spy)
+        dsp.gate(0)
+
+        url = f"/api/session/{sid}/process?preset_id=fuego"
+        pool, original = _in_background(lambda: client.post(f"{url}&source=original", json={}))
+        _wait(dsp.entered[0])
+        mixed = client.post(f"{url}&source=mix", json={})
+        assert mixed.status_code == 200, mixed.text
+        dsp.release[0].set()
+        assert original.result(timeout=_WAIT).status_code == 200
+        pool.shutdown()
+
+        session = sessions[sid]
+        assert inputs == [session.original_path, session.mix_path]
+        # The newest request (the mix one) is the active master, with its own
+        # file and key; the late original render only fills its preset entry,
+        # in its own file (entry fence), never the active bytes.
+        assert session.mastered_path.endswith("_fuego_mix_mastered.wav")
+        assert Path(session.mastered_path).read_bytes() == b"RENDER-1"
+        assert _uploaded(r2, session.master_r2_key) == b"RENDER-1"
+        entry = session.preset_masters["fuego"]
+        assert entry.output_path != session.mastered_path
+        assert Path(entry.output_path).read_bytes() == b"RENDER-0"
+        assert _parts() == []
+
+    def test_requests_that_share_a_flight_upload_it_once(
+        self, tmp_path: Path, dsp: GatedDsp, r2: FakeR2
+    ) -> None:
+        sid = _register(tmp_path)
+        dsp.gate(0)
+
+        pool, first = _in_background(lambda: _process(sid, "fuego"))
+        _wait(dsp.entered[0])
+        joiner_pool, second = _in_background(lambda: _process(sid, "fuego"))
+        _eventually(
+            lambda: sum(mastering_mod._flight_waiters.values()) >= 2,
+            "the second request never joined",
+        )
+        dsp.release[0].set()
+        assert first.result(timeout=_WAIT).status_code == 200
+        assert second.result(timeout=_WAIT).status_code == 200
+        pool.shutdown()
+        joiner_pool.shutdown()
+
+        session = sessions[sid]
+        entry = session.preset_masters["fuego"]
+        assert len(dsp.calls) == 1
+        assert len(r2.uploads) == 1, "the shared render was uploaded twice"
+        assert session.master_r2_key == entry.r2_key == r2.keys[0]
+        assert session.mastered_path == entry.output_path
