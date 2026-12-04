@@ -31,36 +31,6 @@ above 15 kHz. Verified coefficients from Lipshitz 2-zero/2-pole.
 """
 
 
-def _estimate_bit_depth(audio: np.ndarray) -> int | None:
-    """Heuristic: estimate bit depth from float scale and quanta detection.
-
-    Args:
-        audio: Float audio array in (-1.0, 1.0) range.
-
-    Returns:
-        Estimated bit depth (16 or 24) or None if unknown.
-    """
-    if audio.size == 0:
-        return None
-
-    # Check for quanta patterns in low-level samples
-    quiet = audio[np.abs(audio) < 0.01]
-    if quiet.size < 100:
-        return None
-
-    # Multiply by 2^23 and look for integer rounding
-    test_raw = quiet * (2.0**23)
-    diff = np.abs(test_raw - np.round(test_raw))
-    peak_diff = np.median(diff)
-
-    if peak_diff < 0.1:
-        return 24
-    elif peak_diff < 2.0:
-        return 16
-
-    return None
-
-
 def apply_dither_noise_shaping(
     audio: np.ndarray,
     target_bit_depth: int = 16,

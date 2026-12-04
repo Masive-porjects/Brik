@@ -22,11 +22,6 @@ class TranscriptEntry(BaseModel):
     escalated: bool = Field(False, description="True si este turno disparó un job.")
 
 
-class AudioFormat(str, Enum):
-    WAV = "wav"
-    MP3 = "mp3"
-
-
 class ProcessingStatus(str, Enum):
     UPLOADED = "uploaded"
     ANALYZING = "analyzing"

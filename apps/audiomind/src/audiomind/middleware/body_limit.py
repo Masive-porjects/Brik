@@ -38,11 +38,6 @@ def file_limit_bytes() -> int:
     return settings.max_file_size_mb * MIB
 
 
-def body_limit_bytes() -> int:
-    """Maximum accepted size of the whole request body."""
-    return file_limit_bytes() + MULTIPART_OVERHEAD_BYTES
-
-
 def too_large_detail(size_bytes: int) -> str:
     """The 413 ``detail`` contract shared by every upload surface."""
     size_mb = size_bytes / MIB

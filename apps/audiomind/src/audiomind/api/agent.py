@@ -527,20 +527,6 @@ def _snapshot_to_context_text(snapshot: SessionSnapshot) -> str:
     return "\n\n".join(parts)
 
 
-def _build_chat_transcript(history: list[dict[str, Any]] | None, max_pairs: int = 10) -> list[dict[str, Any]]:
-    """Convierte el historial del frontend a transcript neutral (role + text)."""
-    if not history:
-        return []
-
-    transcript = []
-    for msg in history[-(max_pairs * 2):]:  # últimos N pares user/assistant
-        role = msg.get("role")
-        content = msg.get("content")
-        if role in ("user", "assistant") and content:
-            transcript.append({"role": role, "text": content})
-    return transcript
-
-
 def _merge_transcripts(
     persisted: list[TranscriptEntry] | None,
     frontend: list[dict[str, Any]] | None,

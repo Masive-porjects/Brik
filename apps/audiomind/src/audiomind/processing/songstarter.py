@@ -34,7 +34,6 @@ Pedalboard = pedalboard.Pedalboard
 
 # ── Types ────────────────────────────────────────────────────────────────
 SampleBuffer = np.ndarray  # 1-D float32 array
-AudioArray = np.ndarray    # (channels, samples) float32
 
 # ── Scale Intervals (12 modes) ──────────────────────────────────────────
 SCALE_INTERVALS: dict[str, list[int]] = {
