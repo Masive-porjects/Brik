@@ -34,7 +34,11 @@ from audiomind.api.upload import sessions
 from audiomind.models.audio import ProcessingStatus, SessionData
 from audiomind.services import session_fencing
 from audiomind.services.project_jobs import _resolve_original_asset
-from audiomind.session_store import persist_session_confirmed, save_sessions
+from audiomind.session_store import (
+    forget_session,
+    persist_session_confirmed,
+    save_sessions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +73,13 @@ def _confirmed_original(client: Any, project_id: str, user_id: str) -> dict[str,
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL) from exc
     if not asset.get("r2_key") or not asset.get("media_hash"):
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
+    # RLS lets a user write any ``r2_key`` into their own row. Only the key the
+    # presign minted for this project and asset is ever read with the service
+    # credentials (``projects/{project_id}/original/{asset_id}.{ext}``).
+    minted = f"projects/{project_id}/original/{asset.get('id', '')}.".lower()
+    if not str(asset["r2_key"]).lower().startswith(minted):
+        logger.warning("Project %s original asset has a foreign key; refusing it", project_id)
+        raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
     return asset
 
 
@@ -95,11 +106,24 @@ def _out(session: SessionData, *, reused: bool) -> ProjectSessionOut:
     )
 
 
-def _discard(session: SessionData) -> None:
-    sessions.pop(session.session_id, None)
+def _discard_local(session: SessionData) -> None:
     session_fencing.forget(session.session_id)
     if session.original_path:
         Path(session.original_path).unlink(missing_ok=True)
+
+
+def _roll_back_unpersisted(session: SessionData) -> None:
+    """Undo a session the store did not confirm: memory and durable row together.
+
+    Same contract as the upload rollback: the row may have landed after a
+    timeout, so it is deleted through ``forget_session``; the local copy is
+    removed only when that rollback was confirmed. The R2 object belongs to
+    the project and is never touched.
+    """
+    if forget_session(sessions, session.session_id):
+        _discard_local(session)
+    else:
+        logger.warning("Rollback of project session %s was not confirmed", session.session_id)
 
 
 def _analyze(path: str) -> Any:
@@ -166,12 +190,12 @@ async def open_project_session(
         )
         # Downloads the asset's own object; never writes to R2.
         if not await asyncio.to_thread(ensure_original_local, session):
-            _discard(session)
+            _discard_local(session)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _ORIGINAL_UNAVAILABLE_DETAIL)
 
         sessions[session.session_id] = session
         if not persist_session_confirmed(sessions, session.session_id):
-            _discard(session)
+            _roll_back_unpersisted(session)
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _PERSIST_FAILED_DETAIL)
 
         _schedule_analysis(session)

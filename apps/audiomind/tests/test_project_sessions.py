@@ -240,3 +240,34 @@ def test_analysis_finishes_the_session_unless_it_was_reset(
 
     assert session.status == ProcessingStatus.ANALYZING
     assert session.analysis is None
+
+
+def test_an_asset_row_pointing_outside_its_project_is_409(db: _FakeClient, r2: _R2) -> None:
+    # RLS lets a user write any r2_key into their own asset row; the session must
+    # only ever read the key the presign minted for THIS project and asset.
+    _seed(db, asset={"r2_key": "projects/someone-else/original/other.wav"})
+
+    resp = _open()
+
+    assert resp.status_code == 409
+    assert r2.downloads == []
+
+
+def test_an_unpersisted_session_is_forgotten_in_the_store_too(
+    db: _FakeClient, r2: _R2, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A row may have landed despite the failed confirmation (timeout after the
+    # commit): the rollback must delete it, as the upload rollback does.
+    _seed(db)
+    forgotten: list[str] = []
+
+    def fake_forget(store: dict[str, Any], session_id: str) -> bool:
+        forgotten.append(session_id)
+        store.pop(session_id, None)
+        return True
+
+    monkeypatch.setattr(project_sessions, "persist_session_confirmed", lambda *_a: False)
+    monkeypatch.setattr(project_sessions, "forget_session", fake_forget, raising=False)
+
+    assert _open().status_code == 503
+    assert len(forgotten) == 1
