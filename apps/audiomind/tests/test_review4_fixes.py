@@ -396,3 +396,56 @@ class TestUploadRollbackFencesTheSessionOff:
         assert token.session_id not in sessions
         assert not session_fencing.may_publish_entry(token, session)
         assert not session_fencing.may_publish_cache(token, session)
+
+
+class TestPresetKeyStampFollowsItsOwnFile:
+    """F2 follow-up: original and mix flights of one preset now run side by side.
+
+    Both publish into the single ``preset_masters[preset]`` entry. An upload
+    that finishes after the other source replaced the entry must not stamp
+    its key onto an entry that now names the other source's file.
+    """
+
+    def test_an_upload_never_stamps_an_entry_that_names_another_file(
+        self, tmp_path: Path
+    ) -> None:
+        from audiomind.models.audio import PresetMasterEntry, SessionData
+
+        original = tmp_path / "s_fuego_mastered.wav"
+        mix = tmp_path / "s_fuego_mix_mastered.wav"
+        original.write_bytes(b"ORIGINAL")
+        mix.write_bytes(b"MIX")
+        session = SessionData(session_id="stamp-own-file", owner_id=DEV_USER_ID)
+        session.preset_masters["fuego"] = PresetMasterEntry(
+            preset_id="fuego", output_path=str(mix), r2_key="KEY-MIX", status="completed"
+        )
+        session.mastered_path = str(mix)
+
+        try:
+            stamped = mastering_mod._stamp_master_keys(
+                session,
+                "KEY-ORIGINAL",
+                preset_id="fuego",
+                token=session_fencing.snapshot(session),
+                source=original,
+                entry_path=str(original),
+            )
+            assert session.preset_masters["fuego"].r2_key == "KEY-MIX", (
+                "the original upload stamped the mix entry"
+            )
+            assert stamped is None or "KEY-MIX" not in stamped
+
+            cleared = mastering_mod._stamp_master_keys(
+                session,
+                None,
+                preset_id="fuego",
+                token=session_fencing.snapshot(session),
+                source=original,
+                entry_path=str(original),
+            )
+            assert session.preset_masters["fuego"].r2_key == "KEY-MIX", (
+                "a failed original upload cleared the mix entry's key"
+            )
+            assert cleared is None or "KEY-MIX" not in cleared
+        finally:
+            session_fencing.forget(session.session_id)

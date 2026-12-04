@@ -415,6 +415,7 @@ async def _persist_master_to_r2(
     *,
     preset_id: str | None = None,
     token: FenceToken | None = None,
+    entry_path: str | None = None,
 ) -> str | None:
     """Upload a mastered WAV to R2 and record the durable key on the session.
 
@@ -486,7 +487,9 @@ async def _persist_master_to_r2(
             session.session_id,
             exc,
         )
-        cleared = _stamp_master_keys(session, None, preset_id=preset_id, token=token)
+        cleared = _stamp_master_keys(
+            session, None, preset_id=preset_id, token=token, entry_path=entry_path
+        )
         if cleared and any(cleared):
             r2_ledger.record_superseded(
                 session, cleared, replaced_by=None, reason="upload_failed"
@@ -495,7 +498,7 @@ async def _persist_master_to_r2(
         return None
 
     previous = _stamp_master_keys(
-        session, key, preset_id=preset_id, token=token, source=source
+        session, key, preset_id=preset_id, token=token, source=source, entry_path=entry_path
     )
     if previous is None:
         _log_fenced("master upload", session)
@@ -521,6 +524,7 @@ def _stamp_master_keys(
     preset_id: str | None,
     token: FenceToken | None,
     source: Path | None = None,
+    entry_path: str | None = None,
 ) -> list[str | None] | None:
     """Point the master pointers at ``key`` (``None`` clears them), fenced.
 
@@ -529,13 +533,20 @@ def _stamp_master_keys(
     master the client never received) needs the entry fence. Returns the keys
     the stamped pointers held before, or ``None`` when the fence let nothing
     through. Never awaits.
+
+    ``entry_path``, when given, is the file the publisher put in the entry: the
+    entry is stamped only while it still names that file. The original and
+    mix flights of one preset share the entry, so an upload finishing after
+    the other source replaced it must leave the other key alone.
     """
     previous: list[str | None] = []
     stamped = False
     with session_fencing.hold(token, session) as verdict:
         if preset_id and verdict.entry:
             entry = session.preset_masters.get(preset_id)
-            if entry is not None:
+            if entry is not None and (
+                entry_path is None or _same_path(entry.output_path, Path(entry_path))
+            ):
                 previous.append(entry.r2_key)
                 entry.r2_key = key
                 stamped = True
@@ -1168,7 +1179,11 @@ async def _process_preset_on_demand(
     if uploader and current is not None and current.output_path == render.output_path:
         if token is None or session_fencing.may_publish_entry(token, session):
             await _persist_master_to_r2(
-                session, render.output_path, preset_id=preset_id, token=token
+                session,
+                render.output_path,
+                preset_id=preset_id,
+                token=token,
+                entry_path=render.output_path,
             )
     return session
 
