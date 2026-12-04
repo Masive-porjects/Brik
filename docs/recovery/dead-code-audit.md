@@ -261,3 +261,32 @@ Solo se aplican los lotes SEGURO, un commit por lote con checks completos. PROBA
 | P3 (cola nocturna 6) | aplicado | `a1536c3` + `ea669ae` (import sobrante) | tsc, lint 54 warnings, vitest 340, next build |
 
 Resto de PROBABLE: no se aplicó ninguno. P8 tiene una duda de convención (los barrels son la API pública del slice), no solo "sin referencias". P1, P4, P5, P6, P7, P9 a P14 tienen dudas de documentación, tests, dependencias o uso manual. Todos quedan para el dueño, igual que los DUDOSO.
+
+## 11. PROBABLE y DUDOSO restantes (cierre del Bloque 3B)
+
+| Ruta | Duda | Recomendación |
+|---|---|---|
+| P1 `presentation/components/WelcomeGate.tsx` | ¿Se abandonó el gate de licencia de `/`? | Borrar y corregir `UX_MAP.md`/`README.md` si no hay licencias en el lanzamiento |
+| P4 `engine.py:90` `measure_correlation` (stub `0.0`) | Deuda declarada (P17) | Mantener hasta implementarlo; no borrar una deuda documentada |
+| P5 `storage/cache.py` (`SessionCache`) | Un test lo importa; `AGENTS.md` lo cita | Borrar junto con la línea de `AGENTS.md` y el import del test, en un commit propio |
+| P6 `demo_guard.reset_dsp_count`, `agent.reset_index` | Costuras de test declaradas | Mantener |
+| P7 `loudness.LoudnessMeter`, `match_lufs` | Solo tests | Mantener (API DSP probada) |
+| P8 Reexports de barrels sin uso | Convención de slices | Mantener |
+| P9 `@types/jszip` | Toca dependencias | Quitar en el próximo bloque de dependencias |
+| P10 `pydub` | Toca `pyproject`/lock/imagen | Quitar en el próximo bloque de dependencias, con build de imagen |
+| P11 Scripts de diagnóstico de `apps/audiomind/scripts/` | Uso manual | Borrar `apply_masters_status_migration.py` y `profile_master_memory.py` (Railway); el resto, mantener |
+| P12 Assets de marca sin referencia | URLs públicas (emails/redes) | Revisar plantillas de email de Supabase antes de borrar |
+| P13 `agentic_loop.ToolName` | Documenta herramientas | Mantener |
+| P14 Scripts `e2e*` de `apps/studio/package.json` | Rutas rotas | Corregir a `../../e2e/...` (no borrar) |
+| U1 UI de Projects dormida (`ProjectContext`, `projectDocumentStore`, …) | El Bloque 3B mueve el Studio a proyectos | Decidir en F2–F8: reutilizar lo que encaje y borrar el resto en F8 |
+| U2 Contrato `live_params` | Dormido por regla | Mantener |
+| U3 `intelligence/schemas` | Knowledge Core | Mantener |
+| U4 `agentic_loop.PHASE_GATE` sin uso | Posible bug (contrato no aplicado) | Abrir tarea: aplicarlo o quitarlo del docstring |
+| U5 `generate_prebuilt.py` + `prebuilt_dir` | Demo del hackatón, servido por `/process` | Mantener mientras exista el demo |
+| U6 `scripts/verify_r2_keys.py` | Runbook archivado | Actualizar para claves con scope y mantener |
+| U7 Scripts manuales y probes | Herramientas vivas | Mantener |
+| U8 Favicons duplicados (1,6 MB c/u) | Rendimiento | Dejar una sola variante optimizada |
+| U9 82 tipos exportados sin uso | Sin impacto | Mantener |
+| U10 Funciones usadas solo por tests de bypass | Sostienen "Neutral = bypass" | Mantener |
+| U11 Imports transitivos sin declarar | Dependencias | Declarar `botocore` y `starlette`; `dotenv` solo en scripts |
+| U12 `__init__.py` del e2e | Inofensivos | Mantener |
