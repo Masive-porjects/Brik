@@ -14,6 +14,7 @@ from audiomind.api.license import router as license_router
 from audiomind.api.mastering import router as mastering_router
 from audiomind.api.mix import router as mix_router
 from audiomind.api.project_dsp import router as project_dsp_router
+from audiomind.api.project_media import router as project_media_router
 from audiomind.api.project_sessions import router as project_sessions_router
 from audiomind.api.projects import router as projects_router
 from audiomind.api.songstarter import router as songstarter_router
@@ -92,6 +93,7 @@ app.include_router(jobs_router, prefix="/api")
 app.include_router(projects_router, prefix="/api")
 app.include_router(project_sessions_router, prefix="/api")
 app.include_router(project_dsp_router, prefix="/api")
+app.include_router(project_media_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 
 

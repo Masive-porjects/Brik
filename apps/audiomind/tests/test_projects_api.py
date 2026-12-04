@@ -364,6 +364,44 @@ class TestPresignAssets:
         assert mine.status_code == 200 and len(mine.json()) == 1
         assert theirs.status_code == 404
 
+    def test_assets_carry_the_role_parsed_from_the_key(self, fake_db: _FakeClient) -> None:
+        """Bloque 3B B3 (ND2): role, preset and source come from the server-only key."""
+        pid = self._project("tok_a")
+        client.post(
+            f"/api/projects/{pid}/assets/presign",
+            json={"kind": "original", "content_type": "audio/wav"},
+            headers=_auth("tok_a"),
+        )
+        master_id = str(uuid.uuid4())
+        fake_db.tables["audio_assets"].append(
+            {
+                "id": master_id,
+                "project_id": pid,
+                "user_id": "user-a",
+                "kind": "master",
+                "r2_key": object_keys.project_master_key("user-a", pid, "mix", "fuego", master_id),
+                "created_at": "2026-12-02T00:00:00+00:00",
+            }
+        )
+        fake_db.tables["audio_assets"].append(
+            {
+                "id": str(uuid.uuid4()),
+                "project_id": pid,
+                "user_id": "user-a",
+                "kind": "master",
+                "r2_key": f"projects/{pid}/masters/legacy.wav",  # unscoped layout
+                "created_at": "2026-12-03T00:00:00+00:00",
+            }
+        )
+
+        rows = client.get(f"/api/projects/{pid}/assets", headers=_auth("tok_a")).json()
+
+        assert [(r["role"], r["preset_id"], r["source"]) for r in rows] == [
+            ("original", None, None),
+            ("master", "fuego", "mix"),
+            (None, None, None),
+        ]
+
 
 # ── Asset download (presigned GET) ─────────────────────────────────────────
 

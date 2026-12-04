@@ -215,6 +215,12 @@ class AssetOut(BaseModel):
     kind: str
     stem_name: str | None = None
     r2_key: str
+    #: Parsed from the server-only key (ND2): ``original|master|mix|stem``,
+    #: and for a chosen master its preset and source. ``None`` when the key
+    #: has no recognised layout.
+    role: str | None = None
+    preset_id: str | None = None
+    source: str | None = None
     media_hash: str | None = None
     original_filename: str | None = None
     duration_seconds: float | None = None
@@ -338,13 +344,18 @@ def _project_out(row: dict[str, Any]) -> ProjectOut:
 
 
 def _asset_out(row: dict[str, Any]) -> AssetOut:
+    r2_key = str(row.get("r2_key") or "")
+    info = object_keys.parse_asset_key(r2_key)
     return AssetOut(
         id=str(row.get("id", "")),
         project_id=str(row.get("project_id", "")),
         user_id=str(row.get("user_id", "")),
         kind=str(row.get("kind", "")),
         stem_name=row.get("stem_name"),
-        r2_key=str(row.get("r2_key", "")),
+        r2_key=r2_key,
+        role=info.role if info else None,
+        preset_id=info.preset_id if info else None,
+        source=info.source if info else None,
         media_hash=row.get("media_hash"),
         original_filename=row.get("original_filename"),
         duration_seconds=row.get("duration_seconds"),
