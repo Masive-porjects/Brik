@@ -727,6 +727,7 @@
   "errors": {
     "serverRestartTitle": "El servidor se reinició",
     "serverRestartMessage": "La sesión se perdió mientras se procesaba. Recarga la página: si la sesión no se recupera sola, sube el audio de nuevo.",
+    "analysisTimeout": "El análisis del audio tardó demasiado. Vuelve a subir el track.",
     "processingFailedTitle": "El procesamiento falló",
     "processingFailedMessage": "El motor no pudo terminar el proceso. Revisa el audio y vuelve a intentarlo.",
     "sessionExpiredTitle": "Tu sesión anterior expiró",
