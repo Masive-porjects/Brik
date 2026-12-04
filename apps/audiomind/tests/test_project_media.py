@@ -266,3 +266,20 @@ def test_unknown_or_foreign_asset_is_404(db: _FakeClient, r2: R2) -> None:
     assert _media(asset_id=str(uuid.uuid4())).status_code == 404
     assert _media(asset_id="../x").status_code == 404
     assert r2.presigned == []
+
+
+def test_master_without_preset_is_the_current_master(db: _FakeClient, r2: R2) -> None:
+    """A master rendered with the user's own parameters (no preset) plays too."""
+    _seed(db)
+    session = _open_session()
+
+    before = _media(kind="master")
+    master_key = _session_key(session)
+    session.master_r2_key = master_key
+    session.status = ProcessingStatus.COMPLETED
+    after = _media(kind="master")
+
+    assert before.status_code == 409
+    assert before.json()["detail"] == "not_ready"
+    assert after.status_code == 200, after.text
+    assert r2.presigned == [master_key]

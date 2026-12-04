@@ -164,6 +164,11 @@ async def _session_media_key(
         if session.mix_status != "completed" or not session.mix_r2_key:
             raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
         return session.mix_r2_key
+    if kind == "master" and preset_id is None:
+        # The master rendered with the user's own parameters (no preset).
+        if session.status != ProcessingStatus.COMPLETED or not session.master_r2_key:
+            raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
+        return session.master_r2_key
     if preset_id is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "preset_id es obligatorio.")
     if kind == "master":
