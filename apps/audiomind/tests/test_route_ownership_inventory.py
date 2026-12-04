@@ -60,6 +60,19 @@ _IDENTITY = {"get_optional_user_context", "get_user_context"}
 _SONGSTARTER = "tests/test_songstarter_security.py"
 _JOBS = "tests/test_job_ownership.py"
 _PROJECTS = "tests/test_projects_api.py"
+_PROJECT_DSP = "tests/test_project_dsp.py"
+
+#: The dependency that reaches the caller's session of ``{project_id}``.
+OWNED_PROJECT_SESSION = "owned_project_session"
+
+#: Project routes that must resolve :data:`OWNED_PROJECT_SESSION`
+#: (``GET /dsp`` only reads and finds the session without opening one).
+_PROJECT_SESSION_ROUTES = {
+    "POST /api/projects/{project_id}/dsp/process",
+    "POST /api/projects/{project_id}/dsp/reset",
+    "POST /api/projects/{project_id}/dsp/reference/{preset_id}",
+    "GET /api/projects/{project_id}/dsp/download/{fmt}",
+}
 
 OWNED: dict[str, str] = {
     "GET /api/session/{session_id}": "tests/test_session_ownership.py",
@@ -89,6 +102,11 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/jobs/master": "tests/test_project_jobs.py",
     "POST /api/projects/{project_id}/jobs/mix": "tests/test_project_jobs.py",
     "POST /api/projects/{project_id}/session": "tests/test_project_sessions.py",
+    "GET /api/projects/{project_id}/dsp": _PROJECT_DSP,
+    "POST /api/projects/{project_id}/dsp/process": _PROJECT_DSP,
+    "POST /api/projects/{project_id}/dsp/reset": _PROJECT_DSP,
+    "POST /api/projects/{project_id}/dsp/reference/{preset_id}": _PROJECT_DSP,
+    "GET /api/projects/{project_id}/dsp/download/{fmt}": _PROJECT_DSP,
     "POST /api/projects/{project_id}/separate": _PROJECTS,
     "GET /api/projects/{project_id}/state": _PROJECTS,
     "PATCH /api/projects/{project_id}/state": _PROJECTS,
@@ -208,6 +226,15 @@ def test_owned_session_routes_resolve_the_dependency() -> None:
         key
         for key, mechanism in OWNED.items()
         if mechanism in _DEPENDENCY_MECHANISMS and mechanism not in ID_ROUTES[key]
+    ]
+    assert missing == []
+
+
+def test_project_session_routes_resolve_the_dependency() -> None:
+    missing = [
+        key
+        for key in sorted(_PROJECT_SESSION_ROUTES)
+        if OWNED_PROJECT_SESSION not in ID_ROUTES.get(key, set())
     ]
     assert missing == []
 

@@ -222,14 +222,37 @@ async def _resume_stalled_analysis(session: SessionData) -> None:
     _schedule_analysis(session)
 
 
+def _owned_original(
+    client: Any, ctx: UserContext, project_id: str, asset_id: str | None
+) -> dict[str, Any]:
+    """The project's confirmed original, after proving the caller owns the project.
+
+    404 for a malformed, foreign, missing or soft-deleted project (or a foreign
+    asset id); 409 when there is no confirmed original. Database reads only.
+    """
+    if not _is_uuid(project_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _PROJECT_NOT_FOUND_DETAIL)
+    _get_owned_project(client, project_id, ctx.user_id)
+    return _confirmed_original(client, project_id, ctx.user_id, asset_id)
+
+
+def find_project_session(
+    client: Any, ctx: UserContext, project_id: str, asset_id: str | None = None
+) -> SessionData | None:
+    """The session :func:`resolve_project_session` would reuse, or ``None``.
+
+    Read-only: same ownership answers (404/409) as opening one, but it never
+    creates a session, schedules an analysis or downloads the original.
+    """
+    asset = _owned_original(client, ctx, project_id, asset_id)
+    return _live_session(project_id, ctx.user_id, str(asset["r2_key"]))
+
+
 async def _resolve(
     client: Any, ctx: UserContext, project_id: str, asset_id: str | None
 ) -> tuple[SessionData, bool]:
     """The caller's session on the project's original, and whether it was reused."""
-    if not _is_uuid(project_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, _PROJECT_NOT_FOUND_DETAIL)
-    _get_owned_project(client, project_id, ctx.user_id)
-    asset = _confirmed_original(client, project_id, ctx.user_id, asset_id)
+    asset = _owned_original(client, ctx, project_id, asset_id)
     key = str(asset["r2_key"])
 
     lock = _open_locks.setdefault(project_id, asyncio.Lock())
