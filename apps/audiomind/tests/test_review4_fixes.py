@@ -417,7 +417,11 @@ class TestPresetKeyStampFollowsItsOwnFile:
         mix.write_bytes(b"MIX")
         session = SessionData(session_id="stamp-own-file", owner_id=DEV_USER_ID)
         session.preset_masters["fuego"] = PresetMasterEntry(
-            preset_id="fuego", output_path=str(mix), r2_key="KEY-MIX", status="completed"
+            preset_id="fuego",
+            output_path=str(mix),
+            r2_key="KEY-MIX",
+            status="completed",
+            source="mix",
         )
         session.mastered_path = str(mix)
 
@@ -472,6 +476,7 @@ class TestCachedCopyUploadStampsOnlyItsOwnEntry:
             r2_key="KEY-MIX",
             status="completed",
             progress=1.0,
+            source="mix",
         )
 
     def _arrange_prebuilt(self, tmp_path: Path) -> str:

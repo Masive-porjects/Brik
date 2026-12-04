@@ -416,6 +416,7 @@ async def _persist_master_to_r2(
     preset_id: str | None = None,
     token: FenceToken | None = None,
     entry_path: str | None = None,
+    entry_source: MasterSource | None = None,
 ) -> str | None:
     """Upload a mastered WAV to R2 and record the durable key on the session.
 
@@ -452,6 +453,9 @@ async def _persist_master_to_r2(
     the old key names the PREVIOUS bytes, and re-hydrating it after a restart
     would silently serve the wrong master (review #3). The old key is recorded
     as superseded (``upload_failed``), mirroring ``api/mix.py``.
+
+    ``entry_path``/``entry_source`` are the file and the source the publisher
+    put in the preset entry (see :func:`_stamp_master_keys`).
     """
     if not path:
         return None
@@ -488,7 +492,12 @@ async def _persist_master_to_r2(
             exc,
         )
         cleared = _stamp_master_keys(
-            session, None, preset_id=preset_id, token=token, entry_path=entry_path
+            session,
+            None,
+            preset_id=preset_id,
+            token=token,
+            entry_path=entry_path,
+            entry_source=entry_source,
         )
         if cleared and any(cleared):
             r2_ledger.record_superseded(
@@ -498,7 +507,13 @@ async def _persist_master_to_r2(
         return None
 
     previous = _stamp_master_keys(
-        session, key, preset_id=preset_id, token=token, source=source, entry_path=entry_path
+        session,
+        key,
+        preset_id=preset_id,
+        token=token,
+        source=source,
+        entry_path=entry_path,
+        entry_source=entry_source,
     )
     if previous is None:
         _log_fenced("master upload", session)
@@ -525,6 +540,7 @@ def _stamp_master_keys(
     token: FenceToken | None,
     source: Path | None = None,
     entry_path: str | None = None,
+    entry_source: MasterSource | None = None,
 ) -> list[str | None] | None:
     """Point the master pointers at ``key`` (``None`` clears them), fenced.
 
@@ -538,18 +554,23 @@ def _stamp_master_keys(
     entry is stamped only while it still names that file. The original and
     mix flights of one preset share the entry, so an upload finishing after
     the other source replaced it must leave the other key alone.
+    ``entry_source``, when given, is the source the publisher recorded: the
+    entry must still hold it too, because two sources can name one path (a
+    re-hydrated file, a reused name) while their bytes differ.
     """
     previous: list[str | None] = []
     stamped = False
     with session_fencing.hold(token, session) as verdict:
-        if preset_id and verdict.entry:
-            entry = session.preset_masters.get(preset_id)
-            if entry is not None and (
-                entry_path is None or _same_path(entry.output_path, Path(entry_path))
-            ):
-                previous.append(entry.r2_key)
-                entry.r2_key = key
-                stamped = True
+        entry = session.preset_masters.get(preset_id) if preset_id else None
+        own_entry = (
+            entry is not None
+            and (entry_path is None or _same_path(entry.output_path, Path(entry_path)))
+            and (entry_source is None or entry.source == entry_source)
+        )
+        if verdict.entry and entry is not None and own_entry:
+            previous.append(entry.r2_key)
+            entry.r2_key = key
+            stamped = True
         if verdict.active:
             previous.append(session.master_r2_key)
             session.master_r2_key = key
@@ -558,6 +579,7 @@ def _stamp_master_keys(
             key is not None
             and preset_id
             and verdict.entry
+            and own_entry
             and _is_active_file(session, preset_id, source)
         ):
             # The user switched back to this preset while its upload was in
@@ -584,16 +606,21 @@ def _is_active_file(session: SessionData, preset_id: str, source: Path | None) -
         return False
 
 
-def _master_hydration_target(session: SessionData, preset_id: str | None) -> Path:
+def _master_hydration_target(
+    session: SessionData, preset_id: str | None, source: MasterSource = "original"
+) -> Path:
     """Deterministic local filename for a re-hydrated master (D4).
 
     Derived from the session id and the preset, never from the dead path
     string, so it matches the production naming
     (``{sid}_{preset_id}_mastered.wav`` / ``{sid}_mastered.wav``) instead of
     trying to revive a filename that may contain characters no session id has.
+    A mix-source preset master gets the ``_mix`` suffix its render has: the
+    two sources of one preset never re-hydrate over each other's bytes.
     """
     if preset_id:
-        name = f"{session.session_id}_{preset_id}_mastered_from_r2.wav"
+        suffix = "_mix" if source == "mix" else ""
+        name = f"{session.session_id}_{preset_id}{suffix}_mastered_from_r2.wav"
     else:
         name = f"{session.session_id}_mastered_from_r2.wav"
     return (settings.output_dir / name).resolve()
@@ -641,7 +668,9 @@ async def _resolve_master_file(
     if not key:
         raise HTTPException(status_code=missing_status, detail=missing_detail)
 
-    target = _master_hydration_target(session, preset_id)
+    target = _master_hydration_target(
+        session, preset_id, entry.source if entry is not None else "original"
+    )
     # Taken before the download: a reset or a newer master published while
     # the bytes are in flight must win over this copy (review #4, finding 1).
     token = session_fencing.snapshot(session)
@@ -693,7 +722,9 @@ async def _resolve_master_file(
         current_key = live.r2_key if preset_id and live is not None else (
             None if preset_id else session.master_r2_key
         )
-        current = verdict.entry and current_key == key
+        # The entry must still hold the source whose file was fetched.
+        same_source = live is None or entry is None or live.source == entry.source
+        current = verdict.entry and current_key == key and same_source
         if current:
             if live is not None:
                 live.output_path = str(target)
@@ -982,6 +1013,8 @@ def _stamp_cached_copy(
     session.validation = validation
     session.preset_masters[preset_id] = PresetMasterEntry(
         preset_id=preset_id,
+        # Both caches hold masters of the UPLOADED track.
+        source="original",
         output_path=entry_path,
         master_result=master_result,
         validation=validation,
@@ -1016,6 +1049,8 @@ class _PresetRender(NamedTuple):
     params: MasteringParameters
     target: RenderTarget
     promoted: bool
+    #: The input the render mastered; recorded in the preset entry.
+    source: MasterSource = "original"
 
 
 #: How many requests await each preset flight. The event loop joins and
@@ -1053,8 +1088,10 @@ async def _process_preset_on_demand(
       job to the gated pool, await it.
     * CASE 2 — preset already completed with an existing file: return the
       session state for that preset. NO DSP. Only valid for the ORIGINAL
-      source: that cache holds masters of the uploaded track, so a mix
-      master always runs the engine (see ``master_input``). The switch-back
+      source, and only while the entry holds an original master: that cache
+      holds masters of the uploaded track, so a mix master always runs the
+      engine (see ``master_input``), and an entry the mix flight filled is
+      never served for the original. The switch-back
       re-stamps ``master_r2_key`` from the entry's own key, so the durable
       pointer always names the bytes ``mastered_path`` serves.
     * CASE 3 — flight in progress for (session, preset): await the SAME
@@ -1078,6 +1115,8 @@ async def _process_preset_on_demand(
     if (
         master_input.source == "original"
         and entry is not None
+        # The shared entry may hold the MIX master of this preset.
+        and entry.source == "original"
         and entry.status == "completed"
         and entry.output_path
         and Path(entry.output_path).exists()
@@ -1176,7 +1215,12 @@ async def _process_preset_on_demand(
     # request still makes its finished preset entry durable (entry fence); a
     # reset or delete stops it here, before any upload.
     current = session.preset_masters.get(preset_id)
-    if uploader and current is not None and current.output_path == render.output_path:
+    if (
+        uploader
+        and current is not None
+        and current.output_path == render.output_path
+        and current.source == render.source
+    ):
         if token is None or session_fencing.may_publish_entry(token, session):
             await _persist_master_to_r2(
                 session,
@@ -1184,6 +1228,7 @@ async def _process_preset_on_demand(
                 preset_id=preset_id,
                 token=token,
                 entry_path=render.output_path,
+                entry_source=render.source,
             )
     return session
 
@@ -1257,9 +1302,11 @@ def _publish_preset_render(
             entry is None
             or entry.status != "completed"
             or entry.output_path != render.output_path
+            or entry.source != render.source
         ):
             session.preset_masters[preset_id] = PresetMasterEntry(
                 preset_id=preset_id,
+                source=render.source,
                 output_path=render.output_path,
                 master_result=render.master_result,
                 validation=render.validation,
@@ -1323,10 +1370,11 @@ def _run_preset_job(
         except Exception:
             pass  # analysis is optional; the engine handles None safely
 
+    dropped_key: str | None = None
     with session_fencing.hold(token, session) as verdict:
         if verdict.entry:
             entry = session.preset_masters.setdefault(
-                preset_id, PresetMasterEntry(preset_id=preset_id)
+                preset_id, PresetMasterEntry(preset_id=preset_id, source=master_input.source)
             )
             entry.status = "processing"
             entry.progress = 0.0
@@ -1407,6 +1455,13 @@ def _run_preset_job(
                 entry = session.preset_masters.setdefault(
                     preset_id, PresetMasterEntry(preset_id=preset_id)
                 )
+                if entry.source != master_input.source:
+                    # The key names the OTHER source's bytes: re-hydrating it
+                    # would serve them as this master. The upload that
+                    # follows stamps this render's own key.
+                    dropped_key = entry.r2_key
+                    entry.r2_key = None
+                    entry.source = master_input.source
                 entry.output_path = str(published)
                 entry.master_result = master_result
                 entry.validation = validation
@@ -1421,6 +1476,7 @@ def _run_preset_job(
             params=params,
             target=target,
             promoted=promoted,
+            source=master_input.source,
         )
     except Exception as e:
         # The async wrapper maps InputQcError → 422 keeping the session
@@ -1439,6 +1495,12 @@ def _run_preset_job(
                     failed.progress = 0.0
         raise
 
+    if dropped_key is not None:
+        # Unreferenced now (unless another pointer still holds it); retention
+        # needs it on record (Bloque 2 U4). Never raises.
+        r2_ledger.record_superseded(
+            session, [dropped_key], replaced_by=None, reason="master_replaced"
+        )
     demo_guard.touch(session_id)
     save_sessions(sessions)
     return render
@@ -1606,6 +1668,7 @@ async def process_session(
                 preset_id=preset_id,
                 token=token,
                 entry_path=str(output_path),
+                entry_source="original",
             )
             return session
 
@@ -1664,6 +1727,7 @@ async def process_session(
                     preset_id=preset_id,
                     token=token,
                     entry_path=prerender_path,
+                    entry_source="original",
                 )
                 return session
 

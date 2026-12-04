@@ -813,9 +813,16 @@ class PresetMasterEntry(BaseModel):
 
     ``status`` mirrors ``_prerender_cache`` semantics:
     ``pending | processing | completed | error``.
+
+    ``source`` is the input ``output_path`` (and ``r2_key``) is a master of:
+    the uploaded ``original`` or the Mix Engine ``mix``. Both flights of one
+    preset share this entry, so a reader asked for one source never serves
+    the other's file. Entries persisted before the field load as
+    ``original``: the mix-source master did not exist then.
     """
 
     preset_id: str
+    source: MasterSource = "original"
     output_path: str | None = None
     # Durable R2 pointer for this preset's master. ``output_path`` is a LOCAL
     # path on the ephemeral container disk, so a redeploy leaves it dangling;
