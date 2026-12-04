@@ -6,6 +6,7 @@ document store:
 * ``POST   /projects``                          create a project.
 * ``GET    /projects``                          list the caller's projects.
 * ``GET    /projects/{id}`                      read one project.
+* ``DELETE /projects/{id}``                     soft delete it (hidden at once).
 * ``POST   /projects/{id}/assets/presign``      mint a direct-to-R2 PUT URL
                                                 and register the asset row.
 * ``PATCH  /projects/{id}/assets/{asset_id}``   record upload introspection.
@@ -126,24 +127,29 @@ def _client_for(ctx: UserContext) -> Any:
     return client
 
 
-def _key_writer() -> Any:
-    """Service-role client: the only writer of ``audio_assets.r2_key`` (Bloque 3B S2b).
+_KEY_WRITER_UNAVAILABLE = "No se puede registrar el archivo ahora. Prueba de nuevo más tarde."
+_DELETE_UNAVAILABLE = "No se puede eliminar el proyecto ahora. Prueba de nuevo más tarde."
 
-    The ``authenticated`` role loses the column privilege on ``r2_key``, so a
-    row that carries a key is written here, after the caller's own token has
-    proved ownership of the project through RLS. Without a service-role key
-    there is no way to register the asset: 503, nothing written.
+
+def _key_writer(unavailable_detail: str = _KEY_WRITER_UNAVAILABLE) -> Any:
+    """Service-role client: the only writer of ``audio_assets.r2_key`` (Bloque 3B S2b)
+    and of ``projects.deleted_at`` (Bloque 3B B5).
+
+    The client roles cannot write those columns (pending triggers), so the
+    write happens here, after the caller's own token has proved ownership of
+    the project through RLS. Without a service-role key there is no way to
+    write it: 503 with ``unavailable_detail``, nothing written.
     """
     if not settings.supabase_service_role_key.strip():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No se puede registrar el archivo ahora. Prueba de nuevo más tarde.",
+            detail=unavailable_detail,
         )
     client = supabase_client.get_supabase_client()
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No se puede registrar el archivo ahora. Prueba de nuevo más tarde.",
+            detail=unavailable_detail,
         )
     return client
 
@@ -353,11 +359,14 @@ def _asset_out(row: dict[str, Any]) -> AssetOut:
 def _get_owned_project(
     client: Any, project_id: str, user_id: str
 ) -> dict[str, Any]:
-    """Fetch a project the caller owns, or 404.
+    """Fetch a live project the caller owns, or 404.
 
     Filtering by ``user_id`` makes "not yours" and "does not exist" the same
     answer, so the endpoint never confirms the existence of another user's
-    project id.
+    project id. A soft-deleted project (``deleted_at`` set) answers 404 too, so
+    everything behind this lookup (assets, state, document, session, jobs)
+    disappears with it. Before the ``deleted_at`` migration the column is simply
+    absent from the row and every project is live.
     """
     resp = (
         client.table("projects")
@@ -368,12 +377,17 @@ def _get_owned_project(
         .execute()
     )
     rows = _data(resp)
-    if not rows:
+    if not rows or _is_deleted(rows[0]):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Proyecto no encontrado.",
         )
     return rows[0]
+
+
+def _is_deleted(row: dict[str, Any]) -> bool:
+    """Whether a project row is soft-deleted (tolerates a missing column)."""
+    return bool(row.get("deleted_at"))
 
 
 def _get_owned_asset(
@@ -454,7 +468,12 @@ async def create_project(
 async def list_projects(
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> list[ProjectOut]:
-    """List the caller's projects, most recently updated first."""
+    """List the caller's live projects, most recently updated first.
+
+    Soft-deleted projects are filtered here, in Python, rather than with a
+    ``deleted_at is null`` predicate: the list keeps working before the
+    migration that adds the column is applied.
+    """
     client = _client_for(ctx)
     resp = (
         client.table("projects")
@@ -462,7 +481,7 @@ async def list_projects(
         .eq("user_id", ctx.user_id)
         .execute()
     )
-    rows = _data(resp)
+    rows = [row for row in _data(resp) if not _is_deleted(row)]
     rows.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
     return [_project_out(row) for row in rows]
 
@@ -475,6 +494,48 @@ async def get_project(
     """Read one project the caller owns."""
     client = _client_for(ctx)
     return _project_out(_get_owned_project(client, project_id, ctx.user_id))
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_project(
+    project_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> Response:
+    """Soft delete a project the caller owns (Bloque 3B, owner decision 8).
+
+    The project is hidden at once: :func:`_get_owned_project` and the list skip
+    it from then on. Nothing is physically deleted, neither rows nor R2
+    objects: retention keeps the objects referenced for a 30-day grace period
+    and physical deletion stays off.
+
+    Ownership is proved with the caller's token (RLS), then the service role
+    writes ``deleted_at``: the client roles cannot write that column. Deleting
+    an already deleted project is a 404, like any project the caller cannot
+    see. If the database has no ``deleted_at`` column yet (migration not
+    applied), the update fails, nothing changes and the answer is 503.
+    """
+    client = _client_for(ctx)
+    _get_owned_project(client, project_id, ctx.user_id)
+    writer = _key_writer(_DELETE_UNAVAILABLE)
+    try:
+        (
+            writer.table("projects")
+            .update({"deleted_at": _now_iso()})
+            .eq("id", project_id)
+            .eq("user_id", ctx.user_id)
+            .execute()
+        )
+    except Exception as exc:  # noqa: BLE001 -- e.g. PGRST204 before the migration
+        logger.warning(
+            "Soft delete of project %s failed (%s); is the deleted_at migration applied?",
+            project_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=_DELETE_UNAVAILABLE,
+        ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ── Assets (direct-to-R2 upload) ───────────────────────────────────────────

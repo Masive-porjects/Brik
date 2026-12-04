@@ -18,7 +18,7 @@ import io
 import json
 import uuid
 from contextlib import redirect_stdout
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -575,3 +575,122 @@ def test_superseded_keys_from_a_real_write_reach_the_report() -> None:
 
     assert report["ledger"]["superseded_keys"] == 1
     assert report["ledger"]["orphaned_keys"] == 0
+
+
+# ── soft-deleted projects and "Mis beats" (Bloque 3B B5, ND5) ──────────────
+
+
+DELETED_AT = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+DELETED_PROJECT_KEY = f"{SCOPE}/projects/pdel/original/a9.wav"
+BEAT_KEY = f"{SCOPE}/beats/b1/beat.wav"
+
+
+def _deleted_project_sources() -> ReportSources:
+    asset = {"id": "a9", "project_id": "pdel", "kind": "original", "r2_key": DELETED_PROJECT_KEY}
+    return _sources(
+        listing=ObjectListing(keys=[DELETED_PROJECT_KEY, BEAT_KEY], complete=True),
+        assets=AssetInventory(
+            assets=[asset], complete=True, deleted_projects={"pdel": DELETED_AT}
+        ),
+    )
+
+
+def _object(report: dict[str, Any], key: str) -> dict[str, Any]:
+    redacted = storage.redact_key(key)
+    return next(obj for obj in report["objects"] if obj["key"] == redacted)
+
+
+def test_retention_keeps_deleted_project_assets_within_30_days() -> None:
+    within = build_report(
+        _deleted_project_sources(), now=DELETED_AT + timedelta(days=10), include_objects=True
+    )
+    after = build_report(
+        _deleted_project_sources(), now=DELETED_AT + timedelta(days=30), include_objects=True
+    )
+
+    kept = _object(within, DELETED_PROJECT_KEY)
+    assert kept["state"] == "referenced"
+    assert kept["grace_until"] == (DELETED_AT + timedelta(days=30)).isoformat()
+    assert within["deleted_projects"] == {"count": 1, "objects_in_grace": 1}
+    released = _object(after, DELETED_PROJECT_KEY)
+    assert released["state"] == "unreferenced"
+    assert released["grace_until"] is None
+    assert after["deleted_projects"] == {"count": 1, "objects_in_grace": 0}
+
+
+def test_beats_manifest_is_always_referenced() -> None:
+    report = build_report(
+        _deleted_project_sources(), now=DELETED_AT + timedelta(days=90), include_objects=True
+    )
+
+    beat = _object(report, BEAT_KEY)
+    assert beat["state"] == "referenced"
+    assert beat["grace_until"] is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_retention_never_deletes_with_flag_off(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    """A project past its grace is UNREFERENCED, and still nothing is deleted."""
+    calls: list[str] = []
+    monkeypatch.setattr(storage, "delete_file", lambda key: calls.append(key))
+    monkeypatch.setattr(settings, "retention_delete_enabled", enabled)
+    report = build_report(
+        _deleted_project_sources(), now=DELETED_AT + timedelta(days=45), include_objects=True
+    )
+    assert _object(report, DELETED_PROJECT_KEY)["state"] == "unreferenced"
+
+    outcome = delete_unreferenced(report)
+
+    assert outcome.deleted == 0
+    assert calls == []
+    assert report["deletion"]["performed"] == 0
+
+
+class _ProjectsAndAssetsClient:
+    """Answers ``audio_assets`` and ``projects`` reads; projects may fail."""
+
+    def __init__(self, projects: list[dict[str, Any]] | None) -> None:
+        asset = {"id": "a9", "project_id": "pdel", "kind": "original", "r2_key": "k"}
+        self._tables: dict[str, list[dict[str, Any]] | None] = {
+            "audio_assets": [asset],
+            "projects": projects,
+        }
+
+    def table(self, name: str) -> Any:
+        rows = self._tables[name]
+        if rows is None:
+            raise RuntimeError("column projects.deleted_at does not exist")
+        return _FakeTable(rows, max_rows=1000, count=len(rows))
+
+
+def test_assets_reader_loads_soft_deleted_projects(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _ProjectsAndAssetsClient(
+        [
+            {"id": "pdel", "deleted_at": "2026-11-20T09:00:00+00:00"},
+            {"id": "plive", "deleted_at": None},
+            {"id": "pbad", "deleted_at": "not a date"},
+        ]
+    )
+    monkeypatch.setattr(retention_report, "_supabase_client", lambda: fake)
+
+    inventory = retention_report._read_assets()
+
+    assert inventory.complete is True
+    assert len(inventory.assets) == 1
+    # An unreadable stamp is not trusted: that project stays protected.
+    assert inventory.deleted_projects == {"pdel": DELETED_AT}
+
+
+def test_assets_reader_without_the_deleted_at_column_protects_everything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        retention_report, "_supabase_client", lambda: _ProjectsAndAssetsClient(None)
+    )
+
+    inventory = retention_report._read_assets()
+
+    assert inventory.complete is True
+    assert inventory.deleted_projects == {}

@@ -16,7 +16,9 @@ UNREFERENCED, which is the answer that would authorize a deletion:
 * listing -- ``storage.list_keys`` (raises on any failure);
 * sessions -- the in-memory dict plus the session backend;
 * jobs -- the job store records;
-* assets -- ``audio_assets`` rows (project originals, stems, masters);
+* assets -- ``audio_assets`` rows (project originals, stems, masters) plus the
+  soft-deleted projects (``projects.deleted_at``). A failed ``projects`` read
+  leaves every project live, which only keeps more objects referenced;
 * ledger -- ``r2_ledger`` (``superseded`` / ``orphaned`` history). The ledger
   lives on the container disk: a missing ledger while R2 is configured means
   the history was lost with the container, so it is incomplete, not empty.
@@ -33,6 +35,12 @@ Rules on top of the pure predicate
 * An object nobody references, under a session (or project) that still has a
   job in flight, is UNKNOWN: the job may have uploaded it and not yet stamped
   the key on its result (a demo pruned while its job runs).
+* ``{owner_scope}/beats/`` (the "Mis beats" manifest, plan ND5) is ALWAYS
+  REFERENCED: a deleted beat is a tombstone in the manifest, not a row, so
+  nothing else records whether its objects are still wanted.
+* Objects of a soft-deleted project stay REFERENCED for 30 days after
+  ``deleted_at`` (the report shows ``grace_until``), then are judged like any
+  other object. Physical deletion stays off either way.
 
 Object keys are secrets (R1.22k): the report carries ``storage.redact_key``
 forms only, never a full key.
@@ -133,6 +141,12 @@ def key_family(key: str) -> str:
     return OTHER
 
 
+def _is_beats_manifest(key: str) -> bool:
+    """Whether ``key`` lives under ``{owner_scope}/beats/`` (plan ND5)."""
+    parts = key.split("/")
+    return len(parts) > 2 and parts[1] == "beats" and key_family(key) == OWNER_SCOPE
+
+
 def _owner_segment(key: str) -> str | None:
     """The session id (or project id) a key is filed under, if any."""
     parts = key.split("/")
@@ -184,13 +198,30 @@ def classify(
     extra_incomplete: Sequence[str] = (),
 ) -> tuple[ReferenceStatus, list[str]]:
     """The state of one object and the reasons behind an UNKNOWN."""
+    state, reasons, _ = _classify(
+        key, sources, now=now, in_flight=in_flight, extra_incomplete=extra_incomplete
+    )
+    return state, reasons
+
+
+def _classify(
+    key: str,
+    sources: ReportSources,
+    *,
+    now: datetime,
+    in_flight: set[str],
+    extra_incomplete: Sequence[str] = (),
+) -> tuple[ReferenceStatus, list[str], datetime | None]:
+    """:func:`classify` plus the soft-delete ``grace_until`` of a REFERENCED key."""
     family = key_family(key)
     if family == LEGACY:
-        return ReferenceStatus.UNKNOWN, ["legacy_prefix"]
+        return ReferenceStatus.UNKNOWN, ["legacy_prefix"], None
     if family == OLD_PREFIX:
-        return ReferenceStatus.UNKNOWN, ["old_prefix"]
+        return ReferenceStatus.UNKNOWN, ["old_prefix"], None
     if family == OTHER:
-        return ReferenceStatus.UNKNOWN, ["unrecognized_prefix"]
+        return ReferenceStatus.UNKNOWN, ["unrecognized_prefix"], None
+    if _is_beats_manifest(key):
+        return ReferenceStatus.REFERENCED, [], None
 
     verdict = evaluate_key(
         key,
@@ -200,7 +231,7 @@ def classify(
         now=now,
     )
     if verdict.status is ReferenceStatus.REFERENCED:
-        return ReferenceStatus.REFERENCED, []
+        return ReferenceStatus.REFERENCED, [], verdict.grace_until
 
     reasons = [f"incomplete:{source}" for source in verdict.incomplete_sources]
     if not sources.listing.complete:
@@ -212,8 +243,8 @@ def classify(
     if owner is not None and owner in in_flight:
         reasons.append("in_flight_job")
     if reasons:
-        return ReferenceStatus.UNKNOWN, reasons
-    return ReferenceStatus.UNREFERENCED, []
+        return ReferenceStatus.UNKNOWN, reasons, None
+    return ReferenceStatus.UNREFERENCED, [], None
 
 
 def build_report(
@@ -239,13 +270,16 @@ def build_report(
         r2_ledger.ORPHANED: Counter(),
     }
     objects: list[dict[str, Any]] = []
+    objects_in_grace = 0
 
     for key in sources.listing.keys:
-        state, reasons = classify(
+        state, reasons, grace_until = _classify(
             key, sources, now=instant, in_flight=in_flight, extra_incomplete=extra
         )
         family = key_family(key)
         by_state[state.value] += 1
+        if grace_until is not None:
+            objects_in_grace += 1
         by_family[family][state.value] += 1
         unknown_reasons.update(reasons)
         events = sorted(ledger_events.get(key, ()))
@@ -260,6 +294,7 @@ def build_report(
                     "state": state.value,
                     "reasons": reasons,
                     "ledger_events": events,
+                    "grace_until": grace_until.isoformat() if grace_until else None,
                 }
             )
 
@@ -294,6 +329,10 @@ def build_report(
         "by_state": dict(by_state),
         "by_family": {family: dict(counts) for family, counts in by_family.items()},
         "unknown_reasons": dict(unknown_reasons),
+        "deleted_projects": {
+            "count": len(sources.assets.deleted_projects),
+            "objects_in_grace": objects_in_grace,
+        },
         "ledger": {
             "entries": len(sources.ledger.entries),
             "superseded_keys": len(event_keys.get(r2_ledger.SUPERSEDED, ())),
@@ -460,13 +499,51 @@ def _read_jobs(*, trust_in_memory_jobs: bool) -> JobInventory:
     return JobInventory(jobs=[], complete=False)
 
 
+def _parse_instant(value: Any) -> datetime | None:
+    """A timezone-aware ``timestamptz`` from PostgREST, or ``None``."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _read_deleted_projects(client: Any) -> dict[str, datetime]:
+    """Soft-deleted project ids and their ``deleted_at``.
+
+    Every failure narrows to "no project is deleted": a missing column (the
+    migration is not applied yet), a failed read or an unreadable stamp keeps
+    the project's objects referenced, which is the protective direction. The
+    rows that were read are still used: a confirmed ``deleted_at`` is evidence.
+    """
+    rows, complete = read_table_paginated(client, "projects", "id, deleted_at")
+    if not complete:
+        logger.warning("Retention could not read every projects.deleted_at; those stay live")
+    deleted: dict[str, datetime] = {}
+    for row in rows:
+        project_id = row.get("id")
+        raw = row.get("deleted_at")
+        if not isinstance(project_id, str) or raw is None:
+            continue
+        instant = _parse_instant(raw)
+        if instant is None:
+            logger.warning("Project %s has an unreadable deleted_at; kept live", project_id)
+            continue
+        deleted[project_id] = instant
+    return deleted
+
+
 def _read_assets() -> AssetInventory:
     client = _supabase_client()
     if client is None:
         # Without Supabase the project assets cannot be read at all.
         return AssetInventory(assets=[], complete=False)
     rows, complete = read_table_paginated(client, "audio_assets", "id, project_id, kind, r2_key")
-    return AssetInventory(assets=rows, complete=complete)
+    return AssetInventory(
+        assets=rows, complete=complete, deleted_projects=_read_deleted_projects(client)
+    )
 
 
 def collect_sources(

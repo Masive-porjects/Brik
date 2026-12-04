@@ -29,7 +29,8 @@ Purity
 Only stdlib imports (``dataclasses``, ``datetime``, ``enum``, ``typing``). No
 Supabase, no boto3, no filesystem, no HTTP, no environment reads, no logging, no
 mutation, no clock: ``now`` is an argument (kept in the signature, although no
-rule currently depends on it since lease expiry stopped releasing inputs). The inputs are described by
+rule depended on it since lease expiry stopped releasing inputs; the soft-delete
+grace reads it). The inputs are described by
 structural protocols, so the real ``SessionData`` and ``JobRecord`` objects pass
 without this module importing their (infrastructure-adjacent) modules, and
 PostgREST asset rows pass as the mappings they already are.
@@ -46,17 +47,28 @@ Reference shapes covered (verified against the producers)
   ``result.change_report.r2_key`` (agent), and ``meta.r2_key``, which is the
   job's *input* original (``services/project_jobs.py``).
 
+Soft-deleted projects (Bloque 3B, owner decision 8)
+---------------------------------------------------
+A record that belongs to a soft-deleted project (an asset row by
+``project_id``, a session by ``project_id``, a job by ``meta.project_id``)
+keeps protecting its keys for :data:`PROJECT_DELETE_GRACE` after
+``deleted_at``; such a reference carries ``grace_until``. Once the grace has
+passed the record no longer counts as a reference. The deleted projects are
+read with the assets (``AssetInventory.deleted_projects``); a project missing
+from that map is live, which is the protective default.
+
 Key-layout rules (``legacy/`` and pre-R1.22k prefixes always UNKNOWN, jobs in
-flight, the ledger and listing completeness) live one layer up, in
-``services/retention_report.py``: this predicate only answers "does any loaded
-record point at this exact key?".
+flight, ``{scope}/beats/``, the ledger and listing completeness) live one layer
+up, in ``services/retention_report.py``: this predicate only answers "does any
+loaded record point at this exact key?".
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import field as dataclass_field
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -67,6 +79,10 @@ from typing import Any, Protocol
 #: importing ``job_store`` would drag ``config`` — and therefore the
 #: environment — into a pure module.
 _INPUT_RELEASING_JOB_STATUSES = frozenset({"completed"})
+
+#: How long the objects of a soft-deleted project stay protected (Bloque 3B,
+#: owner decision 8). Physical deletion stays off whatever this answers.
+PROJECT_DELETE_GRACE = timedelta(days=30)
 
 
 class ReferenceSource(StrEnum):
@@ -145,10 +161,16 @@ class SessionInventory:
 
 @dataclass(frozen=True, slots=True)
 class AssetInventory:
-    """``audio_assets`` rows as PostgREST returns them, plus read completeness."""
+    """``audio_assets`` rows as PostgREST returns them, plus read completeness.
+
+    ``deleted_projects`` maps a soft-deleted project id to its ``deleted_at``.
+    It only ever narrows protection after the grace period, so a project that
+    could not be read is simply absent (treated as live).
+    """
 
     assets: Sequence[Mapping[str, Any]]
     complete: bool
+    deleted_projects: Mapping[str, datetime] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,11 +189,14 @@ class RetainedReference:
     field, so a human (or a log line) can go straight to the row. Duplicates are
     kept individually: a key shared by four fields is four reasons to protect
     it, and collapsing them would hide which records would have to change first.
+    ``grace_until`` is set when the record belongs to a soft-deleted project:
+    the reference stops counting at that instant.
     """
 
     source: ReferenceSource
     record_id: str
     locator: str
+    grace_until: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +226,18 @@ class RetentionVerdict:
         and the count is the minimum confirmed so far.
         """
         return self.is_complete
+
+    @property
+    def grace_until(self) -> datetime | None:
+        """When the last reference expires, if every one is a grace reference.
+
+        ``None`` when there is no reference or when at least one reference has
+        no end date (a live record keeps the key indefinitely).
+        """
+        deadlines = [ref.grace_until for ref in self.references]
+        if not deadlines or any(deadline is None for deadline in deadlines):
+            return None
+        return max(deadline for deadline in deadlines if deadline is not None)
 
 
 class _MalformedRecordError(Exception):
@@ -336,6 +373,34 @@ def _job_references(job: JobRef) -> Iterable[tuple[str, str]]:
         yield ("meta.r2_key", input_key)
 
 
+def _session_project(session: SessionRef) -> Any:
+    return getattr(session, "project_id", None)
+
+
+def _asset_project(row: Mapping[str, Any]) -> Any:
+    return row.get("project_id")
+
+
+def _job_project(job: JobRef) -> Any:
+    meta = job.meta
+    return meta.get("project_id") if isinstance(meta, Mapping) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Grace:
+    """Soft-delete state at the evaluation instant."""
+
+    deleted_projects: Mapping[str, datetime]
+    now: datetime
+
+    def deadline(self, project_id: Any) -> datetime | None:
+        """``grace_until`` of a record's project, ``None`` if it is live."""
+        if not isinstance(project_id, str):
+            return None
+        deleted_at = self.deleted_projects.get(project_id)
+        return None if deleted_at is None else deleted_at + PROJECT_DELETE_GRACE
+
+
 def _collect(
     records: Iterable[Any],
     extract: Callable[[Any], Iterable[tuple[str, str]]],
@@ -343,11 +408,17 @@ def _collect(
     source: ReferenceSource,
     record_id_of: Callable[[Any], str],
     found: list[RetainedReference],
+    *,
+    project_of: Callable[[Any], Any],
+    grace: _Grace,
 ) -> bool:
     """Append every match to ``found``; return False if any record was unreadable.
 
     A malformed record still contributes the matches read before the bad
     field: those references are real, and evidence beats ignorance.
+
+    A record of a soft-deleted project contributes its matches with
+    ``grace_until`` until that instant, and nothing afterwards.
 
     Any exception while reading one record (a malformed shape, mixed-type keys
     that cannot be sorted, a missing attribute) means that record could not be
@@ -358,9 +429,12 @@ def _collect(
     for record in records:
         try:
             record_id = record_id_of(record)
+            grace_until = grace.deadline(project_of(record))
+            if grace_until is not None and grace.now >= grace_until:
+                continue
             for locator, candidate in extract(record):
                 if candidate == key:
-                    found.append(RetainedReference(source, record_id, locator))
+                    found.append(RetainedReference(source, record_id, locator, grace_until))
         except Exception:  # noqa: BLE001 -- unreadable record => UNKNOWN, never a crash
             intact = False
     return intact
@@ -380,7 +454,8 @@ def evaluate_key(
         key: the exact R2 object key. Compared literally — no normalisation, so
             a key is never confused with a lookalike.
         sessions: loaded sessions and whether the read completed.
-        assets: ``audio_assets`` rows and whether the read completed.
+        assets: ``audio_assets`` rows, whether the read completed, and the
+            soft-deleted projects (their records stop counting after the grace).
         jobs: loaded ``dsp_jobs`` records and whether the read completed.
         now: evaluation instant. Passed in so the predicate is deterministic and
             testable without freezing the clock.
@@ -400,6 +475,7 @@ def evaluate_key(
         raise ValueError("evaluate_key requires a non-blank R2 key")
 
     found: list[RetainedReference] = []
+    grace = _Grace(deleted_projects=assets.deleted_projects, now=now)
 
     sessions_intact = _collect(
         sessions.sessions,
@@ -408,6 +484,8 @@ def evaluate_key(
         ReferenceSource.SESSIONS,
         lambda session: session.session_id,
         found,
+        project_of=_session_project,
+        grace=grace,
     )
     assets_intact = _collect(
         assets.assets,
@@ -416,6 +494,8 @@ def evaluate_key(
         ReferenceSource.PROJECTS,
         lambda row: row.get("id") if isinstance(row.get("id"), str) else "",
         found,
+        project_of=_asset_project,
+        grace=grace,
     )
     jobs_intact = _collect(
         jobs.jobs,
@@ -424,6 +504,8 @@ def evaluate_key(
         ReferenceSource.JOBS,
         lambda job: job.job_id,
         found,
+        project_of=_job_project,
+        grace=grace,
     )
 
     incomplete: list[ReferenceSource] = []

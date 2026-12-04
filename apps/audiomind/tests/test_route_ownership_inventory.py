@@ -77,6 +77,7 @@ OWNED: dict[str, str] = {
     "GET /api/jobs/agent/{job_id}": _JOBS,
     "GET /api/jobs/agent/{job_id}/events": _JOBS,
     "GET /api/projects/{project_id}": _PROJECTS,
+    "DELETE /api/projects/{project_id}": "tests/test_project_soft_delete.py",
     "POST /api/projects/{project_id}/assets/from-beat": "tests/test_my_beats.py",
     "GET /api/projects/{project_id}/assets": _PROJECTS,
     "POST /api/projects/{project_id}/assets/presign": _PROJECTS,

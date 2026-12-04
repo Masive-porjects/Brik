@@ -58,10 +58,18 @@ archivo de `supabase/pending-migrations/` a `supabase/migrations/`.
       `supabase/migrations/20261204130100_profiles_security_definer_helpers.sql`
       (`npx supabase db query --remote --yes -f supabase/migrations/20261204130100_profiles_security_definer_helpers.sql`)
       y verificar con `select to_regprocedure('public.email_taken_by_other_user(text)')`. El login de esta rama la usa.
+- [ ] Antes del deploy (si no se hizo ya): aplicar la migración aditiva
+      `supabase/migrations/20261204140000_projects_soft_delete.sql` (B5: columna `projects.deleted_at` e índice de
+      proyectos vivos) y verificar con
+      `select column_name from information_schema.columns where table_name = 'projects' and column_name = 'deleted_at'`.
+      Sin ella, eliminar un proyecto responde 503 y no cambia nada.
 - [ ] Después del deploy: `supabase/pending-migrations/20261204130000_audio_assets_r2_key_service_only.sql` (S2b: solo
       la service role escribe `audio_assets.r2_key`). Verificar que una subida con sesión iniciada sigue funcionando.
 - [ ] Después del deploy: `supabase/pending-migrations/20261204130200_profiles_select_own_or_admin.sql` (S3 paso 3:
       cada usuario ve solo su perfil; los admins, todos). Verificar el login con dos cuentas y el panel admin.
+- [ ] Después del deploy: `supabase/pending-migrations/20261204140100_projects_deleted_at_service_only.sql` (B5: solo
+      la service role escribe `projects.deleted_at`; requiere la migración aditiva anterior). Verificar que eliminar un
+      proyecto lo oculta de la lista y que sus objetos siguen en R2.
 - [ ] Decisión pendiente: política INSERT de `profiles` con `role = 'user'` (backlog, Bloque 3B S3).
 
 ## Verificación posterior

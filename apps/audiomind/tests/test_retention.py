@@ -658,3 +658,69 @@ def test_blank_key_is_rejected(blank: str):
         evaluate_key(
             blank, sessions=_sessions(), assets=_assets(), jobs=_jobs(), now=_NOW
         )
+
+
+# ── soft-deleted projects: 30-day grace (Bloque 3B B5) ─────────────────────
+
+
+_DELETED_AT = datetime(2026, 11, 1, 12, 0, 0, tzinfo=UTC)
+_PROJECT_ASSET = {"id": "a1", "project_id": "p1", "kind": "original", "r2_key": _KEY}
+
+
+def _deleted(*rows: dict[str, Any], deleted_at: datetime = _DELETED_AT) -> AssetInventory:
+    return AssetInventory(assets=list(rows), complete=True, deleted_projects={"p1": deleted_at})
+
+
+def test_deleted_project_asset_stays_referenced_within_the_grace():
+    now = _DELETED_AT + timedelta(days=29, hours=23)
+
+    verdict = _evaluate(assets=_deleted(_PROJECT_ASSET), now=now)
+
+    assert verdict.status is ReferenceStatus.REFERENCED
+    assert verdict.grace_until == _DELETED_AT + timedelta(days=30)
+
+
+def test_deleted_project_asset_is_released_after_the_grace():
+    now = _DELETED_AT + timedelta(days=30)
+
+    verdict = _evaluate(assets=_deleted(_PROJECT_ASSET), now=now)
+
+    assert verdict.status is ReferenceStatus.UNREFERENCED
+    assert verdict.references == ()
+    assert verdict.grace_until is None
+
+
+def test_expired_grace_releases_the_projects_sessions_and_jobs_too():
+    now = _DELETED_AT + timedelta(days=31)
+    session = SessionData(session_id="s1", project_id="p1", master_r2_key=_KEY)
+    job = JobRecord(
+        job_id="j1",
+        kind="master",
+        status=JobStatus.COMPLETED,
+        meta={"project_id": "p1"},
+        result={"r2_key": _KEY},
+    )
+
+    verdict = _evaluate(
+        sessions=_sessions(session), assets=_deleted(), jobs=_jobs(job), now=now
+    )
+
+    assert verdict.status is ReferenceStatus.UNREFERENCED
+
+
+def test_a_live_reference_outlives_the_deleted_projects_grace():
+    now = _DELETED_AT + timedelta(days=5)
+    live = SessionData(session_id="s9", original_r2_key=_KEY)
+
+    verdict = _evaluate(sessions=_sessions(live), assets=_deleted(_PROJECT_ASSET), now=now)
+
+    assert verdict.status is ReferenceStatus.REFERENCED
+    # One reference has no end date, so the key has no grace deadline.
+    assert verdict.grace_until is None
+
+
+def test_live_project_asset_has_no_grace_deadline():
+    verdict = _evaluate(assets=_assets(_PROJECT_ASSET))
+
+    assert verdict.status is ReferenceStatus.REFERENCED
+    assert verdict.grace_until is None
