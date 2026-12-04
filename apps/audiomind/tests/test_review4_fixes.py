@@ -14,6 +14,9 @@
   it deletes its files and state, and a pre-render still running at prune
   time publishes nothing (no file, no cache entry). A reset does not fence
   the pre-render cache off: it renders the original, which a reset keeps.
+* F5 (B2b U2): the upload rollback (``forget_session``, the only session
+  delete outside the prune; there is no DELETE session route) fences the
+  session off before it drops it, so no token taken earlier publishes.
 
 Isolation follows ``test_session_fencing.py`` (two DSP slots, in-memory R2,
 gated DSP fake that writes at the end).
@@ -29,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
 import audiomind.api.mastering as mastering_mod
 from audiomind.api.auth import DEV_USER_ID, UserContext
@@ -358,3 +361,38 @@ class TestPruneFencesInFlightWork:
         entry = mastering_mod._prerender_cache[sid][first]
         assert entry["status"] == "completed"
         assert Path(entry["output_path"]).read_bytes() == b"RENDER-0"
+
+
+# ── F5 (B2b U2) the upload rollback fences the session off ──────────────
+
+
+class TestUploadRollbackFencesTheSessionOff:
+    def test_a_token_taken_before_the_rollback_publishes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import audiomind.api.upload as upload_mod
+
+        taken: dict[str, Any] = {}
+
+        def _a_job_started_then_the_persist_failed(
+            store: dict[str, Any], session_id: str
+        ) -> bool:
+            taken["session"] = store[session_id]
+            taken["token"] = session_fencing.snapshot(store[session_id])
+            return False
+
+        monkeypatch.setattr(
+            upload_mod, "persist_session_confirmed", _a_job_started_then_the_persist_failed
+        )
+        upload = UploadFile(file=BytesIO(_wav_bytes()), filename="tema.wav")
+
+        with pytest.raises(HTTPException) as failed:
+            asyncio.run(
+                upload_mod.upload_audio(UserContext(user_id=DEV_USER_ID, token=None), upload)
+            )
+
+        assert failed.value.status_code == 503
+        token, session = taken["token"], taken["session"]
+        assert token.session_id not in sessions
+        assert not session_fencing.may_publish_entry(token, session)
+        assert not session_fencing.may_publish_cache(token, session)

@@ -278,7 +278,12 @@ def _roll_back_unpersisted_upload(
     It is recorded in the R2 ledger as ``orphaned`` for retention instead.
     Local files are removed only when the rollback was confirmed; otherwise a
     surviving row may still point at them.
+
+    The fence is forgotten FIRST, whatever the backend answers (the memory
+    entry goes either way): nothing that captured a token before this point
+    may publish into the dropped session (review #4, B2b U2).
     """
+    session_fencing.forget(session_id)
     rolled_back = forget_session(sessions, session_id)
     if rolled_back:
         discard_local_files()
