@@ -25,7 +25,8 @@
 - [ ] `AUDIOMIND_MAX_CONCURRENT_DSP=1` (los renders concurrentes comparten archivos locales; U3 lo mitiga, pero un
       solo slot sigue siendo el modo validado).
 - [ ] `AUDIOMIND_PRERENDER_MODE=on_demand`.
-- [ ] Una sola instancia de Container (B4-3; recomendado `max_instances: 1`). D8: no escalar sin RB-7 durable.
+- [ ] Una sola instancia de Container: `max_instances: 1` ya está en `wrangler.jsonc` para producción y develop
+      (Bloque 3B S4). D8: no escalar sin RB-7 durable.
 - [ ] Borrado de retención apagado (D7).
 
 ## Vercel (Studio)

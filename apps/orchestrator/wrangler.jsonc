@@ -34,7 +34,13 @@
       "image": "../audiomind/Dockerfile",
       // 4 vCPU / 12 GiB RAM / 20 GB disk. Sized for headroom above the
       // htdemucs peak RSS with AUDIOMIND_MAX_CONCURRENT_DSP=1.
-      "instance_type": "standard-4"
+      "instance_type": "standard-4",
+      // ONE instance (Bloque 3B S4). Sessions (dict + SessionCache) and the
+      // session fencing (services/session_fencing.py) live in the process
+      // memory: a second instance would neither see the other's sessions nor
+      // respect its fences. Raising this needs the durable RB-7 fencing first
+      // (decision D8, docs/recovery/decisions.md).
+      "max_instances": 1
     }
   ],
   "durable_objects": {
@@ -73,7 +79,10 @@
           "name": "waveai-orchestrator-develop-dspcontainer",
           "class_name": "DSPContainer",
           "image": "../audiomind/Dockerfile",
-          "instance_type": "standard-4"
+          "instance_type": "standard-4",
+          // ONE instance, same as production: in-memory sessions and fencing
+          // (Bloque 3B S4, decision D8).
+          "max_instances": 1
         }
       ],
       "durable_objects": {
