@@ -1859,7 +1859,10 @@ async def get_prerendered(
         if path.exists() and path.stat().st_size > 0:
             # Also update the session so the rest of the app sees it. This
             # request becomes the newest master request (fencing): a render
-            # still in flight can no longer publish over it.
+            # still in flight can no longer publish over it, so this request
+            # also publishes the state that goes with its finished master. A
+            # superseded ``POST /process`` publishes nothing, and without this
+            # the session would stay ``processing`` (review #4, R4-5).
             token = session_fencing.acquire(session)
             _publish_active(
                 session,
@@ -1867,6 +1870,9 @@ async def get_prerendered(
                 mastered_path=str(path),
                 master_result=entry.get("master_result"),
                 validation=entry.get("validation"),
+                status=ProcessingStatus.COMPLETED,
+                progress=1.0,
+                error=None,
             )
             # Keep the durable pointer in step with the pointer this
             # endpoint just published.
