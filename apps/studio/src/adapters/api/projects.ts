@@ -14,11 +14,13 @@ import {
   completeAsset,
   createProject,
   presignAsset,
+  type ChatMessage,
+  type ChatResponse,
 } from "./client";
 import { API_BASE } from "./config";
 
 export type MasterSource = "original" | "mix";
-export type MediaKind = "original" | "master" | "mix" | "reference";
+export type MediaKind = "original" | "master" | "mix" | "reference" | "stem";
 
 /** One preset's master as the project state shows it (no path, no key). */
 export interface ProjectPresetMaster {
@@ -76,6 +78,8 @@ export interface MediaQuery {
   presetId?: string;
   source?: MasterSource;
   assetId?: string;
+  /** With `kind: "stem"`: which stem (drums, bass, other, vocals). */
+  stem?: string;
 }
 
 /** A project's job, as `GET /projects/{id}/jobs` lists it. */
@@ -253,16 +257,68 @@ export async function getMediaUrl(projectId: string, query: MediaQuery): Promise
   if (query.presetId) params.set("preset_id", query.presetId);
   if (query.source) params.set("source", query.source);
   if (query.assetId) params.set("asset_id", query.assetId);
+  if (query.stem) params.set("stem", query.stem);
   const res = await apiRequest(projectUrl(projectId, `/media?${params.toString()}`));
+  return res.json();
+}
+
+/** The stems of a project, by name: no paths, no keys. */
+export interface ProjectSplit {
+  status: "completed";
+  stems: string[];
+  sample_rate: number | null;
+  duration_seconds: number | null;
+}
+
+/** The stems of a project already in storage, playable by name. */
+export async function listProjectStems(projectId: string): Promise<{ stems: string[] }> {
+  const res = await apiRequest(projectUrl(projectId, "/stems"));
+  return res.json();
+}
+
+/** Queue the Productor IA on the project; poll it with {@link getProjectJob}. */
+export async function submitProjectAgent(
+  projectId: string,
+  body: { prompt?: string; decision?: string },
+  signal?: AbortSignal,
+): Promise<SubmittedProjectJob> {
+  const res = await apiRequest(projectUrl(projectId, "/jobs/agent"), {
+    ...jsonInit("POST", body),
+    signal,
+  });
+  return res.json();
+}
+
+/** Brik's chat on the project (`POST /agent/chat` by project). */
+export async function chatByProject(
+  projectId: string,
+  message: string,
+  history?: ChatMessage[],
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const res = await apiRequest(projectUrl(projectId, "/agent/chat"), {
+    ...jsonInit("POST", { message, history }),
+    signal,
+  });
+  return res.json();
+}
+
+/** Separate the project's original into stems (Demucs, synchronous). */
+export async function splitProject(projectId: string, signal?: AbortSignal): Promise<ProjectSplit> {
+  const res = await apiRequest(projectUrl(projectId, "/split"), { method: "POST", signal });
   return res.json();
 }
 
 /** Queue the mix of the project's session. */
 export async function submitProjectSessionMix(
   projectId: string,
-  options: Record<string, unknown> = {},
+  body: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<SubmittedProjectJob> {
-  const res = await apiRequest(projectUrl(projectId, "/jobs/session-mix"), jsonInit("POST", options));
+  const res = await apiRequest(projectUrl(projectId, "/jobs/session-mix"), {
+    ...jsonInit("POST", body),
+    signal,
+  });
   return res.json();
 }
 
@@ -273,11 +329,14 @@ export async function listProjectJobs(projectId: string, active = false): Promis
 }
 
 /** Status and result of one job of the project. */
-export async function getProjectJob(
+export async function getProjectJob<T = Record<string, unknown>>(
   projectId: string,
   jobId: string,
-): Promise<Record<string, unknown>> {
-  const res = await apiRequest(projectUrl(projectId, `/jobs/${encodeURIComponent(jobId)}`));
+  signal?: AbortSignal,
+): Promise<T> {
+  const res = await apiRequest(projectUrl(projectId, `/jobs/${encodeURIComponent(jobId)}`), {
+    signal,
+  });
   return res.json();
 }
 

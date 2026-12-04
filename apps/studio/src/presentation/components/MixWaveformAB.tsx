@@ -11,13 +11,13 @@ import {
   SkipBack,
 } from "lucide-react";
 import { useTranslation } from "@/i18n";
-import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
+import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 
 interface MixWaveformABProps {
-  /** URL del audio original (persistido en el backend). */
-  originalUrl: string;
-  /** URL del WAV mezclado (objectURL local o URL estable de sesión). */
-  mixedUrl: string;
+  /** Audio original: URL de la sesión demo o pedido firmado del proyecto. */
+  originalUrl: MediaLocator;
+  /** WAV mezclado: URL firmada del job, URL de la sesión demo o pedido del proyecto. */
+  mixedUrl: MediaLocator;
   /** Duración total del mix (``mixResult.duration_seconds`` /
    *  ``sessionMixAnalysis``). Si no hay dato, no se muestra.
    */
@@ -121,6 +121,7 @@ function createWS(
   waveColor: string,
   progressColor: string,
   texture: WsTexture,
+  onLoadError?: () => void,
 ): WaveSurfer {
   const ws = WaveSurfer.create({
     container,
@@ -146,10 +147,14 @@ function createWS(
   });
 
   // Swallow load errors (CORS / URL temporalmente inalcanzable): la UI
-  // degrada a controles deshabilitados en vez de romper el panel.
+  // degrada a controles deshabilitados en vez de romper el panel. A signed
+  // URL that expired (403) is signed again by its source.
   const p = ws.load(url);
   if (p && typeof p.catch === "function") {
-    p.catch(() => {});
+    p.catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      onLoadError?.();
+    });
   }
 
   return ws;
@@ -173,7 +178,7 @@ function destroyWS(ws: WaveSurfer | null) {
    nativo vía `interact: true`. */
 
 interface WaveSideProps {
-  url: string;
+  url: MediaLocator;
   kind: "original" | "mixed";
   /** Duración total del mix (solo lado mezclado; se omite sin dato). */
   mixedDuration?: number | null;
@@ -194,7 +199,9 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
   // WaveSurfer cannot send the bearer header: resolve the URL first.
-  const src = useAuthorizedMediaUrl(url).src;
+  const media = useMediaSrc(url);
+  const src = media.src;
+  const onLoadError = media.onError;
 
   const isMixed = kind === "mixed";
   const colors = isMixed ? MIXED_COLORS : ORIG_COLORS;
@@ -224,6 +231,7 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
       colors.wave(),
       colors.progress(),
       texture,
+      onLoadError,
     );
     wsRef.current = ws;
 
@@ -257,7 +265,7 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
     };
     // Solo por cambio de la fuente resuelta
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src, onLoadError]);
 
   const togglePlay = useCallback(() => {
     wsRef.current?.playPause();

@@ -7,9 +7,10 @@ import {
   Volume2, VolumeX, Headphones, CheckCircle2,
 } from "lucide-react";
 import WaveSurfer from "wavesurfer.js";
-import { getStemUrl, type StemSplitResult } from "@/lib/api";
+import type { StemSplitResult } from "@/lib/api";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
-import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
+import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 
 /* ── Types ───────────────────────────────────────────── */
 
@@ -53,13 +54,14 @@ interface StemSplitterProps {
   state: StemSplitterState;
   onChange: (state: StemSplitterState) => void;
   onSplit: () => Promise<StemSplitResult>;
-  sessionId: string | null;
+  /** What is open: a guest's demo session or a signed-in user's project. */
+  studio: StudioBackend | null;
   disabled?: boolean;
 }
 
 /* ── Audio player hook per stem ──────────────────────── */
 
-function useStemPlayer(url: string, stemColor: string) {
+function useStemPlayer(url: MediaLocator | null, stemColor: string) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -67,7 +69,9 @@ function useStemPlayer(url: string, stemColor: string) {
   const [duration, setDuration] = useState(0);
   const isCleaningRef = useRef(false);
   // WaveSurfer cannot send the bearer header: resolve the URL first.
-  const src = useAuthorizedMediaUrl(url).src;
+  const media = useMediaSrc(url);
+  const src = media.src;
+  const onLoadError = media.onError;
 
   // Create/destroy WaveSurfer when the resolved source changes
   useEffect(() => {
@@ -106,7 +110,11 @@ function useStemPlayer(url: string, stemColor: string) {
 
     const p = ws.load(src);
     if (p && typeof p.catch === "function") {
-      p.catch(() => {});
+      // An expired signed URL (403) is signed again by its source.
+      p.catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        onLoadError();
+      });
     }
 
     wsRef.current = ws;
@@ -145,7 +153,7 @@ function useStemPlayer(url: string, stemColor: string) {
         wsRef.current = null;
       }
     };
-  }, [src, stemColor]);
+  }, [src, stemColor, onLoadError]);
 
   const toggle = useCallback(() => {
     const ws = wsRef.current;
@@ -170,6 +178,7 @@ function useStemPlayer(url: string, stemColor: string) {
     stop,
     setVolume,
     containerRef,
+    src,
   };
 }
 
@@ -184,11 +193,14 @@ function StemCard({
 }: {
   stem: StemInfo;
   stemState: StemState;
-  stemUrl?: string;
+  stemUrl?: MediaLocator;
   onChange: (updates: Partial<StemState>) => void;
   disabled?: boolean;
 }) {
-  const { playing, toggle, setVolume, containerRef } = useStemPlayer(stemUrl ?? "", stem.color);
+  const { playing, toggle, setVolume, containerRef, src: stemHref } = useStemPlayer(
+    stemUrl ?? null,
+    stem.color,
+  );
   const { t } = useTranslation();
   const pct = ((stemState.gain + 12) / 24) * 100;
 
@@ -305,10 +317,10 @@ function StemCard({
         </div>
 
         {/* Download */}
-        {stemUrl && (
+        {stemHref && (
           <a
-            href={stemUrl}
-            download
+            href={stemHref}
+            download={`${stem.name}.wav`}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)] transition-all shrink-0"
             title={t("splitter.downloadWav", "Descargar WAV")}
           >
@@ -326,7 +338,7 @@ export default function StemSplitter({
   state,
   onChange,
   onSplit,
-  sessionId,
+  studio,
   disabled,
 }: StemSplitterProps) {
   const { t } = useTranslation();
@@ -366,7 +378,7 @@ export default function StemSplitter({
 
         <button
           onClick={handleSplit}
-          disabled={disabled || state.splitting || !sessionId}
+          disabled={disabled || state.splitting || !studio}
           className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all duration-300 disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110"
           style={{
             background: state.splitDone
@@ -396,9 +408,7 @@ export default function StemSplitter({
             stem={stem}
             stemState={state.stems[stem.name]}
             stemUrl={
-              state.splitDone && sessionId
-                ? getStemUrl(sessionId, stem.name)
-                : undefined
+              state.splitDone && studio ? studio.stemMedia(stem.name) : undefined
             }
             onChange={(updates) => updateStem(stem.name, updates)}
             disabled={disabled || !state.splitDone}

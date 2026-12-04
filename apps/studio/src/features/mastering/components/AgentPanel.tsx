@@ -13,13 +13,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 import {
-  getAgentJobStatus,
-  getAudioUrl,
-  getMixAudioUrl,
-  submitAgentJob,
-  streamAgentJobEvents,
   type AgentAudioAsset,
+  type AgentJobState,
   type AgentChangeReport,
   type AgentChangeReportBlock,
   type AgentNarrativeItem,
@@ -85,7 +82,8 @@ export type DecisionPhase =
   | "error";
 
 interface AgentPanelProps {
-  sessionId: string | null;
+  /** What is open: a guest's demo session or a signed-in user's project. */
+  studio: StudioBackend | null;
   disabled?: boolean;
   /**
    * Hides the internal title block and turns the panel into a full-height
@@ -103,19 +101,20 @@ const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_STEMS: AgentStemName[] = [];
 
 export default function AgentPanel({
-  sessionId,
+  studio,
   disabled,
   compact = false,
   onPhaseChange,
 }: AgentPanelProps) {
   const { t } = useTranslation();
 
-  // Chat state
+  // Chat and stems are kept per open session or project (client-side key).
+  const storeKey = studio?.storeKey ?? null;
   const messages = useAgentStudioStore((state) =>
-    sessionId ? state.messagesBySession[sessionId] ?? EMPTY_MESSAGES : EMPTY_MESSAGES,
+    storeKey ? state.messagesBySession[storeKey] ?? EMPTY_MESSAGES : EMPTY_MESSAGES,
   );
   const completedStems = useAgentStudioStore((state) =>
-    state.activeStemSessionId === sessionId ? state.completedStems : EMPTY_STEMS,
+    state.activeStemSessionId === storeKey ? state.completedStems : EMPTY_STEMS,
   );
   const stemPresence = useAgentStudioStore((state) => state.stemPresence);
   /** Solo stems que el backend confirmó como presentes (RMS ≥ −50 dBFS).
@@ -210,7 +209,7 @@ export default function AgentPanel({
       prompt: string,
       decision: "auto" | "mix_then_master" | "master_only",
     ) => {
-      if (!sessionId) return;
+      if (!studio || !storeKey) return;
 
       if (decision !== "master_only") clearStems();
       abortRef.current?.abort();
@@ -235,21 +234,16 @@ export default function AgentPanel({
       setResult(null);
 
       try {
-        const accepted = await submitAgentJob(
-          sessionId,
-          prompt,
-          decision,
-          controller.signal,
-        );
+        const accepted = await studio.submitAgent(prompt, decision, controller.signal);
         if (decision !== "master_only") {
-          beginStemJob(sessionId, accepted.job_id);
+          beginStemJob(storeKey, accepted.job_id);
         }
 
-        const handleSnapshot = (state: Awaited<ReturnType<typeof getAgentJobStatus>>) => {
+        const handleSnapshot = (state: AgentJobState) => {
           if (state.result?.stem_names?.length) {
             setCompletedStems(
               accepted.job_id,
-              sessionId,
+              storeKey,
               state.result.stem_names,
               state.result.mix_metrics?.stem_presence ?? undefined,
             );
@@ -273,12 +267,11 @@ export default function AgentPanel({
         // SSE publishes completed stems after Demucs, while mix/master continue.
         // If the stream ends early or cannot connect, resume with the durable
         // status endpoint so the job still reaches a terminal UI state.
+        // A project has no event stream: it polls from the start.
         let terminal = false;
+        const events = studio.agentEvents(accepted.job_id, pollController.signal);
         try {
-          for await (const state of streamAgentJobEvents(
-            accepted.job_id,
-            pollController.signal,
-          )) {
+          for await (const state of events ?? []) {
             terminal = handleSnapshot(state);
             if (terminal) return;
           }
@@ -293,7 +286,7 @@ export default function AgentPanel({
           // Reads are idempotent, so transient gateway/CORS failures are retried
           // with backoff. The submit POST is deliberately NOT retried (duplicate jobs).
           const state = await withBackoff(
-            () => getAgentJobStatus(accepted.job_id, pollController.signal),
+            () => studio.agentJobState(accepted.job_id, pollController.signal),
             {
               signal: pollController.signal,
               onRetry: () => setConnectionRetrying(true),
@@ -322,12 +315,12 @@ export default function AgentPanel({
         if (pollAbortRef.current === pollController) pollAbortRef.current = null;
       }
     },
-    [sessionId, clearStems, beginStemJob, setCompletedStems, clearWatchdog, t],
+    [studio, storeKey, clearStems, beginStemJob, setCompletedStems, clearWatchdog, t],
   );
 
   /** Chat flow: send message to /agent/chat and handle response. */
   const handleSendMessage = useCallback(async () => {
-    if (!sessionId || !composerInput.trim() || isSending) return;
+    if (!studio || !storeKey || !composerInput.trim() || isSending) return;
 
     const userMessage = composerInput.trim();
     setComposerInput("");
@@ -339,11 +332,10 @@ export default function AgentPanel({
       content: userMessage,
       ts: Date.now(),
     };
-    appendMessage(sessionId, userMsg);
+    appendMessage(storeKey, userMsg);
 
     try {
-      const { chatWithBrik } = await import("@/lib/api");
-      const response = await chatWithBrik(sessionId, userMessage, messages);
+      const response = await studio.chat(userMessage, messages);
 
       // Add assistant response
       const assistantMsg: Message = {
@@ -353,7 +345,7 @@ export default function AgentPanel({
         escalated: response.escalation?.action === "escalate_to_job",
         intentPill: response.escalation?.updates_intent === true,
       };
-      appendMessage(sessionId, assistantMsg);
+      appendMessage(storeKey, assistantMsg);
 
       // Handle escalation
       if (response.escalation?.action === "escalate_to_job") {
@@ -375,7 +367,7 @@ export default function AgentPanel({
       // The actual intent merge happens when user confirms via verdict card
     } catch (e) {
       const errorMsg = t("productor.chat.error");
-      appendMessage(sessionId, {
+      appendMessage(storeKey, {
         role: "assistant",
         content: errorMsg,
         ts: Date.now(),
@@ -383,7 +375,7 @@ export default function AgentPanel({
     } finally {
       setIsSending(false);
     }
-  }, [sessionId, composerInput, isSending, messages, appendMessage, t, runAgentJob]);
+  }, [studio, storeKey, composerInput, isSending, messages, appendMessage, t, runAgentJob]);
 
   /** Paso 3 — Lanza el job completo con la decisión elegida (legacy). */
   const handleProduceWithDecision = useCallback(async () => {
@@ -400,7 +392,7 @@ export default function AgentPanel({
     setSelectedRoute("auto");
   }, []);
 
-  if (!sessionId) {
+  if (!studio) {
     return (
       <p className="text-sm" style={{ color: "var(--text-muted)" }}>
         {t("productor.loadAudioPrompt")}
@@ -651,10 +643,10 @@ export default function AgentPanel({
           </motion.div>
         )}
 
-        {phase === "producing" && presentStems.length > 0 && sessionId && (
+        {phase === "producing" && presentStems.length > 0 && (
           <section className="mt-4">
             <SectionTitle>{t("productor.stemsTitle")}</SectionTitle>
-            <AgentStemStack sessionId={sessionId} stemNames={presentStems} />
+            <AgentStemStack studio={studio} stemNames={presentStems} />
           </section>
         )}
 
@@ -692,7 +684,7 @@ export default function AgentPanel({
           </p>
         )}
 
-        {phase === "completed" && result && <AgentResultView result={result} />}
+        {phase === "completed" && result && <AgentResultView result={result} studio={studio} />}
       </div>
 
       {compact && composer}
@@ -927,7 +919,7 @@ function RouteCard({
 
 /* ────────────────── Vista de resultado (legacy) ────────────────── */
 
-function AgentResultView({ result }: { result: AgentRunResult }) {
+function AgentResultView({ result, studio }: { result: AgentRunResult; studio: StudioBackend }) {
   const { t } = useTranslation();
 
   /** Stems que el backend confirmó como presentes (RMS ≥ −50 dBFS).
@@ -968,11 +960,11 @@ function AgentResultView({ result }: { result: AgentRunResult }) {
           (RMS ≥ −50 dBFS). Un stem silencioso —por ejemplo voz en una pista
           instrumental— no se renderiza. No hay fallback hardcodeado: si no
           hay stems presentes, no se muestra la sección. */}
-      {result.session_id && presentStems.length > 0 && (
+      {presentStems.length > 0 && (
         <section>
           <SectionTitle>{t("productor.stemsTitle")}</SectionTitle>
           <AgentStemStack
-            sessionId={result.session_id}
+            studio={studio}
             stemNames={presentStems}
           />
         </section>
@@ -997,7 +989,7 @@ function AgentResultView({ result }: { result: AgentRunResult }) {
       <AgentChangeReportView block={result.change_report} />
       <AgentAudio
         audio={result.audio}
-        sessionId={result.session_id}
+        studio={studio}
         masterSource={result.master_metrics?.source ?? null}
       />
     </motion.div>
@@ -1374,11 +1366,11 @@ function DeltaPill({
  *  reproductores sueltos de siempre. */
 function AgentAudio({
   audio,
-  sessionId,
+  studio,
   masterSource,
 }: {
   audio: AgentRunResult["audio"];
-  sessionId: string;
+  studio: StudioBackend;
   masterSource: "mix" | "original" | null;
 }) {
   const { t } = useTranslation();
@@ -1399,8 +1391,8 @@ function AgentAudio({
   // que es lo que el motor masterizó en el camino histórico.
   const compareFromMix = masterSource !== "original";
   const beforeUrl = compareFromMix
-    ? (mixAsset?.url ?? getMixAudioUrl(sessionId))
-    : getAudioUrl(sessionId, "original");
+    ? (mixAsset?.url ?? studio.media("mix"))
+    : studio.media("original");
 
   return (
     <section>

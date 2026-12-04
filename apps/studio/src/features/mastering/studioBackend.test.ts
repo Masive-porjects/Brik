@@ -13,6 +13,13 @@ const projects = vi.hoisted(() => ({
   resetProject: vi.fn(),
   downloadProjectMaster: vi.fn(),
   renderProjectReference: vi.fn(),
+  submitProjectSessionMix: vi.fn(),
+  getProjectJob: vi.fn(),
+  splitProject: vi.fn(),
+  submitProjectAgent: vi.fn(),
+  chatByProject: vi.fn(),
+  listProjectStems: vi.fn(),
+  getMediaUrl: vi.fn(),
 }));
 vi.mock('@/adapters/api/projects', () => projects);
 
@@ -23,6 +30,13 @@ const demo = vi.hoisted(() => ({
   downloadMastered: vi.fn(),
   renderReference: vi.fn(),
   getProcessingProgress: vi.fn(),
+  submitMixJob: vi.fn(),
+  getMixJobState: vi.fn(),
+  splitStems: vi.fn(),
+  submitAgentJob: vi.fn(),
+  getAgentJobStatus: vi.fn(),
+  chatWithBrik: vi.fn(),
+  fetchStemsManifest: vi.fn(),
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -176,6 +190,92 @@ describe('studioBackend', () => {
     const guest = studioBackend({ mode: 'demo', sessionId: 's-1' }, 'anonymous-demo');
     expect(guest.media('original')).toMatch(/\/session\/s-1\/audio\/original$/);
     expect(guest.media('mastered', 'fuego')).toMatch(/\/session\/s-1\/audio\/mastered\?preset_id=fuego$/);
+  });
+
+  it('a project mixes and polls the mix by project', async () => {
+    projects.submitProjectSessionMix.mockResolvedValue({ job_id: 'j-1' });
+    projects.getProjectJob.mockResolvedValue({ status: 'completed' });
+    const backend = studioBackend({ mode: 'project', projectId: 'p-1' });
+
+    await backend.submitMix({ autoBalance: true, stemTrims: { vocals: 2, bass: 0 } });
+    await backend.mixJobState('j-1');
+
+    expect(projects.submitProjectSessionMix).toHaveBeenCalledWith(
+      'p-1',
+      { dimension_enabled: true, auto_balance: true, stem_trims: { vocals: 2 } },
+      undefined,
+    );
+    expect(projects.getProjectJob).toHaveBeenCalledWith('p-1', 'j-1', undefined);
+    expect(demo.submitMixJob).not.toHaveBeenCalled();
+    expect(demo.getMixJobState).not.toHaveBeenCalled();
+  });
+
+  it('a project splits stems by project and plays them signed', async () => {
+    projects.splitProject.mockResolvedValue({
+      status: 'completed',
+      stems: ['bass', 'vocals'],
+      sample_rate: 44100,
+      duration_seconds: 3,
+    });
+    const backend = studioBackend({ mode: 'project', projectId: 'p-1' });
+
+    const result = await backend.splitStems();
+
+    expect(projects.splitProject).toHaveBeenCalledWith('p-1');
+    expect(Object.keys(result.stems)).toEqual(['bass', 'vocals']);
+    expect(JSON.stringify(result)).not.toMatch(/\//);
+    expect(backend.stemMedia('vocals')).toEqual({ projectId: 'p-1', kind: 'stem', stem: 'vocals' });
+    expect(demo.splitStems).not.toHaveBeenCalled();
+    expect(studioBackend({ mode: 'demo', sessionId: 's-1' }).stemMedia('bass')).toMatch(
+      /\/session\/s-1\/stem\/bass$/,
+    );
+  });
+
+  it('a project runs the agent, chats and lists stems by project', async () => {
+    projects.submitProjectAgent.mockResolvedValue({ job_id: 'j-2' });
+    projects.getProjectJob.mockResolvedValue({ status: 'processing' });
+    projects.chatByProject.mockResolvedValue({ reply: 'hola' });
+    projects.listProjectStems.mockResolvedValue({ stems: ['bass'] });
+    projects.splitProject.mockResolvedValue({ status: 'completed', stems: ['bass'] });
+    projects.getMediaUrl.mockResolvedValue({ url: 'https://r2.test/k', expires_in: 900 });
+    const backend = studioBackend({ mode: 'project', projectId: 'p-1' });
+    const history = [{ role: 'user' as const, content: 'x', ts: 1 }];
+
+    await backend.submitAgent('more punch', 'auto');
+    await backend.agentJobState('j-2');
+    await backend.chat('hola', history);
+    const stems = await backend.stems();
+    await backend.publishStems();
+    const url = await backend.playableUrl(backend.stemMedia('bass'));
+
+    expect(backend.storeKey).toBe('project:p-1');
+    expect(projects.submitProjectAgent).toHaveBeenCalledWith(
+      'p-1',
+      { prompt: 'more punch', decision: 'auto' },
+      undefined,
+    );
+    expect(projects.getProjectJob).toHaveBeenCalledWith('p-1', 'j-2', undefined);
+    expect(projects.chatByProject).toHaveBeenCalledWith('p-1', 'hola', history, undefined);
+    expect(stems).toEqual(['bass']);
+    expect(projects.splitProject).toHaveBeenCalledWith('p-1');
+    expect(projects.getMediaUrl).toHaveBeenCalledWith('p-1', { kind: 'stem', stem: 'bass' });
+    expect(url).toBe('https://r2.test/k');
+    expect(backend.agentEvents('j-2')).toBeNull();
+    for (const fn of Object.values(demo)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('a demo session keeps the agent session routes', async () => {
+    demo.fetchStemsManifest.mockResolvedValue({
+      stems: { bass: { exists: true }, vocals: { exists: false } },
+    });
+    const guest = studioBackend({ mode: 'demo', sessionId: 's-1' });
+
+    expect(guest.storeKey).toBe('s-1');
+    expect(await guest.stems()).toEqual(['bass']);
+    await guest.publishStems();
+    expect(await guest.playableUrl('/api/x')).toBe('/api/x');
+    expect(demo.splitStems).not.toHaveBeenCalled();
+    for (const fn of Object.values(projects)) expect(fn).not.toHaveBeenCalled();
   });
 
   it('a demo session keeps the session routes', async () => {

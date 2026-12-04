@@ -740,7 +740,6 @@
     "cloudUploadFailed": "The track could not be saved to your library. The mastering session is still available, but it will not appear in My Songs.",
     "noMasterAvailable": "No master available to download. Process the track first.",
     "emptyMaster": "The downloaded master is empty. Try again or reprocess the track.",
-    "stemSplitUnavailable": "Stem separation is not available in your projects yet.",
     "projectOpenFailed": "The project could not be opened. Please try again."
   },
   "theme": {

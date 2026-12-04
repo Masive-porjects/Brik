@@ -1002,16 +1002,16 @@ export interface MixJobState {
  * The options mirror the blocking endpoint exactly, so the same mix can be
  * requested either way.
  */
-export async function submitMixJob(
-  sessionId: string,
-  options?: {
-    dimensionEnabled?: boolean;
-    autoBalance?: boolean;
-    stemTrims?: Record<string, number>;
-    character?: string | null;
-  },
-  signal?: AbortSignal,
-): Promise<MixJobAccepted> {
+/** Options of a mix run, as the mix panel sets them. */
+export interface MixJobOptions {
+  dimensionEnabled?: boolean;
+  autoBalance?: boolean;
+  stemTrims?: Record<string, number>;
+  character?: string | null;
+}
+
+/** The mix job request body (snake_case, backend `MixJobOptions`). */
+export function mixJobBody(options?: MixJobOptions): Record<string, unknown> {
   const body: Record<string, unknown> = {
     dimension_enabled: options?.dimensionEnabled ?? true,
   };
@@ -1021,6 +1021,15 @@ export async function submitMixJob(
   );
   if (Object.keys(stemTrims).length > 0) body.stem_trims = stemTrims;
   if (options?.character) body.character = options.character;
+  return body;
+}
+
+export async function submitMixJob(
+  sessionId: string,
+  options?: MixJobOptions,
+  signal?: AbortSignal,
+): Promise<MixJobAccepted> {
+  const body = mixJobBody(options);
 
   const res = await authorizedFetch(`${API_BASE}/jobs/mix/${sessionId}`, {
     method: "POST",

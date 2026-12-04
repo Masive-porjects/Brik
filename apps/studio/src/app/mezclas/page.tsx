@@ -73,7 +73,7 @@ function MezclasContent() {
   // como ausente. Antes esta ruta pasaba la lista cruda y pintaba una pista
   // vacía que el usuario no podía escuchar.
   const activeAgentStems =
-    workflow.session && storeStemSessionId === workflow.session.session_id
+    workflow.studio && storeStemSessionId === workflow.studio.storeKey
       ? storeCompletedStems.filter((name) => storeStemPresence[name] !== false)
       : [];
   const hasVisibleStems =
@@ -492,10 +492,11 @@ function MezclasContent() {
                                 burstSignal={workflow.masterBurst}
                               />
                               {(currentTab === null || currentTab === "productor") &&
-                                hasVisibleStems && (
+                                hasVisibleStems &&
+                                workflow.studio && (
                                   <div className="w-full pt-2">
                                     <AgentStemStack
-                                      sessionId={workflow.session.session_id}
+                                      studio={workflow.studio}
                                       stemNames={
                                         activeAgentStems.length > 0
                                           ? activeAgentStems
@@ -689,7 +690,7 @@ function MezclasContent() {
         {/* Brik chat widget — overlay independiente, fuera del flex-1.
              No afecta el canvas de la forma de onda ni el dock. */}
         <AgentSidebar
-          sessionId={workflow.session?.session_id ?? null}
+          studio={workflow.studio}
           disabled={workflow.processing}
         />
       </main>

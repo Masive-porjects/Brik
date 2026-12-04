@@ -6,7 +6,7 @@ import StereoField from "@/presentation/components/StereoField";
 import ShareCard from "@/presentation/components/ShareCard";
 import DropZone from "@/presentation/components/DropZone";
 import type { SessionData } from "@/lib/api";
-import { getAudioUrl } from "@/lib/api";
+import { playerSources } from "@/features/mastering/studioBackend";
 import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -149,13 +149,7 @@ export default function AnalysisSidebar({
           ) : currentTab === "stereo" ? (
             <>
               {session && isPresetCompleted(session, activePresetId) ? (
-                <StereoField
-                  audioUrl={getAudioUrl(
-                    session.session_id,
-                    "mastered",
-                    activePresetId ?? undefined,
-                  )}
-                />
+                <StereoField audioUrl={playerSources(session, activePresetId).mastered} />
               ) : (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-4 text-center">
                   <p className="text-xs leading-relaxed text-[var(--text-muted)]">

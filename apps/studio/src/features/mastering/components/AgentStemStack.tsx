@@ -6,15 +6,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 
 import { useTranslation } from "@/i18n";
-import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
-import {
-  downloadStem,
-  fetchStemsManifest,
-  getAudioUrl,
-  getMixAudioUrl,
-  getStemUrl,
-  type StemsManifest,
-} from "@/lib/api";
+import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import { downloadStem } from "@/lib/api";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { STEMS, type StemName } from "@/presentation/components/StemSplitter";
 import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
@@ -92,7 +86,7 @@ function releaseLane(stop: () => void): void {
 interface StemLaneProps {
   index: number;
   stem: (typeof STEMS)[number];
-  url: string;
+  url: MediaLocator;
   /** Carga este stem en el orden secuencial (0=first, 3=last). */
   shouldLoad: boolean;
   /** Está sonando/activo este stem en este momento. */
@@ -124,7 +118,9 @@ function StemLane({
   const [duration, setDuration] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   // WaveSurfer cannot send the bearer header: resolve the URL first.
-  const src = useAuthorizedMediaUrl(shouldLoad ? url : null).src;
+  const media = useMediaSrc(shouldLoad ? url : null);
+  const src = media.src;
+  const onLoadError = media.onError;
 
   const label = t(`splitter.${stem.name}`, stem.label);
 
@@ -167,6 +163,8 @@ function StemLane({
       if (disposedRef.current) return;
       setFailed(true);
       onLoaded(index);
+      // An expired signed URL (403) is signed again by its source.
+      onLoadError();
     });
 
     const loading = wave.load(src);
@@ -183,7 +181,7 @@ function StemLane({
       }
       waveRef.current = null;
     };
-  }, [shouldLoad, src, stem.color, index, onLoaded]);
+  }, [shouldLoad, src, stem.color, index, onLoaded, onLoadError]);
 
   useEffect(() => {
     const wave = waveRef.current;
@@ -301,16 +299,17 @@ function StemLane({
 
 /** Pila de cuatro stems con ondas reales + botones de mezcla/máster. */
 export default function AgentStemStack({
-  sessionId,
+  studio,
   stemNames,
 }: {
-  sessionId: string;
+  /** What is open: a guest's demo session or a signed-in user's project. */
+  studio: StudioBackend;
   stemNames?: readonly StemName[];
 }) {
   const { t } = useTranslation();
   const [active, setActive] = useState<StemName | null>(null);
   const [loadingIndex, setLoadingIndex] = useState(0);
-  const [manifest, setManifest] = useState<StemsManifest | null>(null);
+  const [available, setAvailable] = useState<string[] | null>(null);
   const [manifestLoading, setManifestLoading] = useState(false);
   const storeCompletedStems = useAgentStudioStore((state) => state.completedStems);
   const storeSessionId = useAgentStudioStore((state) => state.activeStemSessionId);
@@ -318,17 +317,21 @@ export default function AgentStemStack({
 
   // Consulta el manifiesto de stems para saber cuáles existen realmente,
   // evitando peticiones ciegas que causan errores 404 en red.
+  const studioKey = studio.storeKey;
+  const stemNamesKey = (stemNames ?? []).join(",");
   useEffect(() => {
     let cancelled = false;
     async function loadManifest() {
-      if (!sessionId) return;
       setManifestLoading(true);
       try {
-        const m = await fetchStemsManifest(sessionId);
-        if (!cancelled) setManifest(m);
+        // A project plays stems from storage: an agent run leaves them on
+        // disk, so they are published first (no Demucs run, upload only).
+        if (stemNamesKey) await studio.publishStems();
+        const names = await studio.stems();
+        if (!cancelled) setAvailable(names);
       } catch {
         // Si falla el manifiesto, dejamos que el store decida qué mostrar.
-        if (!cancelled) setManifest(null);
+        if (!cancelled) setAvailable(null);
       } finally {
         if (!cancelled) setManifestLoading(false);
       }
@@ -337,15 +340,16 @@ export default function AgentStemStack({
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+    // `studio` is rebuilt per render; its key names what is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studioKey, stemNamesKey]);
 
-  const stemExists = (name: StemName): boolean =>
-    manifest?.stems[name]?.exists ?? false;
+  const stemExists = (name: StemName): boolean => available?.includes(name) ?? false;
 
   const effectiveStemNames =
     stemNames && stemNames.length > 0
       ? stemNames.filter((name) => stemExists(name as StemName))
-      : storeSessionId === sessionId && storeCompletedStems.length > 0
+      : storeSessionId === studio.storeKey && storeCompletedStems.length > 0
         ? // Fallback desde el store: respeta la presencia medida por el backend.
           storeCompletedStems.filter(
             (name) => storeStemPresence[name] !== false && stemExists(name),
@@ -390,13 +394,19 @@ export default function AgentStemStack({
 
   /** Reproduce el archivo de mezcla completo (viene del job). */
   const playMix = useCallback(() => {
-    playGlobalAudio(getMixAudioUrl(sessionId), "master", "Mezcla");
-  }, [playGlobalAudio, sessionId]);
+    void studio
+      .playableUrl(studio.media("mix"))
+      .then((url) => playGlobalAudio(url, "master", "Mezcla"))
+      .catch((err) => console.error("Failed to play the mix:", err));
+  }, [playGlobalAudio, studio]);
 
   /** Reproduce el archivo master completo (viene del job). */
   const playMaster = useCallback(() => {
-    playGlobalAudio(getAudioUrl(sessionId, "mastered"), "master", "Máster");
-  }, [playGlobalAudio, sessionId]);
+    void studio
+      .playableUrl(studio.media("mastered"))
+      .then((url) => playGlobalAudio(url, "master", "Máster"))
+      .catch((err) => console.error("Failed to play the master:", err));
+  }, [playGlobalAudio, studio]);
 
   const [downloading, setDownloading] = useState<StemName | null>(null);
 
@@ -404,27 +414,33 @@ export default function AgentStemStack({
     async (name: StemName) => {
       setDownloading(name);
       try {
-        const blob = await downloadStem(sessionId, name);
-        // The global player gets the backend URL and resolves its own
-        // authorized copy: a blob URL is revoked only by whoever created it.
-        loadGlobalAudio(getStemUrl(sessionId, name), "stem", `Stem: ${name}`);
-        // Descarga directa al navegador. This blob URL belongs to the
-        // download alone and is released right after the click.
-        const url = URL.createObjectURL(blob);
+        const playable = await studio.playableUrl(studio.stemMedia(name));
+        // The global player gets the URL and resolves its own copy: a blob
+        // URL is revoked only by whoever created it.
+        loadGlobalAudio(playable, "stem", `Stem: ${name}`);
         const a = document.createElement("a");
-        a.href = url;
-        a.download = `${sessionId}_${name}.wav`;
+        a.download = `${name}.wav`;
+        let blobUrl: string | null = null;
+        if (studio.target.mode === "demo") {
+          // A demo stem needs the bearer: download it as a blob. This blob
+          // URL belongs to the download alone and is released after the click.
+          blobUrl = URL.createObjectURL(await downloadStem(studio.target.sessionId, name));
+          a.href = blobUrl;
+        } else {
+          // A project stem is a signed storage URL: no bearer needed.
+          a.href = playable;
+        }
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
       } catch (err) {
         console.error(`Failed to download stem ${name}:`, err);
       } finally {
         setDownloading(null);
       }
     },
-    [sessionId, loadGlobalAudio],
+    [studio, loadGlobalAudio],
   );
 
   return (
@@ -441,7 +457,7 @@ export default function AgentStemStack({
             key={stem.name}
             index={index}
             stem={stem}
-            url={getStemUrl(sessionId, stem.name)}
+            url={studio.stemMedia(stem.name)}
             shouldLoad={index <= loadingIndex}
             isActive={active === stem.name}
             onToggle={handleToggle}

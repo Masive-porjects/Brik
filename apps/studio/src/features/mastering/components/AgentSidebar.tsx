@@ -5,6 +5,7 @@ import gsap from "gsap";
 import { Ghost, Sparkles, X } from "lucide-react";
 
 import { useTranslation } from "@/i18n";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 
 import AgentPanel, { type DecisionPhase } from "./AgentPanel";
 
@@ -55,10 +56,11 @@ const STATUS_TONE: Record<
    cambia de tamaño cuando el widget se abre. El botón fantasma permanece anclado
    debajo del widget y su levitación GSAP solo anima el icono interno. */
 export default function AgentSidebar({
-  sessionId,
+  studio,
   disabled,
 }: {
-  sessionId: string | null;
+  /** What is open: a guest's demo session or a signed-in user's project. */
+  studio: StudioBackend | null;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
@@ -188,7 +190,7 @@ export default function AgentSidebar({
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <AgentPanel
-              sessionId={sessionId}
+              studio={studio}
               disabled={disabled}
               compact
               onPhaseChange={setPhase}

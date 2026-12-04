@@ -7,7 +7,6 @@ import {
   type MixStatus,
   DEFAULT_PARAMS,
   uploadAudio,
-  splitStems,
   getSession,
   ApiError,
   type SessionIdentity,
@@ -659,17 +658,10 @@ export function useMasteringWorkflow(
 
   /* ── Stem split ────────────────────────────────────── */
   const handleStemSplit = useCallback(async () => {
-    if (!session) throw new Error("No session");
-    if (!session.session_id) {
-      throw new Error(
-        t(
-          "errors.stemSplitUnavailable",
-          "La separación en stems todavía no está disponible en tus proyectos.",
-        ),
-      );
-    }
-    return await splitStems(session.session_id);
-  }, [session, t]);
+    if (!session || !studio) throw new Error("No session");
+    // A project splits by project and names its stems only (Bloque 3B S5).
+    return await studio.splitStems();
+  }, [session, studio]);
 
   /* ── Download ──────────────────────────────────────── */
   const handleDownload = useCallback(

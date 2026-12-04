@@ -49,7 +49,7 @@ describe("AgentSidebar", () => {
   afterEach(cleanup);
 
   it("dibuja el fantasma anclado abajo a la derecha, cerrado por defecto", () => {
-    render(<AgentSidebar sessionId={null} />);
+    render(<AgentSidebar studio={null} />);
 
     const ghost = screen.getByTestId("brik-ghost");
     expect(ghost.getAttribute("aria-expanded")).toBe("false");
@@ -64,7 +64,7 @@ describe("AgentSidebar", () => {
   });
 
   it("el fantasma muestra y oculta el widget sin desmontar el panel", () => {
-    render(<AgentSidebar sessionId={null} />);
+    render(<AgentSidebar studio={null} />);
 
     // Cerrado: montado pero oculto
     expect(screen.getByTestId("agent-panel").closest("[hidden]")).not.toBeNull();
@@ -82,7 +82,7 @@ describe("AgentSidebar", () => {
   });
 
   it("el fantasma está anclado fijo y solo el icono interno levita", () => {
-    render(<AgentSidebar sessionId={null} />);
+    render(<AgentSidebar studio={null} />);
 
     const ghost = screen.getByTestId("brik-ghost") as HTMLButtonElement;
     expect(ghost.className).toContain("fixed");
@@ -93,7 +93,7 @@ describe("AgentSidebar", () => {
   });
 
   it("levita en el eje Y, infinito y con yoyo", () => {
-    render(<AgentSidebar sessionId={null} />);
+    render(<AgentSidebar studio={null} />);
 
     expect(mocks.to).toHaveBeenCalledTimes(1);
     const [target, vars] = mocks.to.mock.calls[0] as unknown as [

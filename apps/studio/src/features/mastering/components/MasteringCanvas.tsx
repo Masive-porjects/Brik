@@ -13,8 +13,9 @@ import AlbumMastering from "@/presentation/components/AlbumMastering";
 import AnalysisPanel from "@/presentation/components/AnalysisPanel";
 import StereoField from "@/presentation/components/StereoField";
 import type { MasteringTab } from "@/presentation/components/dock/types";
-import { getAudioUrl, type MasteringParameters, type SessionData, type StemSplitResult } from "@/lib/api";
+import type { MasteringParameters, SessionData, StemSplitResult } from "@/lib/api";
 import { hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
+import { playerSources, studioForSession } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n/useTranslation";
 
 interface MasteringCanvasProps {
@@ -154,7 +155,7 @@ export default function MasteringCanvas({
             state={stemState}
             onChange={setStemState}
             onSplit={onStemSplit}
-            sessionId={session.session_id}
+            studio={studioForSession(session)}
             disabled={processing}
           />
         </div>
@@ -171,7 +172,7 @@ export default function MasteringCanvas({
       return (
         <div className="w-full">
           <MixPanel
-            sessionId={session.session_id}
+            studio={studioForSession(session)}
             sessionMixPath={session.mix_path ?? null}
             sessionMixAnalysis={session.mix_analysis ?? null}
             genreHint={session.analysis?.detected_genre ?? null}
@@ -218,13 +219,7 @@ export default function MasteringCanvas({
       return (
         <div className="w-full">
           {session && isPresetCompleted(session, activePresetId) ? (
-            <StereoField
-              audioUrl={getAudioUrl(
-                session.session_id,
-                "mastered",
-                activePresetId ?? undefined,
-              )}
-            />
+            <StereoField audioUrl={playerSources(session, activePresetId).mastered} />
           ) : (
             <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-6 text-center">
               <p className="text-xs leading-relaxed text-[var(--text-muted)]">
@@ -252,8 +247,8 @@ export default function MasteringCanvas({
               cleanup aborta el polling del anterior, en vez de dejar que un
               resultado viejo caiga sobre la sesión nueva. */}
           <AgentPanel
-            key={session.session_id}
-            sessionId={session.session_id}
+            key={studioForSession(session)?.storeKey}
+            studio={studioForSession(session)}
             disabled={processing}
           />
         </div>

@@ -14,13 +14,9 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import {
-  getAudioUrl,
-  getMixAudioUrl,
-  submitMixJob,
-  getMixJobState,
-  type MixResult,
-} from "@/lib/api";
+import { type MixResult } from "@/lib/api";
+import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { genreDisplayLabel } from "@/lib/audioUtils";
 import MixWaveformAB from "@/presentation/components/MixWaveformAB";
 import MixStatusStream from "@/presentation/components/MixStatusStream";
@@ -35,7 +31,8 @@ import { useTranslation } from "@/i18n";
    funcionan en ambos temas. ──────────────────────────────── */
 
 interface MixPanelProps {
-  sessionId: string | null;
+  /** What is open: a guest's demo session or a signed-in user's project. */
+  studio: StudioBackend | null;
   /** ``session.mix_path`` de una sesión recargada con mix ya generado. */
   sessionMixPath?: string | null;
   /** ``session.mix_analysis`` persistido (espejo del header X-Mix-Result). */
@@ -299,7 +296,7 @@ function FaderControl({
 }
 
 export default function MixPanel({
-  sessionId,
+  studio,
   sessionMixPath,
   sessionMixAnalysis,
   disabled,
@@ -310,11 +307,12 @@ export default function MixPanel({
   onMasterize,
 }: MixPanelProps) {
   const { t } = useTranslation();
+  const studioKey = studio?.storeKey ?? null;
   const storeCompletedStems = useAgentStudioStore((state) => state.completedStems);
   const storeStemSessionId = useAgentStudioStore((state) => state.activeStemSessionId);
   const storeStemPresence = useAgentStudioStore((state) => state.stemPresence);
   const activeSessionStems =
-    sessionId && storeStemSessionId === sessionId
+    studioKey && storeStemSessionId === studioKey
       ? storeCompletedStems.filter((name) => storeStemPresence[name] !== false)
       : [];
   const [mixing, setMixing] = useState(false);
@@ -416,7 +414,7 @@ export default function MixPanel({
     });
 
   const handleMix = useCallback(async () => {
-    if (!sessionId || mixing) return;
+    if (!studio || mixing) return;
     // Re-mezcla: aborta el submit/poll anterior si quedó en vuelo.
     abortRef.current?.abort();
     pollAbortRef.current?.abort();
@@ -450,8 +448,7 @@ export default function MixPanel({
       const stemTrims = Object.fromEntries(
         Object.entries(faderValues).filter(([, db]) => db !== 0),
       );
-      const accepted = await submitMixJob(
-        sessionId,
+      const accepted = await studio.submitMix(
         { dimensionEnabled, autoBalance, stemTrims, character: characterEnabled ? "commercial_alt_pop" : undefined },
         controller.signal,
       );
@@ -462,7 +459,7 @@ export default function MixPanel({
       let terminal = false;
       while (!terminal) {
         await sleep(MIX_POLL_MS, pollController.signal);
-        const state = await getMixJobState(accepted.job_id, pollController.signal);
+        const state = await studio.mixJobState(accepted.job_id, pollController.signal);
         setProgressPct(state.progress ?? 0);
         setMixStage(state.stage ?? null);
         if (state.status === "completed") {
@@ -514,7 +511,7 @@ export default function MixPanel({
       if (pollAbortRef.current === pollController) pollAbortRef.current = null;
       setMixing(false);
     }
-  }, [sessionId, mixing, clearWatchdog, dimensionEnabled, autoBalance, faderValues, characterEnabled, onMixSettled, t]);
+  }, [studio, mixing, clearWatchdog, dimensionEnabled, autoBalance, faderValues, characterEnabled, onMixSettled, t]);
 
   const handleCancel = useCallback(() => {
     abortRef.current?.abort();
@@ -525,9 +522,11 @@ export default function MixPanel({
   // Sesión recargada con mix ya hecho: el player usa la URL estable del
   // backend (nunca se re-mezcla automáticamente).
   const hasMixed = Boolean(mixUrl || sessionMixPath);
-  const audioSrc = sessionId
-    ? mixUrl ?? (sessionMixPath ? getMixAudioUrl(sessionId) : null)
+  const audioSrc: MediaLocator | null = studio
+    ? mixUrl ?? (sessionMixPath ? studio.media("mix") : null)
     : null;
+  // The file behind the download button: a blob (guest) or a signed URL.
+  const mixDownloadHref = useMediaSrc(audioSrc).src;
   const analysis = mixResult ?? sessionMixAnalysis ?? null;
 
   // Etapas del feed de progreso: la cadena DSP real de ``build_mix``,
@@ -701,7 +700,7 @@ export default function MixPanel({
           ) : (
             <button
               onClick={handleMix}
-              disabled={disabled || mixing || !sessionId}
+              disabled={disabled || mixing || !studio}
               className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all duration-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               style={{
                 background: "linear-gradient(135deg, #10b981, #00d4aa)",
@@ -832,10 +831,10 @@ export default function MixPanel({
             />
           ))}
         </div>
-        {sessionId && (activeSessionStems.length > 0 || hasMixed) && (
+        {studio && (activeSessionStems.length > 0 || hasMixed) && (
           <div className="mt-4 w-full">
             <AgentStemStack
-              sessionId={sessionId}
+              studio={studio}
               stemNames={activeSessionStems.length > 0 ? activeSessionStems : undefined}
             />
           </div>
@@ -1077,7 +1076,7 @@ export default function MixPanel({
           Solo con mix real (nunca mientras procesa) y cuando la pill
           "Mostrar / Ocultar Panel" lo tiene visible. La fila de acciones vive
           aparte, permanente bajo el módulo. */}
-      {hasMixed && sessionId && audioSrc && !mixing && showResult && (
+      {hasMixed && studio && audioSrc && !mixing && showResult && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
@@ -1085,7 +1084,7 @@ export default function MixPanel({
           className="px-4 pt-4"
         >
           <MixWaveformAB
-            originalUrl={getAudioUrl(sessionId, "original")}
+            originalUrl={studio.media("original")}
             mixedUrl={audioSrc}
             mixedDuration={analysis?.duration_seconds ?? null}
             /* La insignia "Audio mezclado" se muestra SOLO con una mezcla
@@ -1099,7 +1098,7 @@ export default function MixPanel({
       )}
 
       {/* ── Hint inicial ── */}
-      {sessionId && !hasMixed && !mixing && !error && !cancelled && (
+      {studio && !hasMixed && !mixing && !error && !cancelled && (
         <p
           className="px-4 pt-3 text-center text-xs"
           style={{ color: "var(--text-muted)" }}
@@ -1107,7 +1106,7 @@ export default function MixPanel({
           {t("mezcla.initialHint")}
         </p>
       )}
-      {!hasMixed && !mixing && !sessionId && (
+      {!hasMixed && !mixing && !studio && (
         <p className="px-4 pt-3 text-sm" style={{ color: "var(--text-secondary)" }}>
           {t("mezcla.loadAudioPrompt")}
         </p>
@@ -1160,10 +1159,10 @@ export default function MixPanel({
             <X size={13} strokeWidth={2.5} />
             {t("mezcla.cancelMixLabel")}
           </button>
-          {hasMixed && audioSrc && sessionId && (
+          {hasMixed && mixDownloadHref && studioKey && (
             <a
-              href={audioSrc}
-              download={`${sessionId}_mix.wav`}
+              href={mixDownloadHref}
+              download="mix.wav"
               className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all hover:brightness-105"
               style={{
                 background: "var(--surface-hover)",

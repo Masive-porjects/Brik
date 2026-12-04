@@ -4,6 +4,8 @@ import { useRef, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Radio } from "lucide-react";
 import { useStereoField } from "@/application/hooks/useStereoField";
+import type { MediaLocator } from "@/adapters/api/useMediaSrc";
+import { useSignedMediaUrl } from "@/adapters/api/useSignedMediaUrl";
 
 /* ── Stereo Field Visualizer ────────────────────────────────
    Canvas-based goniometer (Lissajous figure) + correlation
@@ -15,7 +17,7 @@ import { useStereoField } from "@/application/hooks/useStereoField";
    ──────────────────────────────────────────────────────────── */
 
 interface StereoFieldProps {
-  audioUrl: string | null;
+  audioUrl: MediaLocator | null;
   compact?: boolean;
 }
 
@@ -259,6 +261,9 @@ function ChannelLevels({
 /* ── Main Component ─────────────────────────────────────── */
 
 export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
+  // A project's master is read from its signed URL; a demo URL as it was.
+  const signed = useSignedMediaUrl(audioUrl && typeof audioUrl !== "string" ? audioUrl : null);
+  const resolvedUrl = typeof audioUrl === "string" ? audioUrl : signed.src;
   const {
     active,
     ready,
@@ -271,7 +276,7 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
     rData,
     start,
     stop,
-  } = useStereoField(audioUrl);
+  } = useStereoField(resolvedUrl);
 
   return (
     <div className={`w-full ${compact ? "" : "py-3"}`}>

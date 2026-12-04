@@ -10,6 +10,7 @@ export interface SignedMediaRequest {
   presetId?: string;
   source?: MasterSource;
   assetId?: string;
+  stem?: string;
 }
 
 export interface SignedMediaUrl {
@@ -31,7 +32,7 @@ export const MAX_RESIGNS = 2;
 const MIN_REFRESH_SECONDS = 10;
 
 type Resolved = { forKey: string; src: string | null; loading: boolean; error: Error | null };
-type Fields = [string, string, string, string, string];
+type Fields = [string, string, string, string, string, string];
 
 /**
  * A project's media as a short-lived signed URL (Bloque 3B S2), signed again
@@ -44,7 +45,14 @@ type Fields = [string, string, string, string, string];
  */
 export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUrl {
   const key = req
-    ? JSON.stringify([req.projectId, req.kind ?? "", req.presetId ?? "", req.source ?? "", req.assetId ?? ""])
+    ? JSON.stringify([
+        req.projectId,
+        req.kind ?? "",
+        req.presetId ?? "",
+        req.source ?? "",
+        req.assetId ?? "",
+        req.stem ?? "",
+      ])
     : null;
   const [resolved, setResolved] = useState<Resolved | null>(null);
   const elementRef = useRef<HTMLMediaElement | null>(null);
@@ -54,7 +62,7 @@ export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUr
 
   useEffect(() => {
     if (key === null) return;
-    const [projectId, kind, presetId, source, assetId] = JSON.parse(key) as Fields;
+    const [projectId, kind, presetId, source, assetId, stem] = JSON.parse(key) as Fields;
     let active = true;
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -73,6 +81,7 @@ export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUr
         presetId: presetId || undefined,
         source: (source || undefined) as MasterSource | undefined,
         assetId: assetId || undefined,
+        stem: stem || undefined,
       })
         .then(({ url, expires_in }) => {
           if (!active || mine !== generation) return;

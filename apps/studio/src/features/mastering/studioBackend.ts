@@ -14,6 +14,22 @@
 import {
   ApiError,
   downloadMastered,
+  getMixJobState,
+  mixJobBody,
+  submitMixJob,
+  getStemUrl,
+  splitStems,
+  chatWithBrik,
+  fetchStemsManifest,
+  getAgentJobStatus,
+  streamAgentJobEvents,
+  submitAgentJob,
+  type AgentJobState,
+  type ChatMessage,
+  type ChatResponse,
+  type StemSplitResult,
+  type MixJobOptions,
+  type MixJobState,
   getAudioUrl,
   getMixAudioUrl,
   getProcessingProgress,
@@ -30,6 +46,13 @@ import {
 import {
   downloadProjectMaster,
   getProjectDsp,
+  getProjectJob,
+  getMediaUrl,
+  chatByProject,
+  listProjectStems,
+  submitProjectAgent,
+  splitProject,
+  submitProjectSessionMix,
   processProject,
   renderProjectReference,
   resetProject,
@@ -64,7 +87,33 @@ export interface StudioBackend {
   download(format: "wav" | "mp3", presetId?: string): Promise<Blob>;
   renderReference(presetId: string): Promise<void>;
   media(kind: StudioMediaKind, presetId?: string, source?: MasterSource): MediaLocator;
+  /** Queue a mix of what is open; poll it with {@link mixJobState}. */
+  submitMix(options: MixJobOptions, signal?: AbortSignal): Promise<{ job_id: string }>;
+  mixJobState(jobId: string, signal?: AbortSignal): Promise<MixJobState>;
+  /** Separate what is open into stems. A project's result names the stems
+   *  only (no paths); play one with {@link stemMedia}. */
+  splitStems(): Promise<StemSplitResult>;
+  stemMedia(stem: string): MediaLocator;
+  /** Client-side key of what is open (agent chat and stems in the store). */
+  storeKey: string;
+  submitAgent(
+    prompt: string,
+    decision: AgentDecision,
+    signal?: AbortSignal,
+  ): Promise<{ job_id: string }>;
+  agentJobState(jobId: string, signal?: AbortSignal): Promise<AgentJobState>;
+  /** Live agent snapshots (SSE), or null where only polling exists. */
+  agentEvents(jobId: string, signal?: AbortSignal): AsyncGenerator<AgentJobState> | null;
+  chat(message: string, history?: ChatMessage[], signal?: AbortSignal): Promise<ChatResponse>;
+  /** The stems that can be played now, by name. */
+  stems(): Promise<string[]>;
+  /** Make the stems an agent run left on disk playable (a project stores them). */
+  publishStems(): Promise<void>;
+  /** A URL a plain player can load as is (a project's is signed). */
+  playableUrl(locator: MediaLocator): Promise<string>;
 }
+
+export type AgentDecision = "auto" | "mix_then_master" | "master_only";
 
 /**
  * Marks a file the project has on the server. The view keeps the session's
@@ -132,6 +181,40 @@ function projectBackend(projectId: string): StudioBackend {
       return { progress: state.progress ?? 0, status: state.status, error: state.error };
     },
     download: (format, presetId) => downloadProjectMaster(projectId, format, presetId),
+    submitMix: (options, signal) =>
+      submitProjectSessionMix(projectId, mixJobBody(options), signal),
+    mixJobState: (jobId, signal) => getProjectJob<MixJobState>(projectId, jobId, signal),
+    splitStems: async () => {
+      const split = await splitProject(projectId);
+      return {
+        session_id: "",
+        status: split.status,
+        stems: Object.fromEntries(split.stems.map((name) => [name, name])),
+        sample_rate: split.sample_rate ?? 0,
+        duration_seconds: split.duration_seconds ?? 0,
+      };
+    },
+    stemMedia: (stem) => ({ projectId, kind: "stem", stem }),
+    storeKey: `project:${projectId}`,
+    submitAgent: (prompt, decision, signal) => {
+      const body: { prompt?: string; decision?: string } = {};
+      const clean = prompt.trim();
+      if (clean) body.prompt = clean;
+      if (decision) body.decision = decision;
+      return submitProjectAgent(projectId, body, signal);
+    },
+    agentJobState: (jobId, signal) => getProjectJob<AgentJobState>(projectId, jobId, signal),
+    agentEvents: () => null,
+    chat: (message, history, signal) => chatByProject(projectId, message, history, signal),
+    stems: async () => (await listProjectStems(projectId)).stems,
+    publishStems: async () => {
+      await splitProject(projectId);
+    },
+    playableUrl: async (locator) => {
+      if (typeof locator === "string") return locator;
+      const { projectId: id, ...query } = locator;
+      return (await getMediaUrl(id, query)).url;
+    },
     renderReference: async (presetId) => {
       await renderProjectReference(projectId, presetId);
     },
@@ -156,6 +239,27 @@ function demoBackend(sessionId: string, identity: SessionIdentity): StudioBacken
     reset: (signal) => resetSession(sessionId, signal),
     progress: () => getProcessingProgress(sessionId, identity),
     download: (format, presetId) => downloadMastered(sessionId, format, presetId),
+    submitMix: (options, signal) => submitMixJob(sessionId, options, signal),
+    mixJobState: (jobId, signal) => getMixJobState(jobId, signal),
+    splitStems: () => splitStems(sessionId),
+    stemMedia: (stem) => getStemUrl(sessionId, stem),
+    storeKey: sessionId,
+    submitAgent: (prompt, decision, signal) => submitAgentJob(sessionId, prompt, decision, signal),
+    agentJobState: (jobId, signal) => getAgentJobStatus(jobId, signal),
+    agentEvents: (jobId, signal) => streamAgentJobEvents(jobId, signal),
+    chat: (message, history, signal) => chatWithBrik(sessionId, message, history, signal),
+    stems: async () => {
+      const manifest = await fetchStemsManifest(sessionId);
+      return Object.entries(manifest.stems)
+        .filter(([, entry]) => entry.exists)
+        .map(([name]) => name);
+    },
+    // A demo session serves its stems from disk: nothing to publish.
+    publishStems: async () => {},
+    playableUrl: async (locator) => {
+      if (typeof locator !== "string") throw new Error("A demo session has no signed media");
+      return locator;
+    },
     renderReference: async (presetId) => {
       await renderReference(sessionId, presetId);
     },
