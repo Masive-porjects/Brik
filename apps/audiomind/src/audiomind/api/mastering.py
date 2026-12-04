@@ -1597,9 +1597,15 @@ async def process_session(
                 return session
             save_sessions(sessions)
             # The entry and ``mastered_path`` are the SAME file (the copy
-            # above), so one upload stamps both durable keys.
+            # above), so one upload stamps both durable keys. A mix flight of
+            # this preset may replace the entry while the upload runs: the
+            # entry is stamped only while it still names this copy.
             await _persist_master_to_r2(
-                session, output_path, preset_id=preset_id, token=token
+                session,
+                output_path,
+                preset_id=preset_id,
+                token=token,
+                entry_path=str(output_path),
             )
             return session
 
@@ -1611,7 +1617,10 @@ async def process_session(
             and entry["status"] == "completed"
             and entry.get("output_path")
         ):
-            cached_path = Path(entry["output_path"])
+            # The file this request copies and names in the entry, read once:
+            # the cache dict may change while the upload below is in flight.
+            prerender_path: str = entry["output_path"]
+            cached_path = Path(prerender_path)
             # A mastered WAV is always > 1 KiB; smaller files are broken
             # stubs and must never be served as a master.
             if cached_path.exists() and cached_path.stat().st_size > 1024:
@@ -1632,7 +1641,7 @@ async def process_session(
                                 preset_id,
                                 params,
                                 mastered_path=str(output_path),
-                                entry_path=entry.get("output_path"),
+                                entry_path=prerender_path,
                                 master_result=entry.get("master_result"),
                                 validation=entry.get("validation"),
                             )
@@ -1645,9 +1654,16 @@ async def process_session(
                 # Durability is recorded for the SESSION copy (the prerender
                 # artifact itself is shared by every session of that upload),
                 # and the entry is pointed at that same key so a later
-                # ?preset_id= lookup re-hydrates identical bytes.
+                # ?preset_id= lookup re-hydrates identical bytes. The entry
+                # names the PRERENDER file, not the uploaded copy, so that is
+                # the file it must still name when the upload lands: a mix
+                # flight that replaced it meanwhile keeps its own key.
                 await _persist_master_to_r2(
-                    session, output_path, preset_id=preset_id, token=token
+                    session,
+                    output_path,
+                    preset_id=preset_id,
+                    token=token,
+                    entry_path=prerender_path,
                 )
                 return session
 

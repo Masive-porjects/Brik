@@ -449,3 +449,93 @@ class TestPresetKeyStampFollowsItsOwnFile:
             assert cleared is None or "KEY-MIX" not in cleared
         finally:
             session_fencing.forget(session.session_id)
+
+
+class TestCachedCopyUploadStampsOnlyItsOwnEntry:
+    """U0: the pre-built and pre-render copies carry the 0db2eee protection.
+
+    Both cache shortcuts publish an ORIGINAL-source entry and then upload the
+    session copy. A mix flight of the same preset that replaces the entry while
+    that upload is in flight owns the entry from then on: the late upload (or
+    its failure) must leave the mix entry's key alone.
+    """
+
+    @staticmethod
+    def _mix_takes_the_entry(sid: str) -> None:
+        from audiomind.models.audio import PresetMasterEntry
+
+        mix = settings.output_dir / f"{sid}_fuego_mix_mastered.wav"
+        mix.write_bytes(b"MIX")
+        sessions[sid].preset_masters["fuego"] = PresetMasterEntry(
+            preset_id="fuego",
+            output_path=str(mix.resolve()),
+            r2_key="KEY-MIX",
+            status="completed",
+            progress=1.0,
+        )
+
+    def _arrange_prebuilt(self, tmp_path: Path) -> str:
+        sid = _register(tmp_path)
+        (settings.prebuilt_dir / "mi_tema_fuego.wav").write_bytes(_wav_bytes())
+        return sid
+
+    def _arrange_prerender(self, tmp_path: Path) -> str:
+        sid = _register(tmp_path)
+        prerendered = settings.output_dir / f"prerender_{sid}_fuego.wav"
+        prerendered.write_bytes(_wav_bytes())
+        mastering_mod._prerender_cache[sid] = {
+            "fuego": {"status": "completed", "output_path": str(prerendered.resolve())}
+        }
+        return sid
+
+    @pytest.mark.parametrize("arrange", ["_arrange_prebuilt", "_arrange_prerender"])
+    def test_a_late_upload_never_stamps_the_mix_entry(
+        self, tmp_path: Path, r2: FakeR2, arrange: str
+    ) -> None:
+        sid = getattr(self, arrange)(tmp_path)
+        r2.on_upload = lambda _key: self._mix_takes_the_entry(sid)
+
+        resp = _process(sid, "fuego")
+
+        assert resp.status_code == 200, resp.text
+        assert r2.uploads, "the cached copy was never uploaded"
+        assert sessions[sid].preset_masters["fuego"].r2_key == "KEY-MIX", (
+            "the original copy's upload stamped the mix entry"
+        )
+
+    @pytest.mark.parametrize("arrange", ["_arrange_prebuilt", "_arrange_prerender"])
+    def test_a_late_failed_upload_never_clears_the_mix_entry(
+        self, tmp_path: Path, r2: FakeR2, arrange: str
+    ) -> None:
+        sid = getattr(self, arrange)(tmp_path)
+
+        def _mix_then_fail(key: str) -> None:
+            self._mix_takes_the_entry(sid)
+            raise storage.StorageError(
+                f"R2 upload failed for {storage.redact_key(key)}"
+            )
+
+        r2.on_upload = _mix_then_fail
+
+        resp = _process(sid, "fuego")
+
+        assert resp.status_code == 200, resp.text
+        assert sessions[sid].preset_masters["fuego"].r2_key == "KEY-MIX", (
+            "the original copy's failed upload cleared the mix entry's key"
+        )
+
+    @pytest.mark.parametrize("arrange", ["_arrange_prebuilt", "_arrange_prerender"])
+    def test_an_undisturbed_upload_still_stamps_its_entry(
+        self, tmp_path: Path, r2: FakeR2, arrange: str
+    ) -> None:
+        sid = getattr(self, arrange)(tmp_path)
+
+        resp = _process(sid, "fuego")
+
+        assert resp.status_code == 200, resp.text
+        session = sessions[sid]
+        assert session.preset_masters["fuego"].r2_key == session.master_r2_key
+        assert (
+            _uploaded(r2, session.master_r2_key)
+            == Path(session.mastered_path).read_bytes()
+        )
