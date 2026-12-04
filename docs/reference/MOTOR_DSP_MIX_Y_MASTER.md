@@ -317,7 +317,7 @@ Estos no cambian el "cómo procesa" pero conviene tenerlos a mano:
 
 1. **`engine.py` cabecera (líneas 1–18)** define helpers antes del docstring del módulo: `_match_peak`, `measure_correlation(*args) → 0.0` (**stub**, siempre devuelve 0.0 — el motor usa `spatial.measure_stereo_correlation` para medir), `measure_lufs = integrated_loudness`, `calculate_crest_factor`. El `_match_peak` real usado por las etapas es el de la cabecera.
 2. **`generate_report`** (líneas 1573–1613): después del `return report` hay un bloque de código muerto (un docstring huérfano + cuerpo de un `_match_peak` viejo), inalcanzable.
-3. **`validation_loop` / `_adjust_trim` / `_adjust_ceiling` / `_clamp_trim`** (FASE 3) llaman `process_audio(input_path=None, ...)` y referencian globales `target_lufs`/`target_dbtp` inexistentes: es andamiaje legacy de una fase anterior, **no** está cableado al path de la API. El loop de validación real vive en la capa de validación/reporte, no acá.
+3. **Andamiaje legacy FASE 1–3 eliminado** (Bloque 3A, lote B4 de `docs/recovery/dead-code-audit.md`): `compute_input_metrics`, `categorize_audio`, `validation_loop`, `_adjust_trim`, `_adjust_ceiling`, `_clamp_trim` y sus constantes no estaban cableados al path de la API (llamaban `process_audio(input_path=None, ...)` y referenciaban globales inexistentes). El loop de validación real vive en la capa de validación/reporte.
 4. **`_adapt_spatial_for_mix_context`** escribe campos inexistentes (`stereo_imaging_width_high` / `_mid`) — ver §5.4.
 5. **Demucs es lossy**: la mezcla re-suman nunca es bit-exacta al original; el contrato neutral del mix es de ganancia, no de muestras.
 
