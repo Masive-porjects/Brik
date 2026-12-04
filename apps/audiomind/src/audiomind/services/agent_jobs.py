@@ -50,6 +50,7 @@ from audiomind.processing.agentic_loop import (
 from audiomind.services import (
     demo_guard,
     object_keys,
+    project_assets,
     r2_ledger,
     session_fencing,
     storage,
@@ -777,7 +778,13 @@ def _deliver_mix(
         return None
 
     asset = _upload("mix", state.mix_path, state.session_id)
-    if asset is None or _may_publish_entry(state.session_id, token):
+    if asset is None:
+        return None
+    if _may_publish_entry(state.session_id, token):
+        # A project session keeps the run's mix as a durable asset (Bloque 3B B4).
+        project_assets.register_session_mix(
+            state.session_id, asset.get("r2_key"), f"agent:{state.run_id}"
+        )
         return asset
 
     logger.info(

@@ -61,6 +61,7 @@ _SONGSTARTER = "tests/test_songstarter_security.py"
 _JOBS = "tests/test_job_ownership.py"
 _PROJECTS = "tests/test_projects_api.py"
 _PROJECT_DSP = "tests/test_project_dsp.py"
+_PROJECT_JOBS = "tests/test_project_jobs_api.py"
 
 #: The dependency that reaches the caller's session of ``{project_id}``.
 OWNED_PROJECT_SESSION = "owned_project_session"
@@ -72,6 +73,10 @@ _PROJECT_SESSION_ROUTES = {
     "POST /api/projects/{project_id}/dsp/reset",
     "POST /api/projects/{project_id}/dsp/reference/{preset_id}",
     "GET /api/projects/{project_id}/dsp/download/{fmt}",
+    "POST /api/projects/{project_id}/jobs/session-mix",
+    "POST /api/projects/{project_id}/jobs/agent",
+    "POST /api/projects/{project_id}/jobs/agent/analyze",
+    "POST /api/projects/{project_id}/agent/chat",
 }
 
 OWNED: dict[str, str] = {
@@ -105,6 +110,12 @@ OWNED: dict[str, str] = {
     "GET /api/projects/{project_id}/media": "tests/test_project_media.py",
     "POST /api/projects/{project_id}/masters": "tests/test_project_masters.py",
     "GET /api/projects/{project_id}/dsp": _PROJECT_DSP,
+    "POST /api/projects/{project_id}/jobs/session-mix": _PROJECT_JOBS,
+    "POST /api/projects/{project_id}/jobs/agent": _PROJECT_JOBS,
+    "POST /api/projects/{project_id}/jobs/agent/analyze": _PROJECT_JOBS,
+    "GET /api/projects/{project_id}/jobs": _PROJECT_JOBS,
+    "GET /api/projects/{project_id}/jobs/{job_id}": _PROJECT_JOBS,
+    "POST /api/projects/{project_id}/agent/chat": _PROJECT_JOBS,
     "POST /api/projects/{project_id}/dsp/process": _PROJECT_DSP,
     "POST /api/projects/{project_id}/dsp/reset": _PROJECT_DSP,
     "POST /api/projects/{project_id}/dsp/reference/{preset_id}": _PROJECT_DSP,

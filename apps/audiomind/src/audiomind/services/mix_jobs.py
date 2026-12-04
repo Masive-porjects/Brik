@@ -38,6 +38,7 @@ from audiomind.processing.mix_engine import build_mix
 from audiomind.services import (
     demo_guard,
     object_keys,
+    project_assets,
     r2_ledger,
     session_fencing,
     storage,
@@ -269,6 +270,7 @@ def _render_and_record(
         analysis=delivered["analysis"],
         token=token,
         promote=render,
+        job_id=job_id,
     )
     return dict(delivered)
 
@@ -316,6 +318,7 @@ def _record_mix_on_session(
     analysis: dict[str, Any],
     token: FenceToken | None = None,
     promote: RenderTarget | None = None,
+    job_id: str | None = None,
 ) -> None:
     """Publish the delivered mix onto the session so mastering can consume it.
 
@@ -342,6 +345,9 @@ def _record_mix_on_session(
     ``promote`` is the render ``local_path`` publishes: its temp file is
     renamed over ``local_path`` in the same fenced block as the stamps
     (Bloque 3A S3). The caller removes it when the fence rejects it.
+
+    ``job_id``: a mix published here for a project session is also copied into
+    the project as a durable asset (Bloque 3B B4); a fenced-off mix is not.
     """
     try:
         from audiomind.api.upload import sessions
@@ -394,6 +400,8 @@ def _record_mix_on_session(
         )
         demo_guard.touch(session_id)
         save_sessions(sessions)
+        if job_id is not None:
+            project_assets.register_session_mix(session_id, r2_key, job_id)
         logger.info(
             "Session %s registered the delivered mix (r2_key=%s, local=%s)",
             session_id,

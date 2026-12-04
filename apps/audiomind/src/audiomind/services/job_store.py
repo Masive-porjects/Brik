@@ -177,6 +177,10 @@ class JobStore(Protocol):
         exclude_job_id: str,
     ) -> JobRecord | None: ...
 
+    def list_for_project(
+        self, user_id: str, project_id: str, *, active_only: bool = False
+    ) -> list[JobRecord]: ...
+
 
 class InMemoryJobStore:
     """Process-local store for local development and unit tests.
@@ -288,6 +292,20 @@ class InMemoryJobStore:
             ):
                 return record
         return None
+
+    def list_for_project(
+        self, user_id: str, project_id: str, *, active_only: bool = False
+    ) -> list[JobRecord]:
+        """Jobs submitted through a project route (``meta.user_id``/``project_id``), newest first."""
+        found = [
+            record
+            for record in self._jobs.values()
+            if isinstance(record.meta, dict)
+            and record.meta.get("user_id") == user_id
+            and record.meta.get("project_id") == project_id
+            and (not active_only or record.status == JobStatus.PROCESSING)
+        ]
+        return sorted(found, key=lambda r: r.created_at, reverse=True)
 
 
 class SupabaseJobStore:
@@ -497,6 +515,30 @@ class SupabaseJobStore:
             )
             return None
         return self._row(getattr(response, "data", None))
+
+    def list_for_project(
+        self, user_id: str, project_id: str, *, active_only: bool = False
+    ) -> list[JobRecord]:
+        """Jobs submitted through a project route, newest first (at most 50).
+
+        A failure is "no jobs found" (logged), like every read of this store.
+        """
+        try:
+            query = (
+                self._client.table(self.TABLE)
+                .select("*")
+                .eq("meta->>user_id", user_id)
+                .eq("meta->>project_id", project_id)
+            )
+            if active_only:
+                query = query.eq("status", JobStatus.PROCESSING.value)
+            response = query.order("created_at", desc=True).limit(50).execute()
+        except Exception as exc:
+            logger.warning("Could not list the jobs of project %s: %s", project_id, exc)
+            return []
+        rows = getattr(response, "data", None) or []
+        records = [self._row(row) for row in rows if isinstance(row, dict)]
+        return [record for record in records if record is not None]
 
 
 _store: JobStore | None = None
