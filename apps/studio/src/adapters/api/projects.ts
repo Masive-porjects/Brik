@@ -185,7 +185,7 @@ export async function getProjectDsp(projectId: string): Promise<ProjectDspState 
 export async function processProject(
   projectId: string,
   params: Record<string, unknown>,
-  opts: { presetId?: string; source?: MasterSource } = {},
+  opts: { presetId?: string; source?: MasterSource; signal?: AbortSignal } = {},
 ): Promise<ProjectDspState> {
   const query = new URLSearchParams();
   if (opts.presetId) query.set("preset_id", opts.presetId);
@@ -193,14 +193,43 @@ export async function processProject(
   const qs = query.toString();
   const res = await apiRequest(
     projectUrl(projectId, `/dsp/process${qs ? `?${qs}` : ""}`),
-    jsonInit("POST", params),
+    { ...jsonInit("POST", params), signal: opts.signal },
   );
   return res.json();
 }
 
 /** Drop the project session's master (back to the analysed original). */
-export async function resetProject(projectId: string): Promise<ProjectDspState> {
-  const res = await apiRequest(projectUrl(projectId, "/dsp/reset"), jsonInit("POST"));
+export async function resetProject(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<ProjectDspState> {
+  const res = await apiRequest(projectUrl(projectId, "/dsp/reset"), {
+    ...jsonInit("POST"),
+    signal,
+  });
+  return res.json();
+}
+
+/** The open session's master (or preset `presetId`) as a file, via the bearer. */
+export async function downloadProjectMaster(
+  projectId: string,
+  format: "wav" | "mp3",
+  presetId?: string,
+): Promise<Blob> {
+  const qs = presetId ? `?preset_id=${encodeURIComponent(presetId)}` : "";
+  const res = await apiRequest(projectUrl(projectId, `/dsp/download/${format}${qs}`));
+  return res.blob();
+}
+
+/** Render the "Crudo" reference of preset `presetId`; play it via `getMediaUrl(kind=reference)`. */
+export async function renderProjectReference(
+  projectId: string,
+  presetId: string,
+): Promise<Record<string, unknown>> {
+  const res = await apiRequest(
+    projectUrl(projectId, `/dsp/reference/${encodeURIComponent(presetId)}`),
+    jsonInit("POST"),
+  );
   return res.json();
 }
 

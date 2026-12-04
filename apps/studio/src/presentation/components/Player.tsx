@@ -8,9 +8,9 @@ import WaveSurfer from "wavesurfer.js";
 
 import AudioSpectrum from "@/presentation/components/AudioSpectrum";
 import { PRESET_COLORS, DEFAULT_PRESET_COLOR } from "@/core/presets";
-import { renderReference, getReferenceAudioUrl } from "@/lib/api";
 import { useCrossfade } from "@/shared/useCrossfade";
-import { useAuthorizedMediaUrl } from "@/adapters/api/useAuthorizedMediaUrl";
+import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
 
 /** Listening sources for the fair A/B (Original / Referencia / Master). */
@@ -34,12 +34,12 @@ const PRESET_NAMES: Record<string, string> = {
 };
 
 interface PlayerProps {
-  originalUrl: string | null;
-  masteredUrl: string | null;
+  originalUrl: MediaLocator | null;
+  masteredUrl: MediaLocator | null;
   disabled?: boolean;
   presetId?: string;
-  /** Session id — enables the on-demand Crudo reference render */
-  sessionId?: string;
+  /** The session or project being mastered: enables the on-demand Crudo reference */
+  studio?: StudioBackend | null;
   /** External signal: every increment fires a note burst over the waves */
   burstSignal?: number;
 }
@@ -49,6 +49,7 @@ function createWS(
   url: string,
   waveColor: string,
   progressColor: string,
+  onLoadError?: () => void,
 ): WaveSurfer {
   const ws = WaveSurfer.create({
     container,
@@ -64,10 +65,14 @@ function createWS(
     normalize: true,
   });
 
-  // Swallow AbortError from rapid remount
+  // Swallow AbortError from rapid remount; any other failure (an expired
+  // signed URL answers 403) lets the source sign its URL again.
   const p = ws.load(url);
   if (p && typeof p.catch === "function") {
-    p.catch(() => {});
+    p.catch((err: unknown) => {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      onLoadError?.();
+    });
   }
 
   return ws;
@@ -179,9 +184,13 @@ export default function Player({
   masteredUrl,
   disabled,
   presetId,
-  sessionId,
+  studio,
   burstSignal,
 }: PlayerProps) {
+  const studioKey = studio ? JSON.stringify(studio.target) : "";
+  const keyOf = (m: MediaLocator | null) =>
+    m === null ? null : typeof m === "string" ? m : JSON.stringify(m);
+  const masteredKey = keyOf(masteredUrl);
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const overlayOrigRef = useRef<HTMLDivElement>(null);
@@ -197,12 +206,19 @@ export default function Player({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [source, setSource] = useState<SourceKind>("original");
-  const [referenceUrl, setReferenceUrl] = useState<string | null>(null);
+  const [referenceUrl, setReferenceUrl] = useState<MediaLocator | null>(null);
   // Backend media needs the bearer header, which WaveSurfer cannot send:
-  // each URL is resolved first and waveforms are built only from the result.
-  const originalSrc = useAuthorizedMediaUrl(originalUrl).src;
-  const masteredSrc = useAuthorizedMediaUrl(masteredUrl).src;
-  const referenceSrc = useAuthorizedMediaUrl(referenceUrl).src;
+  // each source is resolved first (a blob for a guest, a signed URL for a
+  // project) and waveforms are built only from the result.
+  const originalMedia = useMediaSrc(originalUrl);
+  const masteredMedia = useMediaSrc(masteredUrl);
+  const referenceMedia = useMediaSrc(referenceUrl);
+  const originalSrc = originalMedia.src;
+  const masteredSrc = masteredMedia.src;
+  const referenceSrc = referenceMedia.src;
+  const onOriginalError = originalMedia.onError;
+  const onMasteredError = masteredMedia.onError;
+  const onReferenceError = referenceMedia.onError;
   const [renderingReference, setRenderingReference] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -276,7 +292,7 @@ export default function Player({
   }, [source]);
 
   const wasPlayingBeforeProcessRef = useRef(false);
-  const prevMasteredUrlRef = useRef<string | null>(masteredUrl);
+  const prevMasteredUrlRef = useRef<string | null>(masteredKey);
 
   // Point 3: If audio is currently playing and a mix/process is triggered (disabled becomes true),
   // pause playback immediately and flag for restart.
@@ -296,12 +312,12 @@ export default function Player({
 
   // Point 2: When a new masteredUrl is received, switch source to mastered automatically
   useEffect(() => {
-    if (masteredUrl && masteredUrl !== prevMasteredUrlRef.current) {
-      prevMasteredUrlRef.current = masteredUrl;
+    if (masteredKey && masteredKey !== prevMasteredUrlRef.current) {
+      prevMasteredUrlRef.current = masteredKey;
       setSource("mastered");
       sourceRef.current = "mastered";
     }
-  }, [masteredUrl]);
+  }, [masteredKey]);
 
   const hasBoth = !!(originalUrl && masteredUrl);
 
@@ -356,7 +372,7 @@ export default function Player({
 
     // Never build a waveform while a requested source is still resolving.
     if (!containerRef.current || !originalSrc) return;
-    if (masteredUrl && !masteredSrc) return;
+    if (masteredKey && !masteredSrc) return;
 
     let loadedCount = 0;
 
@@ -369,6 +385,7 @@ export default function Player({
       originalSrc,
       origColors.wave,
       origColors.progress,
+      onOriginalError,
     );
     wsOrigRef.current = orig;
 
@@ -414,6 +431,7 @@ export default function Player({
         masteredSrc,
         colors.wave,
         colors.progress,
+        onMasteredError,
       );
       wsMastRef.current = mast;
 
@@ -485,7 +503,7 @@ export default function Player({
     };
     // Intentionally run only on URL change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [originalSrc, masteredSrc, masteredUrl, hasBoth]);
+  }, [originalSrc, masteredSrc, masteredKey, hasBoth]);
 
   /* ── Update waveform colors when preset changes ─── */
   useEffect(() => {
@@ -513,6 +531,7 @@ export default function Player({
       referenceSrc,
       origColors.wave,
       origColors.progress,
+      onReferenceError,
     );
     wsRefPtr.current = ref;
 
@@ -567,7 +586,7 @@ export default function Player({
       setSource((s) => (s === "reference" ? "original" : s));
     }, 0);
     return () => clearTimeout(t);
-  }, [presetId, sessionId]);
+  }, [presetId, studioKey]);
 
   /* ── External burst trigger (e.g. mastering just finished) ── */
   // Derived burst key: every increment of either the internal ready
@@ -652,13 +671,14 @@ export default function Player({
   /* ── Crudo reference render (first selection triggers it) ── */
   const _handleToggleReference = useCallback(() => {
     setSource("reference");
-    if (!sessionId || !presetId || referenceUrl || renderingReference) return;
+    if (!studio || !presetId || referenceUrl || renderingReference) return;
 
     setRenderingReference(true);
     setReferenceError(null);
-    renderReference(sessionId, presetId)
+    studio
+      .renderReference(presetId)
       .then(() => {
-        setReferenceUrl(getReferenceAudioUrl(sessionId, presetId));
+        setReferenceUrl(studio.media("reference", presetId));
       })
       .catch(() => {
         setSource((s) => (s === "reference" ? "original" : s));
@@ -667,7 +687,7 @@ export default function Player({
       .finally(() => {
         setRenderingReference(false);
       });
-  }, [sessionId, presetId, referenceUrl, renderingReference, t]);
+  }, [studio, presetId, referenceUrl, renderingReference, t]);
 
   /* ── Transport ───────────────────────────────────── */
   const togglePlay = useCallback(() => {

@@ -8,8 +8,7 @@ import MixGateNotice, {
   type MixGateState,
 } from "@/presentation/components/MixGateNotice";
 import type { MasteringParameters, SessionData } from "@/lib/api";
-import { getAudioUrl } from "@/lib/api";
-import { isPresetCompleted } from "@/lib/audioUtils";
+import { playerSources } from "@/features/mastering/studioBackend";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
 
@@ -49,6 +48,7 @@ export default function MobileMasteringView({
   mixGate,
 }: MobileMasteringViewProps) {
   const { t } = useTranslation();
+  const sources = session ? playerSources(session, activePresetId) : null;
 
   return (
     <div className="flex flex-1 w-full min-h-0 flex-col overflow-hidden">
@@ -56,19 +56,11 @@ export default function MobileMasteringView({
       <div className="relative z-[1] w-full shrink-0 px-3 sm:px-4 mt-2 pt-2 pb-1">
         {session && (
           <Player
-            originalUrl={getAudioUrl(session.session_id, "original")}
-            masteredUrl={
-              isPresetCompleted(session, activePresetId)
-                ? getAudioUrl(
-                    session.session_id,
-                    "mastered",
-                    activePresetId ?? undefined,
-                  )
-                : null
-            }
+            originalUrl={sources?.original ?? null}
+            masteredUrl={sources?.mastered ?? null}
             disabled={processing}
             presetId={activePresetId ?? undefined}
-            sessionId={session.session_id}
+            studio={sources?.studio}
             burstSignal={masterBurst}
           />
         )}

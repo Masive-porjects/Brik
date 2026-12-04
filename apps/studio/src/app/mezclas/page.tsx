@@ -13,9 +13,8 @@ import PaintedModule from "@/components/PaintedModule";
 import Player from "@/components/Player";
 import { ComingSoonNotice } from "@/components/ComingSoonNotice";
 import { useIsMobile } from "@/shared/useIsMobile";
-import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MixGateState } from "@/presentation/components/MixGateNotice";
-import { getAudioUrl } from "@/lib/api";
+import { playerSources } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
 import { ChevronLeft, AlertCircle, Loader2, X } from "lucide-react";
 import {
@@ -62,6 +61,9 @@ function MezclasContent() {
   const { user } = useAuth();
 
   const workflow = useMastering();
+  const playerSrc = workflow.session
+    ? playerSources(workflow.session, workflow.activePresetId)
+    : null;
   const storeCompletedStems = useAgentStudioStore((state) => state.completedStems);
   const storeStemSessionId = useAgentStudioStore((state) => state.activeStemSessionId);
   const storeStemPresence = useAgentStudioStore((state) => state.stemPresence);
@@ -456,19 +458,11 @@ function MezclasContent() {
                           <div className="w-full origin-center">
                             <div className="flex w-full flex-col justify-center space-y-6">
                               <Player
-                                originalUrl={getAudioUrl(workflow.session.session_id, "original")}
-                                masteredUrl={
-                                  isPresetCompleted(workflow.session, workflow.activePresetId)
-                                    ? getAudioUrl(
-                                        workflow.session.session_id,
-                                        "mastered",
-                                        workflow.activePresetId ?? undefined,
-                                      )
-                                    : null
-                                }
+                                originalUrl={playerSrc?.original ?? null}
+                                masteredUrl={playerSrc?.mastered ?? null}
+                                studio={playerSrc?.studio}
                                 disabled={workflow.processing}
                                 presetId={workflow.activePresetId ?? undefined}
-                                sessionId={workflow.session.session_id}
                                 burstSignal={workflow.masterBurst}
                               />
                               {(currentTab === null || currentTab === "productor") &&

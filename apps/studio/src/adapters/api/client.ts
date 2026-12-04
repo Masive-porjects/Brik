@@ -82,7 +82,12 @@ export type MixStatus = "none" | "processing" | "completed" | "failed";
 export type MasterSource = "original" | "mix";
 
 export interface SessionData {
+  /** Demo (guest) sessions only; empty for a signed-in user's project. */
   session_id: string;
+  /** Set when the state belongs to a signed-in user's project (Bloque 3B). */
+  project_id?: string | null;
+  /** The project's original this state works on. */
+  asset_id?: string | null;
   status: "uploaded" | "analyzing" | "processing" | "completed" | "error";
   progress: number;
   original_path: string | null;
