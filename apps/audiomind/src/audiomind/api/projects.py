@@ -43,6 +43,7 @@ autosave path.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -52,7 +53,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.models.project_document import ProjectDocument, default_document
-from audiomind.services import storage, supabase_client
+from audiomind.services import object_keys, storage, supabase_client
 from audiomind.services.compile_project import (
     ProjectNotFoundError,
     compile,
@@ -65,6 +66,8 @@ from audiomind.services.project_jobs import (
     submit_project_mix_job,
 )
 from audiomind.services.separate_jobs import submit_separate_job
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -483,7 +486,17 @@ async def presign_asset(
 
     asset_id = str(uuid.uuid4())
     ext = _ext_for(payload.content_type)
-    r2_key = f"projects/{project_id}/{payload.kind}/{asset_id}.{ext}"
+    try:
+        # Owner-scoped (Bloque 3B S2a): every reader checks the scope before
+        # signing, so only a key minted here is ever served back.
+        r2_key = object_keys.project_asset_key(
+            ctx.user_id, project_id, payload.kind, f"{asset_id}.{ext}"
+        )
+    except storage.StorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"No se pudo generar el enlace de subida: {exc}",
+        ) from exc
 
     row = {
         "id": asset_id,
@@ -619,7 +632,11 @@ async def download_asset(
     asset = _get_owned_asset(client, project_id, asset_id, ctx.user_id)
 
     r2_key = str(asset.get("r2_key") or "")
-    if not r2_key:
+    # RLS lets a user write any ``r2_key`` into their own row: a key outside the
+    # owner's HMAC scope is never signed (Bloque 3B S2a).
+    if not object_keys.belongs_to_owner(r2_key, str(asset.get("user_id") or "")):
+        if r2_key:
+            logger.warning("Asset %s has a key outside its owner's scope; refusing it", asset_id)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Archivo no encontrado.",

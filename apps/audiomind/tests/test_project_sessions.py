@@ -21,7 +21,7 @@ from audiomind.api import upload as upload_mod
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import ProcessingStatus
-from audiomind.services import storage
+from audiomind.services import object_keys, storage
 from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401  (fixture)
 
 client = TestClient(app)
@@ -33,7 +33,9 @@ def db(fake_db: _FakeClient) -> _FakeClient:  # noqa: F811  (the shared fixture)
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
 ASSET = "22222222-2222-4222-8222-222222222222"
-KEY = f"projects/{PROJECT}/original/{ASSET}.wav"
+def _key() -> str:
+    """The original's minted key (built after conftest installs the test secret)."""
+    return object_keys.project_asset_key("user-a", PROJECT, "original", f"{ASSET}.wav")
 
 
 def _wav_bytes() -> bytes:
@@ -81,7 +83,7 @@ def _seed(db: _FakeClient, *, owner: str = "user-a", asset: dict[str, Any] | Non
         "project_id": PROJECT,
         "user_id": owner,
         "kind": "original",
-        "r2_key": KEY,
+        "r2_key": _key(),
         "media_hash": "a" * 64,
         "original_filename": "toma.wav",
         "created_at": "2026-12-01T00:00:00+00:00",
@@ -105,17 +107,17 @@ def test_the_owner_opens_a_session_on_the_project_original(db: _FakeClient, r2: 
     assert body["project_id"] == PROJECT
     assert body["asset_id"] == ASSET
     assert body["reused"] is False
-    assert "r2_key" not in resp.text and KEY not in resp.text
+    assert "r2_key" not in resp.text and _key() not in resp.text
     session = upload_mod.sessions[body["session_id"]]
     assert session.owner_id == "user-a"
     assert session.is_demo is False
-    assert session.original_r2_key == KEY
+    assert session.original_r2_key == _key()
     assert session.project_id == PROJECT
     assert session.project_asset_id == ASSET
     assert session.original_filename == "toma.wav"
     assert session.status == ProcessingStatus.ANALYZING
     assert session.original_path and open(session.original_path, "rb").read() == _wav_bytes()
-    assert r2.downloads == [KEY]
+    assert r2.downloads == [_key()]
 
 
 def test_a_second_call_reuses_the_live_session(db: _FakeClient, r2: _R2) -> None:
@@ -127,7 +129,7 @@ def test_a_second_call_reuses_the_live_session(db: _FakeClient, r2: _R2) -> None
     assert resp.status_code == 200, resp.text
     assert resp.json()["session_id"] == first["session_id"]
     assert resp.json()["reused"] is True
-    assert r2.downloads == [KEY]
+    assert r2.downloads == [_key()]
 
 
 def test_a_newer_original_opens_a_new_session(db: _FakeClient, r2: _R2) -> None:
@@ -138,7 +140,7 @@ def test_a_newer_original_opens_a_new_session(db: _FakeClient, r2: _R2) -> None:
         dict(
             db.tables["audio_assets"][0],
             id=newer,
-            r2_key=f"projects/{PROJECT}/original/{newer}.wav",
+            r2_key=object_keys.project_asset_key("user-a", PROJECT, "original", f"{newer}.wav"),
             created_at="2026-12-02T00:00:00+00:00",
         )
     )
@@ -187,7 +189,7 @@ def test_an_unreachable_original_is_502_and_leaves_no_session(
     resp = _open()
 
     assert resp.status_code == 502
-    assert KEY not in resp.text
+    assert _key() not in resp.text
     assert set(upload_mod.sessions) == before
     assert list(tmp_path.iterdir()) == []
 
@@ -271,3 +273,23 @@ def test_an_unpersisted_session_is_forgotten_in_the_store_too(
 
     assert _open().status_code == 503
     assert len(forgotten) == 1
+
+
+@pytest.mark.parametrize("foreign", ["other_user_same_layout", "unscoped_minted_layout"])
+def test_an_original_key_outside_the_owners_scope_is_409(
+    db: _FakeClient, r2: _R2, foreign: str
+) -> None:
+    # Bloque 3B S2a: the right project and asset in the key are not enough; the
+    # key must lie in the HMAC scope of the asset's owner.
+    key = {
+        "other_user_same_layout": object_keys.project_asset_key(
+            "user-b", PROJECT, "original", f"{ASSET}.wav"
+        ),
+        "unscoped_minted_layout": f"projects/{PROJECT}/original/{ASSET}.wav",
+    }[foreign]
+    _seed(db, asset={"r2_key": key})
+
+    resp = _open()
+
+    assert resp.status_code == 409
+    assert r2.downloads == []

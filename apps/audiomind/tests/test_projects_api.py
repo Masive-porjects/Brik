@@ -21,6 +21,7 @@ import audiomind.api.auth as auth_mod
 import audiomind.api.projects as projects_mod
 from audiomind.config import settings
 from audiomind.main import app
+from audiomind.services import object_keys
 from audiomind.services import storage as storage_mod
 
 client = TestClient(app)
@@ -279,8 +280,10 @@ class TestPresignAssets:
         )
         assert resp.status_code == 201, resp.text
         body = resp.json()
-        assert body["put_url"].startswith("https://r2.example/projects/")
-        assert body["r2_key"].startswith(f"projects/{pid}/original/")
+        # Owner-scoped key (Bloque 3B S2a): ``{owner_scope}/projects/{pid}/...``.
+        scope = object_keys.owner_scope("user-a")
+        assert body["put_url"].startswith(f"https://r2.example/{scope}/projects/")
+        assert body["r2_key"].startswith(f"{scope}/projects/{pid}/original/")
         assert body["r2_key"].endswith(".wav")
         # The row is already owned and parked in the store.
         stored = fake_db.tables["audio_assets"][0]

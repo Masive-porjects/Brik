@@ -1,0 +1,141 @@
+"""Bloque 3B S2a: an ``audio_assets.r2_key`` is signed only inside its owner's scope.
+
+RLS lets a user write any ``r2_key`` into their own ``audio_assets`` row, and
+the backend signs and downloads those keys with service credentials. So every
+reader checks, BEFORE signing or downloading, that the key lies in the opaque
+HMAC scope (``object_keys.owner_scope``) of the asset's owner, and rejects any
+other key: another user's scope, the demo/legacy scopes, or the unscoped
+``projects/...`` layout minted before this block.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from audiomind.main import app
+from audiomind.services import object_keys
+from audiomind.services import storage as storage_mod
+from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401  (fixture)
+
+client = TestClient(app)
+
+
+@pytest.fixture
+def db(fake_db: _FakeClient) -> _FakeClient:  # noqa: F811  (the shared fixture)
+    return fake_db
+
+
+@pytest.fixture
+def signed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every key the backend signs (GET) and stub the PUT signer."""
+    keys: list[str] = []
+
+    def _sign(key: str, **_kw: Any) -> str:
+        keys.append(key)
+        return f"https://r2.example/{key}?sig=get"
+
+    monkeypatch.setattr(storage_mod, "presigned_url", _sign)
+    monkeypatch.setattr(
+        storage_mod, "presigned_put_url", lambda key, **_kw: f"https://r2.example/{key}?sig=put"
+    )
+    return keys
+
+
+def _original(token: str = "tok_a") -> dict[str, Any]:
+    pid = client.post("/api/projects", json={"name": "P"}, headers=_auth(token)).json()["id"]
+    resp = client.post(
+        f"/api/projects/{pid}/assets/presign",
+        json={"kind": "original", "original_filename": "toma.wav", "content_type": "audio/wav"},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 201, resp.text
+    return dict(resp.json())
+
+
+def _download(asset: dict[str, Any], token: str = "tok_a") -> Any:
+    return client.get(
+        f"/api/projects/{asset['project_id']}/assets/{asset['asset_id']}/download",
+        headers=_auth(token),
+    )
+
+
+def _rewrite_key(db: _FakeClient, asset_id: str, key: str) -> None:
+    """What RLS allows a user to do to their own row."""
+    row = next(r for r in db.tables["audio_assets"] if r["id"] == asset_id)
+    row["r2_key"] = key
+
+
+class TestOwnerScopeRule:
+    def test_a_key_in_the_owners_scope_belongs_to_the_owner(self) -> None:
+        key = object_keys.project_asset_key("user-a", "p1", "original", "a1.wav")
+        assert key.startswith(object_keys.owner_scope("user-a") + "/projects/p1/")
+        assert object_keys.belongs_to_owner(key, "user-a")
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "projects/p1/original/a1.wav",  # pre-3B unscoped layout
+            "demo/sid/uuid/masters/x.wav",
+            "legacy/sid/uuid/masters/x.wav",
+            "",
+        ],
+    )
+    def test_any_other_key_does_not(self, key: str) -> None:
+        assert not object_keys.belongs_to_owner(key, "user-a")
+
+    def test_another_users_scope_does_not(self) -> None:
+        foreign = object_keys.project_asset_key("user-b", "p1", "original", "a1.wav")
+        assert not object_keys.belongs_to_owner(foreign, "user-a")
+
+    def test_a_bare_scope_prefix_without_separator_does_not(self) -> None:
+        scope = object_keys.owner_scope("user-a")
+        assert not object_keys.belongs_to_owner(scope + "x/projects/p1/a.wav", "user-a")
+        assert not object_keys.belongs_to_owner("x" + scope + "/projects/p1/a.wav", "user-a")
+
+    def test_no_owner_never_matches(self) -> None:
+        key = object_keys.project_asset_key("user-a", "p1", "original", "a1.wav")
+        assert not object_keys.belongs_to_owner(key, None)
+        assert not object_keys.belongs_to_owner(key, "")
+
+
+class TestPresignMintsOwnerScopedKeys:
+    def test_the_minted_key_lies_in_the_callers_scope(
+        self, db: _FakeClient, signed: list[str]
+    ) -> None:
+        asset = _original("tok_a")
+        scope = object_keys.owner_scope("user-a")
+        assert asset["r2_key"] == (
+            f"{scope}/projects/{asset['project_id']}/original/{asset['asset_id']}.wav"
+        )
+        assert asset["put_url"].startswith(f"https://r2.example/{scope}/projects/")
+
+
+class TestDownloadSignsOnlyOwnerScopedKeys:
+    def test_the_owners_minted_key_is_signed(
+        self, db: _FakeClient, signed: list[str]
+    ) -> None:
+        asset = _original()
+        resp = _download(asset)
+        assert resp.status_code == 200, resp.text
+        assert signed == [asset["r2_key"]]
+
+    @pytest.mark.parametrize("foreign", ["other_user", "unscoped", "demo"])
+    def test_a_rewritten_key_is_404_and_never_signed(
+        self, db: _FakeClient, signed: list[str], foreign: str
+    ) -> None:
+        asset = _original("tok_a")
+        key = {
+            "other_user": object_keys.project_asset_key("user-b", "pb", "original", "ab.wav"),
+            "unscoped": f"projects/{asset['project_id']}/original/{asset['asset_id']}.wav",
+            "demo": "demo/sid/uuid/masters/x.wav",
+        }[foreign]
+        _rewrite_key(db, asset["asset_id"], key)
+
+        resp = _download(asset)
+
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Archivo no encontrado."
+        assert signed == [], "a key outside the owner's scope was signed"

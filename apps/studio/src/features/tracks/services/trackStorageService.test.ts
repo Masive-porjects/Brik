@@ -225,6 +225,19 @@ describe('claves de R2', () => {
     });
   });
 
+  it('parseR2Key acepta el key con el scope opaco del dueño (Bloque 3B S2a)', () => {
+    const scope = '0123456789abcdef0123456789abcdef';
+    expect(parseR2Key(`${scope}/${R2_KEY}`)).toEqual({
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+    });
+  });
+
+  it('parseR2Key rechaza un prefijo que no es un scope opaco', () => {
+    expect(parseR2Key(`demo/${R2_KEY}`)).toBeNull();
+    expect(parseR2Key(`a/b/${R2_KEY}`)).toBeNull();
+  });
+
   it('parseR2Key devuelve null si el key no tiene el formato esperado', () => {
     expect(parseR2Key('basura')).toBeNull();
     expect(parseR2Key('projects/only-two')).toBeNull();

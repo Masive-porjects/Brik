@@ -96,6 +96,9 @@ export async function extractAudioMetadata(file: File): Promise<AudioMetadata> {
 /** Prefijo con el que `tracks.storage_path` marca un original guardado en R2. */
 export const R2_PATH_PREFIX = "r2:";
 
+/** Scope opaco del dueño al inicio de un key de proyecto (HMAC truncado, 32 hex). */
+const OWNER_SCOPE_PATTERN = /^[0-9a-f]{32}$/;
+
 /** Envuelve un `r2_key` en el `storage_path` que espera `public.tracks`. */
 export function toR2StoragePath(r2Key: string): string {
   return `${R2_PATH_PREFIX}${r2Key}`;
@@ -104,14 +107,17 @@ export function toR2StoragePath(r2Key: string): string {
 /**
  * Extrae `project_id` y `asset_id` de un `r2_key` determinista.
  *
- * Formato: `projects/{project_id}/{kind}/{asset_id}.{ext}`. Devuelve `null` en
- * vez de lanzar porque un `storage_path` corrupto en la base no debe tumbar la
- * lista de la librería; el llamador decide qué hacer con el nulo.
+ * Formato: `{scope}/projects/{project_id}/{kind}/{asset_id}.{ext}`, donde
+ * `scope` es el token opaco del dueño (32 hex, Bloque 3B S2a); los keys previos
+ * no lo llevan. Devuelve `null` en vez de lanzar porque un `storage_path`
+ * corrupto en la base no debe tumbar la lista de la librería; el llamador
+ * decide qué hacer con el nulo.
  */
 export function parseR2Key(
   r2Key: string
 ): { projectId: string; assetId: string } | null {
-  const parts = r2Key.split("/");
+  const all = r2Key.split("/");
+  const parts = OWNER_SCOPE_PATTERN.test(all[0] ?? "") ? all.slice(1) : all;
   if (parts.length < 4 || parts[0] !== "projects") return null;
   const projectId = parts[1];
   const file = parts[3];

@@ -22,6 +22,7 @@ import audiomind.services.supabase_client as supabase_mod
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import MasteringParameters
+from audiomind.services import object_keys
 from audiomind.services import storage as storage_mod
 from audiomind.services.compile_project import MixPlan, StateProjection, compile
 from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
@@ -209,7 +210,7 @@ def _seed(
             "project_id": pid,
             "user_id": user_id,
             "kind": kind,
-            "r2_key": f"projects/{pid}/{kind}/{aid}.wav",
+            "r2_key": object_keys.project_asset_key(user_id, pid, kind, f"{aid}.wav"),
             "created_at": created_at,
         }
     )
@@ -232,7 +233,9 @@ class TestSubmit:
         record = jobs_mod.submit_project_mix_job(pid, "user-a", aid, fake_db, plan)
         assert record.kind == "mix"
         assert record.meta["asset_id"] == aid
-        assert record.meta["r2_key"] == f"projects/{pid}/original/{aid}.wav"
+        assert record.meta["r2_key"] == object_keys.project_asset_key(
+            "user-a", pid, "original", f"{aid}.wav"
+        )
         assert record.meta["plan"]["dimension_enabled"] is True
 
     def test_mix_submit_without_asset_id_picks_newest_original(
@@ -296,7 +299,9 @@ class TestMixWorker:
         done = store.get(record.job_id)
         assert done.status == JobStatus.COMPLETED
         assert done.result["asset_id"]
-        assert done.result["r2_key"] == f"projects/{pid}/masters/{record.job_id}.wav"
+        assert done.result["r2_key"] == object_keys.project_asset_key(
+            "user-a", pid, "masters", f"{record.job_id}.wav"
+        )
         assert dsp_mix["uploads"] == [done.result["r2_key"]]
         masters = [a for a in fake_db.tables["audio_assets"] if a["kind"] == "master"]
         assert len(masters) == 1
@@ -392,7 +397,9 @@ class TestMasterWorker:
 
         done = store.get(record.job_id)
         assert done.status == JobStatus.COMPLETED
-        assert done.result["r2_key"] == f"projects/{pid}/masters/{record.job_id}.wav"
+        assert done.result["r2_key"] == object_keys.project_asset_key(
+            "user-a", pid, "masters", f"{record.job_id}.wav"
+        )
         params = dsp_master["params"]
         assert params is not None
         # Explicit overlay wins over the club platform target...
@@ -566,6 +573,28 @@ class TestProjectPoll:
 
         stored = get_job_store().get(record.job_id)
         assert stored is not None and stored.result is not None
-        assert stored.result["r2_key"] == f"projects/{pid}/masters/{record.job_id}.wav"
+        assert stored.result["r2_key"] == object_keys.project_asset_key(
+            "user-a", pid, "masters", f"{record.job_id}.wav"
+        )
         assert "r2_key" not in body["result"]
         assert "download_url" not in body["result"]
+
+# ── Bloque 3B S2a: the pinned key must lie in the owner's scope ─────────────
+
+
+class TestSubmitRejectsKeysOutsideTheOwnersScope:
+    @pytest.mark.parametrize("submit", ["submit_project_mix_job", "submit_project_master_job"])
+    @pytest.mark.parametrize("foreign", ["other_user", "unscoped"])
+    def test_a_rewritten_original_key_is_rejected_before_queueing(
+        self, store: InMemoryJobStore, fake_db: _FakeClient, submit: str, foreign: str
+    ) -> None:
+        pid, aid = _seed(fake_db)
+        row = next(r for r in fake_db.tables["audio_assets"] if r["id"] == aid)
+        row["r2_key"] = {
+            "other_user": object_keys.project_asset_key("user-b", "pb", "original", "x.wav"),
+            "unscoped": f"projects/{pid}/original/{aid}.wav",
+        }[foreign]
+        plan = compile(None, StateProjection())
+
+        with pytest.raises(ValueError):
+            getattr(jobs_mod, submit)(pid, "user-a", aid, fake_db, plan)

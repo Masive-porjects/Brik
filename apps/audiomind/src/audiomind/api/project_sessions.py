@@ -32,7 +32,7 @@ from audiomind.api.projects import _client_for, _get_owned_project
 from audiomind.api.session_access import ensure_original_local
 from audiomind.api.upload import sessions
 from audiomind.models.audio import ProcessingStatus, SessionData
-from audiomind.services import session_fencing
+from audiomind.services import object_keys, session_fencing, storage
 from audiomind.services.project_jobs import _resolve_original_asset
 from audiomind.session_store import (
     forget_session,
@@ -74,10 +74,16 @@ def _confirmed_original(client: Any, project_id: str, user_id: str) -> dict[str,
     if not asset.get("r2_key") or not asset.get("media_hash"):
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
     # RLS lets a user write any ``r2_key`` into their own row. Only the key the
-    # presign minted for this project and asset is ever read with the service
-    # credentials (``projects/{project_id}/original/{asset_id}.{ext}``).
-    minted = f"projects/{project_id}/original/{asset.get('id', '')}.".lower()
-    if not str(asset["r2_key"]).lower().startswith(minted):
+    # presign minted for this project and asset, in the owner's HMAC scope, is
+    # ever read with the service credentials (Bloque 3B S2a):
+    # ``{owner_scope}/projects/{project_id}/original/{asset_id}.{ext}``.
+    try:
+        minted = object_keys.project_asset_key(
+            user_id, project_id, "original", f"{asset.get('id', '')}."
+        )
+    except storage.StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, _ORIGINAL_UNAVAILABLE_DETAIL) from exc
+    if not str(asset["r2_key"]).startswith(minted):
         logger.warning("Project %s original asset has a foreign key; refusing it", project_id)
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_ORIGINAL_DETAIL)
     return asset

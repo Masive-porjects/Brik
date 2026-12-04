@@ -23,6 +23,7 @@ import audiomind.services.separate_jobs as separate_mod
 import audiomind.services.supabase_client as supabase_mod
 from audiomind.config import settings
 from audiomind.main import app
+from audiomind.services import object_keys
 from audiomind.services import storage as storage_mod
 from audiomind.services.job_store import InMemoryJobStore, JobStatus, set_job_store
 
@@ -200,7 +201,7 @@ def _seed(
             "project_id": pid,
             "user_id": user_id,
             "kind": kind,
-            "r2_key": f"projects/{pid}/{kind}/{aid}.wav",
+            "r2_key": object_keys.project_asset_key(user_id, pid, kind, f"{aid}.wav"),
             "media_hash": media_hash,
         }
     )
@@ -292,8 +293,11 @@ class TestSubmitIdempotency:
             media_hash=_DOWNLOAD_HASH, background_tasks=_BackgroundTasks(),
         )
         assert other.reused is False
-        separate_mod.run_separate_job(other.job_id)  # a real second run
-        assert dsp["splits"] == 2
+        separate_mod.run_separate_job(other.job_id)
+        # Bloque 3B S2a: the original's key lies in user-a's scope, so user-b's
+        # job never downloads or separates it.
+        assert store.get(other.job_id).status == JobStatus.ERROR
+        assert dsp["splits"] == 1
 
 
 # ── Worker mechanics ───────────────────────────────────────────────────────
@@ -318,7 +322,8 @@ class TestWorker:
         assert len(result["stems"]) == 4
         assert {s["stem_name"] for s in result["stems"]} == set(_STEMS)
         # Every stem went to R2 under this project.
-        assert all(k.startswith(f"projects/{pid}/stems/") for k in dsp["uploads"])
+        stems_prefix = object_keys.project_asset_key("user-a", pid, "stems") + "/"
+        assert all(k.startswith(stems_prefix) for k in dsp["uploads"])
         # Every stem is registered as a project asset with the source hash.
         stem_rows = [a for a in fake_db.tables["audio_assets"] if a["kind"] == "stem"]
         assert len(stem_rows) == 4
@@ -459,3 +464,30 @@ class TestSeparatePoll:
         resp = client.get(f"/api/jobs/separate/{outcome.job_id}", headers=_auth())
         assert resp.status_code == 200
         assert resp.json()["status"] == "processing"
+
+
+# ── Bloque 3B S2a: the worker downloads only an owner-scoped key ───────────
+
+
+class TestWorkerRejectsKeysOutsideTheOwnersScope:
+    def test_a_rewritten_original_key_is_never_downloaded(
+        self, store: InMemoryJobStore, fake_db: _FakeClient,
+        dsp: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        pid, aid = _seed(fake_db, media_hash=None)
+        outcome = separate_mod.submit_separate_job(
+            user_id="user-a", project_id=pid, asset_id=aid,
+            media_hash=None, background_tasks=_BackgroundTasks(),
+        )
+        row = next(r for r in fake_db.tables["audio_assets"] if r["id"] == aid)
+        row["r2_key"] = object_keys.project_asset_key("user-b", "pb", "original", "x.wav")
+        downloaded: list[str] = []
+        monkeypatch.setattr(
+            storage_mod, "download_to", lambda key, _dest: downloaded.append(key)
+        )
+
+        separate_mod.run_separate_job(outcome.job_id)
+
+        assert downloaded == [], "a key outside the owner's scope was downloaded"
+        assert store.get(outcome.job_id).status == JobStatus.ERROR
+        assert dsp["splits"] == 0

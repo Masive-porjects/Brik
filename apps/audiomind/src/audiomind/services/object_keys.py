@@ -73,6 +73,34 @@ def session_object_key(
     return storage.build_key(scope, session_id, str(uuid.uuid4()), kind, filename)
 
 
+def project_asset_key(owner_id: str, project_id: str, *parts: str) -> str:
+    """Key of one project asset: ``{owner_scope}/projects/{project_id}/...`` (Bloque 3B S2a).
+
+    Every key written into ``audio_assets`` is minted here, so it lies in the
+    owner's opaque scope and :func:`belongs_to_owner` accepts it.
+    """
+    return storage.build_key(owner_scope(owner_id), "projects", project_id, *parts)
+
+
+def belongs_to_owner(key: str | None, owner_id: str | None) -> bool:
+    """Whether ``key`` lies in the opaque scope of ``owner_id`` (Bloque 3B S2a).
+
+    RLS lets a user write any ``r2_key`` into their own ``audio_assets`` row,
+    and the backend signs and downloads those keys with service credentials.
+    Every reader of such a key checks it here BEFORE signing or downloading:
+    another user's scope, ``demo``/``legacy`` and the unscoped ``projects/...``
+    layout of keys minted before this check are all rejected. A missing scope
+    secret (fail closed in :func:`_scope_secret`) rejects every key.
+    """
+    if not key or not owner_id:
+        return False
+    try:
+        scope = owner_scope(owner_id)
+    except storage.StorageError:
+        return False
+    return key.startswith(scope + "/")
+
+
 def strip_storage_keys(payload: Any) -> Any:
     """A copy of ``payload`` without object keys, for a client response.
 

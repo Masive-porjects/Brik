@@ -33,7 +33,7 @@ from audiomind.config import settings
 from audiomind.models.audio import MasteringParameters
 from audiomind.processing.engine import process_audio
 from audiomind.processing.mix_engine import build_mix
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.services.compile_project import MixPlan
 from audiomind.services.dsp_worker import PLATFORM_DELIVERY_TARGETS
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
@@ -82,9 +82,7 @@ def submit_project_mix_job(
     answer 422 before anything is queued.
     """
     asset = _resolve_original_asset(client, project_id, user_id, asset_id)
-    r2_key = str(asset.get("r2_key") or "")
-    if not r2_key:
-        raise ValueError(f"original asset {asset.get('id', '')} has no R2 key")
+    r2_key = _owner_scoped_key(asset, user_id)
     store = get_job_store()
     record = store.create(
         "mix",
@@ -119,9 +117,7 @@ def submit_project_master_job(
     intent the worker will turn into DSP parameters.
     """
     asset = _resolve_original_asset(client, project_id, user_id, asset_id)
-    r2_key = str(asset.get("r2_key") or "")
-    if not r2_key:
-        raise ValueError(f"original asset {asset.get('id', '')} has no R2 key")
+    r2_key = _owner_scoped_key(asset, user_id)
     store = get_job_store()
     record = store.create(
         "master",
@@ -247,7 +243,7 @@ def _execute_mix(job_id: str) -> dict[str, Any]:
         if not local_path or not Path(local_path).exists():
             raise RuntimeError("Mix engine produced no output file")
 
-        key = storage.build_key("projects", project_id, "masters", f"{job_id}.wav")
+        key = object_keys.project_asset_key(user_id, project_id, "masters", f"{job_id}.wav")
         storage.upload_file(str(local_path), key, content_type="audio/wav")
         asset = _register_master_asset(
             client=_service_client(),
@@ -301,7 +297,7 @@ def _execute_master(job_id: str) -> dict[str, Any]:
         if not isinstance(engine_result, dict):
             engine_result = {}
 
-        key = storage.build_key("projects", project_id, "masters", f"{job_id}.wav")
+        key = object_keys.project_asset_key(user_id, project_id, "masters", f"{job_id}.wav")
         storage.upload_file(str(output), key, content_type="audio/wav")
         asset = _register_master_asset(
             client=client,
@@ -469,7 +465,23 @@ def _worker_context(
         raise RuntimeError(f"Project job {job_id} is missing its context (meta)")
     if not isinstance(plan, dict):
         raise RuntimeError(f"Project job {job_id} has no compiled plan (meta)")
+    if not object_keys.belongs_to_owner(str(r2_key), str(user_id)):
+        raise RuntimeError(f"Project job {job_id} source key is outside its owner's scope")
     return str(user_id), str(project_id), str(r2_key), plan
+
+
+def _owner_scoped_key(asset: dict[str, Any], user_id: str) -> str:
+    """The asset's ``r2_key``, only when it lies in ``user_id``'s scope (Bloque 3B S2a).
+
+    RLS lets a user write any key into their own row; the worker downloads the
+    key with service credentials, so a foreign key is refused before queueing.
+    """
+    r2_key = str(asset.get("r2_key") or "")
+    if not r2_key:
+        raise ValueError(f"original asset {asset.get('id', '')} has no R2 key")
+    if not object_keys.belongs_to_owner(r2_key, user_id):
+        raise ValueError(f"original asset {asset.get('id', '')} key is outside its owner's scope")
+    return r2_key
 
 
 def _service_client() -> Any:

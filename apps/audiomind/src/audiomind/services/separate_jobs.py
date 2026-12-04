@@ -38,7 +38,7 @@ from typing import Any
 
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
-from audiomind.services import demo_guard, storage
+from audiomind.services import demo_guard, object_keys, storage
 from audiomind.services.job_store import JobStatus, get_job_store
 
 logger = logging.getLogger(__name__)
@@ -201,6 +201,10 @@ def _execute(job_id: str) -> dict[str, Any]:
     r2_key = str(original.get("r2_key") or "")
     if not r2_key:
         raise RuntimeError(f"Original asset {asset_id} has no R2 key")
+    # RLS lets a user write any key into their own row; only a key in the
+    # owner's scope is downloaded with service credentials (Bloque 3B S2a).
+    if not object_keys.belongs_to_owner(r2_key, str(user_id)):
+        raise RuntimeError(f"Original asset {asset_id} key is outside its owner's scope")
 
     with tempfile.TemporaryDirectory(prefix="separate_") as tmp:
         source = Path(tmp) / f"original{Path(r2_key).suffix or '.wav'}"
@@ -262,8 +266,8 @@ def _deliver_stems(
         local = stem_paths.get(name)
         if not local or not Path(local).exists():
             raise RuntimeError(f"Demucs produced no {name} stem")
-        key = storage.build_key(
-            "projects", project_id, "stems", job_id, f"{name}.wav"
+        key = object_keys.project_asset_key(
+            str(user_id), project_id, "stems", job_id, f"{name}.wav"
         )
         storage.upload_file(str(local), key, content_type="audio/wav")
         size = Path(local).stat().st_size
