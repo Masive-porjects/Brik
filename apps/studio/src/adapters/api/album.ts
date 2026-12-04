@@ -1,7 +1,11 @@
 /* ── Album Mastering (Phase D) ───────────────────────────── */
 
+// Album routes act on the caller's own sessions: they go through
+// `authorizedFetch`, which adds the Supabase bearer (plus license headers)
+// when signed in and sends an anonymous request for guest/demo sessions.
+
 import { API_BASE } from "./config";
-import { licenseHeaders } from "./client";
+import { authorizedFetch } from "./client";
 
 export interface AlbumTrackInput {
   session_id: string;
@@ -75,9 +79,9 @@ export interface AlbumReport {
 export async function negotiateAlbum(
   request: AlbumNegotiateRequest
 ): Promise<AlbumNegotiateResponse> {
-  const res = await fetch(`${API_BASE}/album/negotiate`, {
+  const res = await authorizedFetch(`${API_BASE}/album/negotiate`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
   if (!res.ok) {
@@ -90,9 +94,9 @@ export async function negotiateAlbum(
 export async function processAlbum(
   request: AlbumProcessRequest
 ): Promise<AlbumProcessResponse> {
-  const res = await fetch(`${API_BASE}/album/process`, {
+  const res = await authorizedFetch(`${API_BASE}/album/process`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...licenseHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
   });
   if (!res.ok) {
