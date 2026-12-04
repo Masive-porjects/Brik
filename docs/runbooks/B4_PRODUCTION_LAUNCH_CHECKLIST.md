@@ -35,10 +35,15 @@
       actualizar `engines` en `apps/studio/package.json`.
 - [ ] Variables de Production apuntan a Supabase de producción y al Worker de producción.
 - [ ] La ruta `app/api/tracks/[id]/download` (service role sin auth, sin uso) está eliminada o protegida (backlog
-      B3A U7).
+      B3A U7). Eliminada en `integration/r1-22` (Bloque 3B S1).
+- [ ] Quitar `SUPABASE_SERVICE_ROLE_KEY` de Vercel Production: en `main` (`1e94777`) su único lector es esa ruta, y sin
+      la variable cae a la clave anon (404 por RLS). Se puede quitar ya, antes del deploy de esta rama
+      (`docs/recovery/bloque3b-seguridad.md` §S1).
 
 ## Despliegue
 
+- [ ] El backend (Worker/Container) y el Studio salen de la MISMA rama: desde el Bloque 3B S2a las claves de
+      `audio_assets` llevan el scope del dueño y el Studio de `main` (`parseR2Key`) no las reconoce.
 - [ ] Checks verdes en la rama que sale (backend, Studio, e2e).
 - [ ] `npm run deploy:prod` desde `apps/orchestrator` (pide confirmar el nombre `waveai-orchestrator`; D1).
 - [ ] Promoción en Vercel del deploy verificado en preview.
