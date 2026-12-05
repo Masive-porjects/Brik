@@ -448,16 +448,18 @@ export default function SongStarter({
       const beats = await listBeats();
       setSavedBeats(beats);
     } catch {
-      // Silently fail — library is best-effort
+      // Best-effort library, but never keep a list we could not confirm
+      // belongs to the current user (beats are a per-user collection).
+      setSavedBeats([]);
     } finally {
       setLoadingBeats(false);
     }
   }, []);
 
   useEffect(() => {
-    // "Mis beats" belongs to an account: a guest has none to read.
-    if (!signedIn) return;
-    const t = setTimeout(() => refreshBeats(), 0);
+    // "Mis beats" belongs to an account: a guest has none to read, and a
+    // signed-out screen keeps nothing of the previous user's list.
+    const t = setTimeout(() => (signedIn ? refreshBeats() : setSavedBeats([])), 0);
     return () => clearTimeout(t);
   }, [refreshBeats, signedIn]);
 
@@ -864,7 +866,7 @@ export default function SongStarter({
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {savedBeats.map((saved) => (
+          {signedIn && savedBeats.map((saved) => (
             <div
               key={saved.id}
               className="rounded-xl p-4 transition-all hover:brightness-110"

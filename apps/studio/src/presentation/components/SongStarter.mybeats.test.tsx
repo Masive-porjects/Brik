@@ -5,7 +5,7 @@
  * A guest has no project and no "Mis beats": they are asked to sign in.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => ({ createSession: vi.fn(), listBeats: vi.fn() }));
 
@@ -67,5 +67,27 @@ describe("SongStarter: Mis beats", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(mocks.listBeats).not.toHaveBeenCalled();
     expect(screen.queryByTestId("attach-b-1")).toBeNull();
+  });
+
+  // Bloque 4A: beats are a per-user collection; nobody sees another's.
+  it("signing out drops the previous user's beats from the screen", async () => {
+    const { rerender } = render(<SongStarter sessionId={null} onOpenProject={vi.fn()} />);
+    await screen.findByTestId("attach-b-1");
+
+    rerender(<SongStarter sessionId={null} />);
+
+    expect(screen.queryByText("Groove 90")).toBeNull();
+  });
+
+  it("the next user never sees the previous user's beats when their list fails", async () => {
+    const { rerender } = render(<SongStarter sessionId={null} onOpenProject={vi.fn()} />);
+    await screen.findByTestId("attach-b-1");
+
+    mocks.listBeats.mockRejectedValue(new Error("Failed to list beats"));
+    rerender(<SongStarter sessionId={null} />);
+    rerender(<SongStarter sessionId={null} onOpenProject={vi.fn()} />);
+    await waitFor(() => expect(mocks.listBeats).toHaveBeenCalledTimes(2));
+
+    expect(screen.queryByText("Groove 90")).toBeNull();
   });
 });
