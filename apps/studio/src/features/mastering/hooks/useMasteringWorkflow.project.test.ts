@@ -59,6 +59,7 @@ vi.mock("@/features/auth/hooks/useAuth", () => ({ useAuth: () => mockUseAuth() }
 vi.mock("@/features/tracks", () => ({
   extractAudioMetadata: vi.fn(async () => ({ duration: 10, sampleRate: 44100, channels: 2, format: "wav" })),
   uploadOriginalToR2: vi.fn(),
+  R2_PATH_PREFIX: "r2:",
   createTrackRecord: vi.fn(),
   updateTrackStatus: vi.fn(async () => undefined),
   uploadMasterAudio: vi.fn(),
@@ -159,7 +160,6 @@ describe("signed-in user: the workflow works on a project", () => {
     expect(result.current.session?.analysis).toEqual(ANALYSIS);
     expect(uploadAudio).not.toHaveBeenCalled();
     expect(tracks.createTrackRecord).not.toHaveBeenCalled();
-    expect(tracks.uploadOriginalToR2).not.toHaveBeenCalled();
   });
 
   it("P2: mastering and presets go through the project routes", async () => {
@@ -255,6 +255,23 @@ describe("signed-in user: the workflow works on a project", () => {
       PID,
       { target_lufs_db: -11 },
       "claridad",
+    );
+  });
+
+  it("P8: an older library track never opens by its storage key: its project is in the list", async () => {
+    const { result } = renderHook(() => useMasteringWorkflow());
+    const track = {
+      id: "t-1",
+      storage_path: "r2:scope/projects/p-1/original/a-1.wav",
+    } as never;
+
+    await act(async () => {
+      await result.current.handleLoadTrackProject(track);
+    });
+
+    expect(projects.openProject).not.toHaveBeenCalled();
+    expect(result.current.errorModal?.message).toBe(
+      "Esta canción ya está en tus proyectos: ábrela desde la lista de proyectos.",
     );
   });
 

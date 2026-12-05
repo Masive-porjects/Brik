@@ -101,13 +101,19 @@ class TestOwnerScopeRule:
         assert not object_keys.belongs_to_owner(key, "")
 
 
+def _stored_key(db: _FakeClient, asset: dict[str, Any]) -> str:
+    row = next(r for r in db.tables["audio_assets"] if r["id"] == asset["asset_id"])
+    return str(row["r2_key"])
+
+
 class TestPresignMintsOwnerScopedKeys:
     def test_the_minted_key_lies_in_the_callers_scope(
         self, db: _FakeClient, signed: list[str]
     ) -> None:
         asset = _original("tok_a")
         scope = object_keys.owner_scope("user-a")
-        assert asset["r2_key"] == (
+        assert "r2_key" not in asset  # the key stays on the server (Bloque 3B S7)
+        assert _stored_key(db, asset) == (
             f"{scope}/projects/{asset['project_id']}/original/{asset['asset_id']}.wav"
         )
         assert asset["put_url"].startswith(f"https://r2.example/{scope}/projects/")
@@ -120,7 +126,7 @@ class TestDownloadSignsOnlyOwnerScopedKeys:
         asset = _original()
         resp = _download(asset)
         assert resp.status_code == 200, resp.text
-        assert signed == [asset["r2_key"]]
+        assert signed == [_stored_key(db, asset)]
 
     @pytest.mark.parametrize("foreign", ["other_user", "unscoped", "demo"])
     def test_a_rewritten_key_is_404_and_never_signed(
@@ -197,7 +203,7 @@ class TestOnlyTheServiceRoleWritesTheKey:
         asset = _original("tok_a")
 
         stored = next(r for r in db.tables["audio_assets"] if r["id"] == asset["asset_id"])
-        assert stored["r2_key"] == asset["r2_key"]
+        assert stored["r2_key"].endswith(f"/original/{asset['asset_id']}.wav")
         assert stored["user_id"] == "user-a"
         assert None in column_grant, "the key was never written with the service role"
 

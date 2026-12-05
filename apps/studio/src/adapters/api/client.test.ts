@@ -837,7 +837,8 @@ describe('project assets — subida directa a R2', () => {
     expect(body.content_type).toBe('audio/wav');
     expect(body.originalFilename).toBeUndefined();
     expect(res.putUrl).toBe('https://r2.example/put');
-    expect(res.r2Key).toBe(`projects/${p1}/original/${a1}.wav`);
+    // The storage key stays on the server (Bloque 3B S7).
+    expect(res).not.toHaveProperty('r2Key');
   });
 
   it('presignAsset omite original_filename/content_type cuando no se pasan', async () => {
@@ -919,7 +920,7 @@ describe('project assets — subida directa a R2', () => {
 
     const res = await listAssets(p1);
 
-    expect(res[0].r2Key).toBe('k');
+    expect(res[0]).not.toHaveProperty('r2Key');
     expect(res[0].originalFilename).toBe('n.wav');
   });
 

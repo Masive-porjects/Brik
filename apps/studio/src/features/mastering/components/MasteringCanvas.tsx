@@ -203,7 +203,7 @@ export default function MasteringCanvas({
     case "album":
       return (
         <div className="w-full">
-          <AlbumMastering />
+          <AlbumMastering signedIn={Boolean(onOpenProject)} />
         </div>
       );
 

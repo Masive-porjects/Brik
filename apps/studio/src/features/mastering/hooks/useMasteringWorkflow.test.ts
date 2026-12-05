@@ -54,6 +54,7 @@ vi.mock("@/features/auth/hooks/useAuth", () => ({
 vi.mock("@/features/tracks", () => ({
   extractAudioMetadata: vi.fn(),
   uploadOriginalToR2: vi.fn(),
+  R2_PATH_PREFIX: "r2:",
   createTrackRecord: vi.fn(),
   updateTrackStatus: vi.fn(async () => undefined),
   uploadMasterAudio: vi.fn(),

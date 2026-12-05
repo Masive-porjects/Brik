@@ -1,10 +1,4 @@
 import { createClient } from "@/lib/supabase/client";
-import {
-  createProject,
-  presignAsset,
-  completeAsset,
-  getAssetDownloadUrl,
-} from "@/adapters/api/client";
 import type { PaginationParams, PaginatedResult } from "@/shared/types/pagination";
 import type {
   Track,
@@ -95,115 +89,6 @@ export async function extractAudioMetadata(file: File): Promise<AudioMetadata> {
 
 /** Prefijo con el que `tracks.storage_path` marca un original guardado en R2. */
 export const R2_PATH_PREFIX = "r2:";
-
-/** Scope opaco del dueño al inicio de un key de proyecto (HMAC truncado, 32 hex). */
-const OWNER_SCOPE_PATTERN = /^[0-9a-f]{32}$/;
-
-/** Envuelve un `r2_key` en el `storage_path` que espera `public.tracks`. */
-export function toR2StoragePath(r2Key: string): string {
-  return `${R2_PATH_PREFIX}${r2Key}`;
-}
-
-/**
- * Extrae `project_id` y `asset_id` de un `r2_key` determinista.
- *
- * Formato: `{scope}/projects/{project_id}/{kind}/{asset_id}.{ext}`, donde
- * `scope` es el token opaco del dueño (32 hex, Bloque 3B S2a); los keys previos
- * no lo llevan. Devuelve `null` en vez de lanzar porque un `storage_path`
- * corrupto en la base no debe tumbar la lista de la librería; el llamador
- * decide qué hacer con el nulo.
- */
-export function parseR2Key(
-  r2Key: string
-): { projectId: string; assetId: string } | null {
-  const all = r2Key.split("/");
-  const parts = OWNER_SCOPE_PATTERN.test(all[0] ?? "") ? all.slice(1) : all;
-  if (parts.length < 4 || parts[0] !== "projects") return null;
-  const projectId = parts[1];
-  const file = parts[3];
-  const assetId = file.includes(".")
-    ? file.slice(0, file.lastIndexOf("."))
-    : file;
-  if (!projectId || !assetId) return null;
-  return { projectId, assetId };
-}
-
-/** SHA-256 en hex del archivo, para `audio_assets.media_hash`. */
-async function sha256Hex(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/** Resultado de subir un original al flujo nuevo de R2. */
-export interface UploadOriginalResult {
-  /** Valor para `public.tracks.storage_path`, con prefijo `r2:`. */
-  storagePath: string;
-  /** Proyecto creado como contenedor del asset. */
-  projectId: string;
-  /** Fila de `audio_assets` que representa el original. */
-  assetId: string;
-  /** Nombre original tal cual quedó guardado en la base. */
-  originalFilename: string;
-}
-
-/**
- * Guarda el original directo en R2: presign → PUT → PATCH.
- *
- * Reemplaza la copia en Supabase Storage del flujo de tracks. La clave de R2 es
- * determinista (`projects/{project_id}/{kind}/{asset_id}.{ext}`), así que el
- * nombre legible vive únicamente en `audio_assets.original_filename` y la UI lo
- * lee de ahí: la base es la fuente de verdad del nombre.
- *
- * El PUT reusa el `Content-Type` exacto con el que se firmó el presign; si
- * difiere, R2 rechaza la firma.
- */
-export async function uploadOriginalToR2(
-  file: File,
-  meta?: AudioMetadata,
-  opts?: { projectName?: string; signal?: AbortSignal }
-): Promise<UploadOriginalResult> {
-  const contentType = file.type || "audio/wav";
-  const projectName =
-    opts?.projectName || file.name.replace(/\.[^/.]+$/, "") || "Proyecto";
-
-  const project = await createProject(projectName);
-
-  const presigned = await presignAsset(project.id, {
-    kind: "original",
-    originalFilename: file.name,
-    contentType,
-  });
-
-  const put = await fetch(presigned.putUrl, {
-    method: "PUT",
-    headers: { "Content-Type": contentType },
-    body: file,
-    signal: opts?.signal,
-  });
-  if (!put.ok) {
-    throw new Error(`Error subiendo el audio a R2 (HTTP ${put.status})`);
-  }
-
-  const mediaHash = await sha256Hex(file);
-  await completeAsset(project.id, presigned.assetId, {
-    durationSeconds: meta?.duration,
-    sampleRate: meta?.sampleRate,
-    channels: meta?.channels,
-    format: meta?.format,
-    sizeBytes: file.size,
-    mediaHash,
-  });
-
-  return {
-    storagePath: toR2StoragePath(presigned.r2Key),
-    projectId: project.id,
-    assetId: presigned.assetId,
-    originalFilename: file.name,
-  };
-}
 
 /**
  * Creates a track record in the public.tracks table with complete audio metadata.
@@ -308,15 +193,10 @@ export async function getOriginalSignedUrl(
   storagePath: string,
   expiresInSeconds = 3600
 ): Promise<string> {
-  // Los originales nuevos viven en R2: el backend firma la descarga y aplica su
-  // propia expiración, así que `expiresInSeconds` no viaja en esta rama.
+  // An R2 original belongs to a project: the client names it by the project,
+  // never by its storage key (Bloque 3B S7). Open it from the projects list.
   if (storagePath.startsWith(R2_PATH_PREFIX)) {
-    const parsed = parseR2Key(storagePath.slice(R2_PATH_PREFIX.length));
-    if (!parsed) {
-      throw new Error(`Ruta de R2 inválida en storage_path: ${storagePath}`);
-    }
-    const download = await getAssetDownloadUrl(parsed.projectId, parsed.assetId);
-    return download.downloadUrl;
+    throw new Error("This song is in your projects: open it from the projects list.");
   }
 
   // Filas legacy: siguen resolviéndose por Supabase Storage.

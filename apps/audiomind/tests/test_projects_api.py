@@ -286,12 +286,14 @@ class TestPresignAssets:
         # Owner-scoped key (Bloque 3B S2a): ``{owner_scope}/projects/{pid}/...``.
         scope = object_keys.owner_scope("user-a")
         assert body["put_url"].startswith(f"https://r2.example/{scope}/projects/")
-        assert body["r2_key"].startswith(f"{scope}/projects/{pid}/original/")
-        assert body["r2_key"].endswith(".wav")
+        # Bloque 3B S7 (F4): the client never gets a storage key.
+        assert "r2_key" not in body
         # The row is already owned and parked in the store.
         stored = fake_db.tables["audio_assets"][0]
         assert stored["user_id"] == "user-a"
-        assert stored["r2_key"] == body["r2_key"]
+        assert stored["r2_key"].startswith(f"{scope}/projects/{pid}/original/")
+        assert stored["r2_key"].endswith(".wav")
+        assert body["put_url"].startswith(f"https://r2.example/{stored['r2_key']}")
         # Develop still has the legacy NOT NULL ``type`` column (Bloque 3A U2).
         assert stored["type"] == stored["kind"] == "original"
 
@@ -337,6 +339,10 @@ class TestPresignAssets:
         body = resp.json()
         assert body["duration_seconds"] == 12.5
         assert body["media_hash"] == "abc123"
+        assert "r2_key" not in body
+        listed = client.get(f"/api/projects/{pid}/assets", headers=_auth("tok_a"))
+        assert listed.status_code == 200, listed.text
+        assert listed.json() and all("r2_key" not in row for row in listed.json())
 
     def test_complete_on_foreign_asset_is_404(self, fake_db: _FakeClient) -> None:
         pid = self._project("tok_a")
@@ -452,7 +458,7 @@ class TestAssetDownload:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["download_url"].startswith("https://r2.example/")
-        assert body["r2_key"] == asset["r2_key"]
+        assert "r2_key" not in body
         # El nombre original se devuelve tal cual (sin limpiar) para la UI.
         assert body["original_filename"] == "Toma con espacios & signos.wav"
 

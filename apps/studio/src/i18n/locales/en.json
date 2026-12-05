@@ -798,7 +798,8 @@
     "deleteProjectBody": "It leaves your library now. Its audio, mixes and masters are permanently erased in 30 days.",
     "deleteProjectError": "The project could not be deleted. Try again.",
     "deleteProjectConfirm": "Delete",
-    "legacyTitle": "Earlier history (read-only)"
+    "legacyTitle": "Earlier history (read-only)",
+    "legacyInProjects": "This song is already in your projects: open it from the projects list."
   },
   "resume": {
     "title": "Welcome back, {name}!",
@@ -992,5 +993,8 @@
         "faq": "FAQ"
       }
     }
+  },
+  "album": {
+    "projectName": "Album"
   }
 }

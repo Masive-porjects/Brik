@@ -141,7 +141,16 @@ export async function uploadOriginalToProject(
 ): Promise<{ projectId: string; assetId: string }> {
   const name = opts.projectName ?? file.name.replace(/\.[^/.]+$/, "");
   const project = await createProject(name);
-  const presigned = await presignAsset(project.id, {
+  return addOriginalToProject(project.id, file, opts);
+}
+
+/** Upload `file` as one more original of project `projectId`: presign, PUT, confirm. */
+export async function addOriginalToProject(
+  projectId: string,
+  file: File,
+  opts: { meta?: OriginalMeta; signal?: AbortSignal; onProgress?: (pct: number) => void } = {},
+): Promise<{ projectId: string; assetId: string }> {
+  const presigned = await presignAsset(projectId, {
     kind: "original",
     originalFilename: file.name,
     contentType: file.type || "audio/wav",
@@ -157,7 +166,7 @@ export async function uploadOriginalToProject(
   }
   opts.onProgress?.(90);
   const ext = file.name.includes(".") ? file.name.split(".").pop()?.toLowerCase() : undefined;
-  await completeAsset(project.id, presigned.assetId, {
+  await completeAsset(projectId, presigned.assetId, {
     durationSeconds: opts.meta?.duration || undefined,
     sampleRate: opts.meta?.sampleRate || undefined,
     channels: opts.meta?.channels || undefined,
@@ -166,7 +175,7 @@ export async function uploadOriginalToProject(
     mediaHash: await sha256Hex(file),
   });
   opts.onProgress?.(100);
-  return { projectId: project.id, assetId: presigned.assetId };
+  return { projectId, assetId: presigned.assetId };
 }
 
 /** Open (or reuse) the project's DSP session on `assetId` (default: newest original). */
@@ -226,6 +235,58 @@ export async function downloadProjectMaster(
 ): Promise<Blob> {
   const qs = presetId ? `?preset_id=${encodeURIComponent(presetId)}` : "";
   const res = await apiRequest(projectUrl(projectId, `/dsp/download/${format}${qs}`));
+  return res.blob();
+}
+
+/** One track of a project album, named by its asset id (Bloque 3B S7). */
+export interface ProjectAlbumTrack {
+  asset_id: string;
+  [field: string]: unknown;
+}
+
+export interface ProjectAlbumResult<T extends ProjectAlbumTrack = ProjectAlbumTrack> {
+  target_base_lufs_db: number;
+  lra_median_lu: number | null;
+  tracks: T[];
+}
+
+export interface ProjectAlbumRequest {
+  assetIds: string[];
+  targetLufsDb?: number;
+}
+
+const albumBody = (req: ProjectAlbumRequest) => ({
+  asset_ids: req.assetIds,
+  ...(req.targetLufsDb === undefined ? {} : { target_lufs_db: req.targetLufsDb }),
+});
+
+/** Measure every track of the album and negotiate its target, by asset. */
+export async function negotiateProjectAlbum<T extends ProjectAlbumTrack = ProjectAlbumTrack>(
+  projectId: string,
+  req: ProjectAlbumRequest,
+): Promise<ProjectAlbumResult<T>> {
+  const res = await apiRequest(projectUrl(projectId, "/album/negotiate"), jsonInit("POST", albumBody(req)));
+  return res.json();
+}
+
+/** Master every track of the album toward its negotiated target, by asset. */
+export async function processProjectAlbum<T extends ProjectAlbumTrack = ProjectAlbumTrack>(
+  projectId: string,
+  req: ProjectAlbumRequest,
+): Promise<ProjectAlbumResult<T>> {
+  const res = await apiRequest(projectUrl(projectId, "/album/process"), jsonInit("POST", albumBody(req)));
+  return res.json();
+}
+
+/** One mastered album track as a file, by its asset id. */
+export async function downloadProjectAlbumTrack(
+  projectId: string,
+  assetId: string,
+  format: "wav" | "mp3",
+): Promise<Blob> {
+  const res = await apiRequest(
+    projectUrl(projectId, `/album/download/${encodeURIComponent(assetId)}/${format}`),
+  );
   return res.blob();
 }
 

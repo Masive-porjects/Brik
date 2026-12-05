@@ -2052,7 +2052,6 @@ export interface PresignAssetInput {
 export interface PresignedAsset {
   assetId: string;
   projectId: string;
-  r2Key: string;
   putUrl: string;
   contentType: string;
   expiresIn: number;
@@ -2075,7 +2074,6 @@ export interface ProjectAsset {
   userId: string;
   kind: string;
   stemName: string | null;
-  r2Key: string;
   mediaHash: string | null;
   originalFilename: string | null;
   durationSeconds: number | null;
@@ -2090,7 +2088,6 @@ export interface ProjectAsset {
 export interface AssetDownload {
   projectId: string;
   assetId: string;
-  r2Key: string;
   originalFilename: string | null;
   downloadUrl: string;
   expiresIn: number;
@@ -2111,7 +2108,6 @@ interface RawProjectOut {
 interface RawPresignedAsset {
   asset_id: string;
   project_id: string;
-  r2_key: string;
   put_url: string;
   content_type: string;
   expires_in: number;
@@ -2124,7 +2120,6 @@ interface RawProjectAsset {
   user_id: string;
   kind: string;
   stem_name: string | null;
-  r2_key: string;
   media_hash: string | null;
   original_filename: string | null;
   duration_seconds: number | null;
@@ -2139,7 +2134,6 @@ interface RawProjectAsset {
 interface RawAssetDownload {
   project_id: string;
   asset_id: string;
-  r2_key: string;
   original_filename: string | null;
   download_url: string;
   expires_in: number;
@@ -2161,7 +2155,6 @@ function toPresignedAsset(raw: RawPresignedAsset): PresignedAsset {
   return {
     assetId: raw.asset_id,
     projectId: raw.project_id,
-    r2Key: raw.r2_key,
     putUrl: raw.put_url,
     contentType: raw.content_type,
     expiresIn: raw.expires_in,
@@ -2175,7 +2168,6 @@ function toProjectAsset(raw: RawProjectAsset): ProjectAsset {
     userId: raw.user_id,
     kind: raw.kind,
     stemName: raw.stem_name,
-    r2Key: raw.r2_key,
     mediaHash: raw.media_hash,
     originalFilename: raw.original_filename,
     durationSeconds: raw.duration_seconds,
@@ -2191,7 +2183,6 @@ function toAssetDownload(raw: RawAssetDownload): AssetDownload {
   return {
     projectId: raw.project_id,
     assetId: raw.asset_id,
-    r2Key: raw.r2_key,
     originalFilename: raw.original_filename,
     downloadUrl: raw.download_url,
     expiresIn: raw.expires_in,

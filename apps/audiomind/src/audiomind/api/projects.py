@@ -191,9 +191,11 @@ class PresignRequest(BaseModel):
 
 
 class PresignOut(BaseModel):
+    """A minted upload. The object key stays on the server (Bloque 3B S7):
+    the client uploads to ``put_url`` and names the asset by its id."""
+
     asset_id: str
     project_id: str
-    r2_key: str
     put_url: str
     content_type: str
     expires_in: int
@@ -214,8 +216,7 @@ class AssetOut(BaseModel):
     user_id: str
     kind: str
     stem_name: str | None = None
-    r2_key: str
-    #: Parsed from the server-only key (ND2): ``original|master|mix|stem``,
+    #: Parsed from the server-only key (ND2), which is never returned: ``original|master|mix|stem``,
     #: and for a chosen master its preset and source. ``None`` when the key
     #: has no recognised layout.
     role: str | None = None
@@ -235,14 +236,12 @@ class AssetDownloadOut(BaseModel):
     """Respuesta de ``GET /projects/{id}/assets/{asset_id}/download``.
 
     Entrega una URL firmada de vida corta para que un bucket privado igual se
-    pueda reproducir o descargar. La ``r2_key`` viaja junto a la URL porque el
-    Studio la guarda en ``tracks.storage_path`` y no necesita una segunda
-    consulta para resolver el mismo archivo.
+    pueda reproducir o descargar. La clave del objeto no viaja (Bloque 3B
+    S7): el cliente nombra el asset por su id.
     """
 
     project_id: str
     asset_id: str
-    r2_key: str
     original_filename: str | None = None
     download_url: str
     expires_in: int
@@ -352,7 +351,6 @@ def _asset_out(row: dict[str, Any]) -> AssetOut:
         user_id=str(row.get("user_id", "")),
         kind=str(row.get("kind", "")),
         stem_name=row.get("stem_name"),
-        r2_key=r2_key,
         role=info.role if info else None,
         preset_id=info.preset_id if info else None,
         source=info.source if info else None,
@@ -628,7 +626,6 @@ async def presign_asset(
     return PresignOut(
         asset_id=asset_id,
         project_id=project_id,
-        r2_key=r2_key,
         put_url=put_url,
         content_type=payload.content_type,
         expires_in=_PRESIGN_EXPIRES_SECONDS,
@@ -750,7 +747,6 @@ async def download_asset(
     return AssetDownloadOut(
         project_id=project_id,
         asset_id=asset_id,
-        r2_key=r2_key,
         original_filename=asset.get("original_filename"),
         download_url=url,
         expires_in=_DOWNLOAD_EXPIRES_SECONDS,

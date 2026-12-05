@@ -2,21 +2,45 @@
 
 import { useState, useCallback, useRef, useEffect } from "react";
 import { Upload, X, Loader2, Download, AlertCircle, CheckCircle, Minus, Plus, Settings, Music } from "lucide-react";
-import { negotiateAlbum, processAlbum, type AlbumNegotiationTrack, type AlbumProcessTrack, type AlbumNegotiateResponse, type AlbumProcessResponse } from "@/adapters/api/album";
-import { uploadAudio, downloadMastered, type SessionData } from "@/adapters/api/client";
+import { negotiateAlbum, processAlbum, type AlbumNegotiationTrack, type AlbumProcessTrack } from "@/adapters/api/album";
+import { uploadAudio, downloadMastered } from "@/adapters/api/client";
+import {
+  addOriginalToProject,
+  downloadProjectAlbumTrack,
+  negotiateProjectAlbum,
+  processProjectAlbum,
+} from "@/adapters/api/projects";
+import { createProject } from "@/lib/api";
+import { useTranslation } from "@/i18n/useTranslation";
 import JSZip from "jszip";
+
+type NegotiatedTrack = Omit<AlbumNegotiationTrack, "session_id">;
+type MasteredTrack = Omit<AlbumProcessTrack, "session_id">;
+
+interface AlbumResult {
+  target_base_lufs_db: number;
+  lra_median_lu: number | null;
+  tracks: MasteredTrack[];
+}
 
 interface AlbumTrackState {
   file: File;
-  sessionId: string | null;
+  /** The track's handle: its asset id in the album's project, or a guest's demo session id. */
+  ref: string | null;
   uploadProgress: number;
   uploadStatus: "pending" | "uploading" | "completed" | "error";
   uploadError: string | null;
-  analysis: AlbumNegotiationTrack | null;
-  masteringResult: AlbumProcessTrack | null;
+  analysis: NegotiatedTrack | null;
+  masteringResult: MasteredTrack | null;
 }
 
-export default function AlbumMastering() {
+interface AlbumMasteringProps {
+  /** A signed-in user's album is one project (Bloque 3B S7); a guest's uses demo sessions. */
+  signedIn?: boolean;
+}
+
+export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps) {
+  const { t } = useTranslation();
   const [tracks, setTracks] = useState<AlbumTrackState[]>([]);
   const [albumTargetLufs, setAlbumTargetLufs] = useState<number | null>(null);
   const [preserveDynamics, setPreserveDynamics] = useState(true);
@@ -28,17 +52,76 @@ export default function AlbumMastering() {
   const [strictMode, setStrictMode] = useState(false);
 
   const [phase, setPhase] = useState<"idle" | "uploading" | "analyzing" | "processing" | "completed" | "error">("idle");
-  const [albumReport, setAlbumReport] = useState<AlbumProcessResponse | null>(null);
+  const [albumReport, setAlbumReport] = useState<AlbumResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [processingProgress, setProcessingProgress] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tracksRef = useRef<AlbumTrackState[]>([]);
+  /** The album's project, created on the first upload and shared by every track. */
+  const projectRef = useRef<Promise<string> | null>(null);
+
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+
+  const albumProject = useCallback((): Promise<string> => {
+    if (!projectRef.current) {
+      const pending = createProject(t("album.projectName", "Álbum")).then((p) => p.id);
+      // A failed creation must not poison the next attempt.
+      pending.catch(() => {
+        if (projectRef.current === pending) projectRef.current = null;
+      });
+      projectRef.current = pending;
+    }
+    return projectRef.current;
+  }, [t]);
+
+  const uploadTrack = useCallback(
+    async (file: File, onProgress: (pct: number) => void): Promise<string> => {
+      if (signedIn) {
+        const projectId = await albumProject();
+        const { assetId } = await addOriginalToProject(projectId, file, { onProgress });
+        return assetId;
+      }
+      const session = await uploadAudio(file, onProgress);
+      return session.session_id;
+    },
+    [signedIn, albumProject],
+  );
+
+  const analyzeAlbum = useCallback(
+    async (refs: string[]) => {
+      if (refs.length === 0) return;
+      try {
+        const response = signedIn
+          ? await negotiateProjectAlbum<NegotiatedTrack & { asset_id: string }>(await albumProject(), {
+              assetIds: refs,
+              targetLufsDb: albumTargetLufs ?? undefined,
+            })
+          : await negotiateAlbum({ session_ids: refs, target_lufs_db: albumTargetLufs ?? undefined });
+
+        setTracks(prev => prev.map((track, index) => ({
+          ...track,
+          analysis: response.tracks[index] ?? null,
+        })));
+
+        setAlbumTargetLufs(response.target_base_lufs_db);
+        setPhase("idle");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error al analizar el álbum");
+        setPhase("error");
+      }
+    },
+    [signedIn, albumProject, albumTargetLufs],
+  );
 
   const handleFiles = useCallback(async (files: FileList) => {
-    const newTracks: AlbumTrackState[] = Array.from(files).map((file, index) => ({
+    const prior = tracksRef.current;
+    const newTracks: AlbumTrackState[] = Array.from(files).map((file) => ({
       file,
-      sessionId: null,
+      ref: null,
       uploadProgress: 0,
       uploadStatus: "pending" as const,
       uploadError: null,
@@ -50,83 +133,42 @@ export default function AlbumMastering() {
     setPhase("uploading");
     setError(null);
 
-    // Upload all tracks in parallel
-    const uploadPromises = newTracks.map(async (track, index) => {
-      const trackIndex = tracks.length + index;
+    const patch = (trackIndex: number, change: Partial<AlbumTrackState>) =>
       setTracks(prev => {
         const updated = [...prev];
-        updated[trackIndex] = { ...updated[trackIndex], uploadStatus: "uploading" };
+        updated[trackIndex] = { ...updated[trackIndex], ...change };
         return updated;
       });
 
+    // Upload all tracks in parallel; each result is kept here, not read back from state.
+    const refs = await Promise.all(newTracks.map(async (track, index) => {
+      const trackIndex = prior.length + index;
+      patch(trackIndex, { uploadStatus: "uploading" });
       try {
-        const session = await uploadAudio(track.file, (pct) => {
-          setTracks(prev => {
-            const updated = [...prev];
-            updated[trackIndex] = { ...updated[trackIndex], uploadProgress: pct };
-            return updated;
-          });
-        });
-
-        setTracks(prev => {
-          const updated = [...prev];
-          updated[trackIndex] = { 
-            ...updated[trackIndex], 
-            sessionId: session.session_id, 
-            uploadStatus: "completed",
-            uploadProgress: 100,
-          };
-          return updated;
-        });
+        const ref = await uploadTrack(track.file, (pct) => patch(trackIndex, { uploadProgress: pct }));
+        patch(trackIndex, { ref, uploadStatus: "completed", uploadProgress: 100 });
+        return ref;
       } catch (err) {
-        setTracks(prev => {
-          const updated = [...prev];
-          updated[trackIndex] = { 
-            ...updated[trackIndex], 
-            uploadStatus: "error",
-            uploadError: err instanceof Error ? err.message : "Error al subir",
-          };
-          return updated;
+        patch(trackIndex, {
+          uploadStatus: "error",
+          uploadError: err instanceof Error ? err.message : "Error al subir",
         });
+        return null;
       }
-    });
+    }));
 
-    await Promise.all(uploadPromises);
-
-    // Check if all uploads succeeded
-    const allCompleted = newTracks.every(t => t.uploadStatus === "completed");
-    if (allCompleted) {
+    if (refs.every((ref): ref is string => ref !== null)) {
       setPhase("analyzing");
-      await analyzeAlbum();
-    }
-  }, [tracks.length]);
-
-  const analyzeAlbum = async () => {
-    const sessionIds = tracks.map(t => t.sessionId).filter((s): s is string => s !== null);
-    if (sessionIds.length === 0) return;
-
-    try {
-      const response = await negotiateAlbum({
-        session_ids: sessionIds,
-        target_lufs_db: albumTargetLufs ?? undefined,
-      });
-
-      setTracks(prev => prev.map((track, index) => ({
-        ...track,
-        analysis: response.tracks[index] ?? null,
-      })));
-
-      setAlbumTargetLufs(response.target_base_lufs_db);
+      const all = [...prior.map(t => t.ref), ...refs].filter((r): r is string => r !== null);
+      await analyzeAlbum(all);
+    } else {
       setPhase("idle");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Error al analizar el álbum");
-      setPhase("error");
     }
-  };
+  }, [uploadTrack, analyzeAlbum]);
 
   const processAlbumMaster = async () => {
-    const sessionIds = tracks.map(t => t.sessionId).filter((s): s is string => s !== null);
-    if (sessionIds.length === 0) return;
+    const refs = tracks.map(t => t.ref).filter((s): s is string => s !== null);
+    if (refs.length === 0) return;
 
     abortControllerRef.current = new AbortController();
     setPhase("processing");
@@ -134,21 +176,24 @@ export default function AlbumMastering() {
     setError(null);
 
     try {
-      const response = await processAlbum({
-        session_ids: sessionIds,
-        platform_target: platformTarget,
-        target_lufs_db: albumTargetLufs ?? undefined,
-        preserve_relative_dynamics: preserveDynamics,
-        max_gain_adjustment_db: maxGainAdjustment,
-        processing_mode: processingMode,
-        output_sr: outputSr,
-        output_bit_depth: outputBitDepth,
-        strict_mode: strictMode,
-      });
+      // The project route takes only the album's tracks and target.
+      const response: AlbumResult = signedIn
+        ? await processProjectAlbum<MasteredTrack & { asset_id: string }>(await albumProject(), {
+            assetIds: refs,
+            targetLufsDb: albumTargetLufs ?? undefined,
+          })
+        : await processAlbum({
+            session_ids: refs,
+            platform_target: platformTarget,
+            target_lufs_db: albumTargetLufs ?? undefined,
+            preserve_relative_dynamics: preserveDynamics,
+            max_gain_adjustment_db: maxGainAdjustment,
+            processing_mode: processingMode,
+            output_sr: outputSr,
+            output_bit_depth: outputBitDepth,
+            strict_mode: strictMode,
+          });
 
-      // The backend returns AlbumProcessResponse with target_base_lufs_db, not album_id
-      // For download, we need to construct the album_id or use a different approach
-      // Since the backend process endpoint doesn't return album_id, we'll need to adjust
       setAlbumReport(response);
       setTracks(prev => prev.map((track, index) => ({
         ...track,
@@ -163,29 +208,33 @@ export default function AlbumMastering() {
     }
   };
 
+  const downloadTrack = async (ref: string): Promise<Blob> =>
+    signedIn
+      ? downloadProjectAlbumTrack(await albumProject(), ref, "wav")
+      : downloadMastered(ref, "wav");
+
   const handleDownload = async () => {
     if (!albumReport) return;
     try {
       const zip = new JSZip();
-      
+
       for (let i = 0; i < albumReport.tracks.length; i++) {
-        const track = albumReport.tracks[i];
-        const sessionTrack = tracks[i];
-        
-        if (!sessionTrack?.sessionId) continue;
-        
+        const albumTrack = tracks[i];
+
+        if (!albumTrack?.ref) continue;
+
         try {
-          const blob = await downloadMastered(sessionTrack.sessionId, "wav");
-          const filename = sessionTrack.file.name.replace(/\.[^/.]+$/, "") + "_mastered.wav";
+          const blob = await downloadTrack(albumTrack.ref);
+          const filename = albumTrack.file.name.replace(/\.[^/.]+$/, "") + "_mastered.wav";
           zip.file(filename, blob);
         } catch (trackErr) {
           console.warn(`Failed to download track ${i}:`, trackErr);
         }
       }
-      
+
       // Add album report JSON
       zip.file("album_report.json", JSON.stringify(albumReport, null, 2));
-      
+
       const zipBlob = await zip.generateAsync({ type: "blob" });
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement("a");
@@ -203,6 +252,8 @@ export default function AlbumMastering() {
   };
 
   const clearAll = () => {
+    // The next album is a new project.
+    projectRef.current = null;
     setTracks([]);
     setAlbumReport(null);
     setAlbumTargetLufs(null);
@@ -503,7 +554,7 @@ export default function AlbumMastering() {
       {/* Analyze Button */}
       {allUploaded && phase !== "analyzing" && phase !== "processing" && (
         <button
-          onClick={analyzeAlbum}
+          onClick={() => void analyzeAlbum(tracks.map(t => t.ref).filter((r): r is string => r !== null))}
           className="w-full sm:w-auto px-6 py-3 bg-[var(--accent-primary)] text-[var(--bg-primary)] font-semibold rounded-lg hover:brightness-110 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
         >
           <Loader2 size={18} className="animate-spin" />

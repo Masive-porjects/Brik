@@ -127,6 +127,7 @@ def test_rechoose_same_preset_updates_same_row(db: _FakeClient, r2: FakeS3) -> N
     session = _seed(db)
     _render(r2, session, "fuego", data=b"first")
     first = _choose("fuego")
+    first_key = _masters(db)[0]["r2_key"]
     # The user tweaks the preset: a new render replaces the session entry.
     _render(r2, session, "fuego", data=b"second")
     second = _choose("fuego")
@@ -136,8 +137,10 @@ def test_rechoose_same_preset_updates_same_row(db: _FakeClient, r2: FakeS3) -> N
     [row] = _masters(db)
     assert r2.objects[row["r2_key"]] == b"second"
     # Each choice lands on a new object: the first master's bytes are never overwritten.
-    assert second.json()["r2_key"] == row["r2_key"] != first.json()["r2_key"]
-    assert r2.objects[first.json()["r2_key"]] == b"first"
+    assert row["r2_key"] != first_key
+    assert r2.objects[first_key] == b"first"
+    # The key stays on the server (Bloque 3B S7).
+    assert "r2_key" not in first.json() and "r2_key" not in second.json()
 
 
 def test_stale_rechoose_keeps_the_previous_master_bytes_and_key(
@@ -147,7 +150,7 @@ def test_stale_rechoose_keeps_the_previous_master_bytes_and_key(
     _render(r2, session, "fuego", data=b"B1")
     first = _choose("fuego")
     assert first.status_code == 200, first.text
-    k1 = first.json()["r2_key"]
+    k1 = _masters(db)[0]["r2_key"]
     _render(r2, session, "fuego", data=b"B2")
     real_copy = r2.copy_object
 

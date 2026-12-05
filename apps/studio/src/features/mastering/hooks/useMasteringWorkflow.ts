@@ -31,7 +31,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import {
   extractAudioMetadata,
-  parseR2Key,
+  R2_PATH_PREFIX,
   type Track,
   type MasterRecord,
 } from "@/features/tracks";
@@ -827,21 +827,21 @@ export function useMasteringWorkflow(
   /** A library track opens its project; an older track (before projects) is listen-only. */
   const handleLoadTrackProject = useCallback(
     async (track: Track) => {
-      const ids = parseR2Key(track.storage_path);
-      if (!ids) {
-        const msg = t(
-          "library.legacyReadOnly",
-          "Esta canción es anterior a los proyectos: puedes escucharla y descargarla, pero no editarla.",
-        );
-        setError(msg);
-        setErrorModal({ title: t("common.error", "Error"), message: msg });
-        return;
-      }
-      currentTrackIdRef.current = track.id;
-      setCurrentTrack(track);
-      await handleOpenProject(ids.projectId, ids.assetId);
+      // A track never opens by its storage key (Bloque 3B S7): an R2 original
+      // already is a project in the list, anything older is read-only.
+      const msg = track.storage_path?.startsWith(R2_PATH_PREFIX)
+        ? t(
+            "library.legacyInProjects",
+            "Esta canción ya está en tus proyectos: ábrela desde la lista de proyectos.",
+          )
+        : t(
+            "library.legacyReadOnly",
+            "Esta canción es anterior a los proyectos: puedes escucharla y descargarla, pero no editarla.",
+          );
+      setError(msg);
+      setErrorModal({ title: t("common.error", "Error"), message: msg });
     },
-    [handleOpenProject, t],
+    [t],
   );
 
   /* ── Over-master confirmations ─────────────────────── */

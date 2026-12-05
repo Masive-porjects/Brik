@@ -15,6 +15,10 @@ import {
   saveProjectMasterIntent,
   processProject,
   uploadOriginalToProject,
+  addOriginalToProject,
+  negotiateProjectAlbum,
+  processProjectAlbum,
+  downloadProjectAlbumTrack,
 } from '@/adapters/api/projects';
 
 const { mockGetSession, mockRefreshSession, mockSignOut } = vi.hoisted(() => ({
@@ -84,6 +88,41 @@ describe('projects adapter', () => {
     expect(confirm).toMatchObject({ size_bytes: 3, duration_seconds: 12.5, sample_rate: 44100, channels: 2, format: 'wav' });
     expect(confirm.media_hash).toMatch(/^[0-9a-f]{64}$/);
     for (const i of [0, 1, 3]) expect(authOf(i)).toBe('Bearer tok-owner');
+  });
+
+  it('adds an original to an existing project without creating one', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ asset_id: 'a-2', project_id: PID, put_url: PUT_URL, content_type: 'audio/wav', expires_in: 900 }, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(json({ id: 'a-2', project_id: PID, user_id: 'u', kind: 'original' }));
+
+    const out = await addOriginalToProject(PID, wav([1, 2], 'pista2.wav'));
+
+    expect(out).toEqual({ projectId: PID, assetId: 'a-2' });
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/assets/presign`);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('masters an album by asset ids and downloads each track by asset', async () => {
+    const tracks = [{ asset_id: 'a-1' }, { asset_id: 'a-2' }];
+    fetchMock
+      .mockResolvedValueOnce(json({ target_base_lufs_db: -14, lra_median_lu: 6, tracks }))
+      .mockResolvedValueOnce(json({ target_base_lufs_db: -14, lra_median_lu: 6, tracks }))
+      .mockResolvedValueOnce(new Response('RIFF', { status: 200 }));
+
+    const negotiated = await negotiateProjectAlbum(PID, { assetIds: ['a-1', 'a-2'], targetLufsDb: -12 });
+    await processProjectAlbum(PID, { assetIds: ['a-1', 'a-2'] });
+    const blob = await downloadProjectAlbumTrack(PID, 'a-2', 'wav');
+
+    expect(negotiated.tracks.map((t) => t.asset_id)).toEqual(['a-1', 'a-2']);
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/album/negotiate`);
+    expect(JSON.parse(String(initOf(0).body))).toEqual({ asset_ids: ['a-1', 'a-2'], target_lufs_db: -12 });
+    expect(urlOf(1)).toBe(`${API}/projects/${PID}/album/process`);
+    expect(JSON.parse(String(initOf(1).body))).toEqual({ asset_ids: ['a-1', 'a-2'] });
+    expect(urlOf(2)).toBe(`${API}/projects/${PID}/album/download/a-2/wav`);
+    expect(blob.size).toBe(4);
+    for (const i of [0, 1, 2]) expect(authOf(i)).toBe('Bearer tok-owner');
+    expect(allUrls()).not.toMatch(/session/);
   });
 
   it('a failed PUT stops before confirming', async () => {
