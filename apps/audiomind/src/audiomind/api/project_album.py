@@ -16,9 +16,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from audiomind.api import batch
+from audiomind.api import batch, mastering
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.project_sessions import _owned_original, resolve_project_session
@@ -113,3 +114,18 @@ async def process_project_album(
         ctx=ctx,
     )
     return _by_asset(result, by_session)
+
+
+@router.get("/{project_id}/album/download/{asset_id}/{fmt}")
+async def download_project_album_track(
+    project_id: str,
+    asset_id: str,
+    fmt: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    _: object = Depends(require_license),
+) -> FileResponse:
+    """One mastered track of the album, by its asset id (Bloque 3B S7)."""
+    client = _client_for(ctx)
+    _owned_original(client, ctx, project_id, asset_id)
+    session = await resolve_project_session(client, ctx, project_id, asset_id)
+    return await mastering.download_audio(session.session_id, session, fmt, preset_id=None, _=None)

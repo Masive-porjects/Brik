@@ -152,3 +152,19 @@ def test_foreign_project_is_404(db: _FakeClient, r2: _R2) -> None:  # noqa: F811
     resp = client.post(f"{BASE}/negotiate", headers=_auth("tok_b"), json={"asset_ids": [ASSET]})
 
     assert resp.status_code == 404, resp.text
+
+
+def test_download_a_track_of_the_album_by_asset(db: _FakeClient, r2: _R2) -> None:  # noqa: F811
+    """Bloque 3B S7: each mastered track downloads by its asset id, owner only."""
+    _seed(db)
+    _second_track(db)
+    before = client.get(f"{BASE}/download/{ASSET_2}/wav", headers=_auth("tok_a"))
+    client.post(f"{BASE}/process", headers=_auth("tok_a"), json={"asset_ids": [ASSET, ASSET_2]})
+
+    track = client.get(f"{BASE}/download/{ASSET_2}/wav", headers=_auth("tok_a"))
+    foreign = client.get(f"{BASE}/download/{ASSET_2}/wav", headers=_auth("tok_b"))
+
+    assert before.status_code in (404, 409), before.text
+    assert track.status_code == 200, track.text
+    assert track.content == b"RIFF-album"
+    assert foreign.status_code == 404
