@@ -501,7 +501,6 @@ describe('getMixJobState', () => {
     const state = await getMixJobState('mix_abc123');
     expect(state.status).toBe('completed');
     expect(state.result?.download_url).toBe('https://r2.example/final.wav?sig=1');
-    expect(state.result?.r2_key).toBe(`mixes/${SID}/final.wav`);
   });
 
   it('codifica el job_id', async () => {

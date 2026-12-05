@@ -979,9 +979,8 @@ export interface MixJobState {
   progress: number;
   stage: string | null;
   session_id: string | null;
-  /** Present once completed: R2 key, presigned download URL and analysis. */
+  /** Present once completed: presigned download URL and analysis. */
   result?: {
-    r2_key?: string;
     download_url?: string;
     content_type?: string;
     analysis?: MixResult | null;
@@ -1152,7 +1151,6 @@ export interface AgentNarrativeItem {
  *  and `local_path` points at the backend filesystem, which does not survive a
  *  redeploy. Render the note, do not hide it. */
 export interface AgentAudioAsset {
-  r2_key: string | null;
   url: string | null;
   local_path: string | null;
   durable: boolean;
@@ -1236,7 +1234,6 @@ export interface AgentChangeReport {
  *  of hiding it. */
 export interface AgentChangeReportBlock {
   report: AgentChangeReport;
-  r2_key: string | null;
   url: string | null;
   durable: boolean;
   note: string | null;

@@ -91,7 +91,6 @@ const { mockUseAuth } = vi.hoisted(() => ({ mockUseAuth: vi.fn() }));
 
 import { processAudio, uploadAudio } from "@/lib/api";
 import * as projects from "@/adapters/api/projects";
-import * as tracks from "@/features/tracks";
 import { idbSetSession } from "@/lib/idbStore";
 import { useMasteringWorkflow } from "./useMasteringWorkflow";
 
@@ -159,7 +158,6 @@ describe("signed-in user: the workflow works on a project", () => {
     expect(result.current.session?.session_id).toBe("");
     expect(result.current.session?.analysis).toEqual(ANALYSIS);
     expect(uploadAudio).not.toHaveBeenCalled();
-    expect(tracks.createTrackRecord).not.toHaveBeenCalled();
   });
 
   it("P2: mastering and presets go through the project routes", async () => {
@@ -301,8 +299,6 @@ describe("signed-in user: the workflow works on a project", () => {
 
     expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
     expect(projects.downloadProjectMaster).toHaveBeenCalledWith(PID, "wav", "fuego");
-    expect(tracks.createMasterRecord).not.toHaveBeenCalled();
-    expect(tracks.uploadMasterAudio).not.toHaveBeenCalled();
   });
 });
 

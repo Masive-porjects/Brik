@@ -53,6 +53,16 @@ def _walk_keys(node: Any) -> Iterator[str]:
             yield from _walk_keys(item)
 
 
+def _walk_items(node: Any) -> Iterator[tuple[str | None, Any]]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key, value
+            yield from _walk_items(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_items(item)
+
+
 @pytest.mark.parametrize("route", SUBMIT_ROUTES)
 def test_submit_stamps_the_project_and_names_no_session(
     route: str, db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
@@ -189,3 +199,34 @@ def test_agent_result_names_no_session_and_no_local_path(
     assert "local_path" not in resp.text and "stems_dir" not in resp.text
     assert resp.json()["result"]["diagnosis"] == "ok"
     assert resp.json()["result"]["audio"]["master"]["url"] == f"https://r2.test/{sid}/master.wav"
+
+
+def test_project_job_names_no_storage_key(
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+) -> None:
+    """Bloque 3B F8: a project job's result carries no storage key, at any depth."""
+    session = _open(db, r2)
+    key = f"scope/projects/{PROJECT}/mix/m-1.wav"
+    record = _jobs.create(
+        "agent",
+        session_id=session.session_id,
+        meta={"user_id": session.owner_id, "project_id": PROJECT},
+    )
+    _jobs.update(
+        record.job_id,
+        status=JobStatus.COMPLETED,
+        result={
+            "r2_key": key,
+            "audio": {"mix": {"r2_key": key, "url": "https://r2.test/signed-mix"}},
+            "change_report": {"r2_key": key, "url": None},
+            "master_r2_key": key,
+        },
+    )
+
+    resp = client.get(f"{BASE}/jobs/{record.job_id}", headers=_auth("tok_a"))
+
+    assert resp.status_code == 200, resp.text
+    assert "r2_key" not in resp.text
+    # The key is never a field of its own; a signed URL carries it in its path.
+    assert key not in [v for _k, v in _walk_items(resp.json())]
+    assert resp.json()["result"]["audio"]["mix"]["url"].startswith("https://")

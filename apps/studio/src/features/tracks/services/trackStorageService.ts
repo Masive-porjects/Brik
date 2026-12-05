@@ -2,13 +2,8 @@ import { createClient } from "@/lib/supabase/client";
 import type { PaginationParams, PaginatedResult } from "@/shared/types/pagination";
 import type {
   Track,
-  CreateTrackInput,
   AudioMetadata,
-  MasterRecord,
-  CreateMasterInput,
-  StoredMasteringParams,
   TrackFilterStatus,
-  TrackEventType,
 } from "../types";
 
 /**
@@ -89,54 +84,6 @@ export async function extractAudioMetadata(file: File): Promise<AudioMetadata> {
 
 /** Prefijo con el que `tracks.storage_path` marca un original guardado en R2. */
 export const R2_PATH_PREFIX = "r2:";
-
-/**
- * Creates a track record in the public.tracks table with complete audio metadata.
- */
-export async function createTrackRecord(
-  userId: string,
-  input: CreateTrackInput
-): Promise<Track> {
-  const supabase = createClient();
-  const row = {
-    id: input.id,
-    user_id: userId,
-    title: input.title,
-    original_filename: input.original_filename,
-    storage_path: input.storage_path,
-    file_size_bytes: input.file_size_bytes,
-    duration_seconds: input.duration_seconds ?? null,
-    sample_rate: input.sample_rate ?? null,
-    channels: input.channels ?? null,
-    format: input.format ?? null,
-    status: input.status ?? "uploaded",
-    draft_parameters: input.draft_parameters ?? null,
-    active_preset: input.active_preset ?? null,
-  };
-
-  // Idempotent upsert on the client-generated id: a retried upload (network
-  // hiccup, refresh mid-upload) must not fail on the unique constraint.
-  const upsert = () =>
-    supabase
-      .from("tracks")
-      .upsert(row, { onConflict: "id" })
-      .select()
-      .single();
-
-  let { data, error } = await upsert();
-
-  if (error) {
-    // One retry absorbs transient network/PostgREST failures.
-    await new Promise((r) => setTimeout(r, 600));
-    ({ data, error } = await upsert());
-  }
-
-  if (error) {
-    throw new Error(`Error saving track record: ${error.message}`);
-  }
-
-  return data as Track;
-}
 
 /**
  * Fetches user tracks with standardized server-side pagination, search and status filtering.
@@ -258,53 +205,6 @@ export async function deleteTrack(
 }
 
 /**
- * Updates a track's processing status.
- */
-export async function updateTrackStatus(
-  trackId: string,
-  status: Track["status"]
-): Promise<void> {
-  const supabase = createClient();
-  const { error } = await supabase
-    .from("tracks")
-    .update({ status, updated_at: new Date().toISOString() })
-    .eq("id", trackId);
-
-  if (error) {
-    console.error("Error updating track status:", error);
-  }
-}
-
-/**
- * Saves non-destructive draft parameters and active preset in real time.
- */
-export async function saveTrackDraft(
-  trackId: string,
-  draftParameters: StoredMasteringParams,
-  activePreset: string | null = null,
-  draftName?: string | null
-): Promise<void> {
-  const supabase = createClient();
-  const updatePayload: Record<string, unknown> = {
-    draft_parameters: draftParameters,
-    active_preset: activePreset,
-    updated_at: new Date().toISOString(),
-  };
-  if (draftName !== undefined) {
-    updatePayload.draft_name = draftName;
-  }
-  const { error } = await supabase
-    .from("tracks")
-    .update(updatePayload)
-    .eq("id", trackId);
-
-  if (error) {
-    console.error("Error saving draft parameters:", error);
-    throw new Error(`Error saving draft: ${error.message}`);
-  }
-}
-
-/**
  * Renames an existing track draft.
  */
 export async function renameTrackDraft(
@@ -324,130 +224,6 @@ export async function renameTrackDraft(
     console.error("Error renaming draft:", error);
     throw new Error(`Error renaming draft: ${error.message}`);
   }
-}
-
-/**
- * Clears draft parameters when a master is finalized or reset.
- */
-export async function clearTrackDraft(
-  trackId: string,
-  markCompleted = true
-): Promise<void> {
-  const supabase = createClient();
-  const updateData: Record<string, unknown> = {
-    draft_parameters: null,
-    active_preset: null,
-    updated_at: new Date().toISOString(),
-  };
-  if (markCompleted) {
-    updateData.status = "completed";
-  }
-  const { error } = await supabase
-    .from("tracks")
-    .update(updateData)
-    .eq("id", trackId);
-
-  if (error) {
-    console.error("Error clearing track draft:", error);
-    throw new Error(`Error clearing draft: ${error.message}`);
-  }
-}
-
-/**
- * Uploads a consolidated master render to Supabase Storage.
- * Attempts upload to the audio-masters bucket first.
- * If that fails (e.g. missing RLS policy or unconfigured bucket), seamlessly
- * falls back to audio-originals under the user's isolated folder where RLS is already verified.
- */
-export async function uploadMasterAudio(
-  userId: string,
-  trackId: string,
-  fileOrBlob: Blob | File,
-  format = "wav"
-): Promise<{ storagePath: string }> {
-  const supabase = createClient();
-  const now = new Date();
-  const currentYear = now.getFullYear().toString();
-  const currentMonth = (now.getMonth() + 1).toString().padStart(2, "0"); // 1-12 -> 01-12
-  // Ruta estructurada: ${userId}/${currentYear}/${currentMonth}/${trackId}/${fileName}
-  const storagePath = `${userId}/${currentYear}/${currentMonth}/${trackId}/master_${Date.now()}.${format}`;
-
-  // 1. Primary: Try dedicated audio-masters bucket
-  try {
-    const { data, error } = await supabase.storage
-      .from("audio-masters")
-      .upload(storagePath, fileOrBlob, {
-        cacheControl: "3600",
-        upsert: true,
-        contentType: format === "mp3" ? "audio/mpeg" : `audio/${format}`,
-      });
-
-    if (!error && data?.path) {
-      return { storagePath: data.path };
-    }
-
-    console.warn(
-      "[Storage Notice] audio-masters upload failed, attempting fallback to audio-originals:",
-      error?.message
-    );
-  } catch (err) {
-    console.warn("[Storage Notice] audio-masters bucket unavailable, fallback to audio-originals:", err);
-  }
-
-  // 2. Resilient Fallback: audio-originals under user folder to bypass missing audio-masters RLS
-  // Usamos la misma estructura de ruta coherente
-  const fallbackPath = `${userId}/masters/${trackId}_master_${Date.now()}.${format}`;
-  const { data: fallbackData, error: fallbackError } = await supabase.storage
-    .from("audio-originals")
-    .upload(fallbackPath, fileOrBlob, {
-      cacheControl: "3600",
-      upsert: true,
-      contentType: format === "mp3" ? "audio/mpeg" : `audio/${format}`,
-    });
-
-  if (fallbackError) {
-    throw new Error(`Error uploading master to Supabase Storage: ${fallbackError.message}`);
-  }
-
-  // Store with prefix so getMasterSignedUrl knows which bucket to read
-  return { storagePath: `audio-originals:${fallbackData.path}` };
-}
-
-/**
- * Creates an auditable master record in public.masters.
- */
-export async function createMasterRecord(
-  userId: string,
-  input: CreateMasterInput
-): Promise<MasterRecord> {
-  const supabase = createClient();
-  const insertPayload: Record<string, unknown> = {
-    id: input.id,
-    track_id: input.track_id,
-    user_id: userId,
-    storage_path: input.storage_path,
-    format: input.format,
-    file_size_bytes: input.file_size_bytes,
-    integrated_lufs: input.integrated_lufs ?? null,
-    true_peak_db: input.true_peak_db ?? null,
-    parameters_applied: input.parameters_applied ?? {},
-    preset_name: input.preset_name ?? null,
-  };
-  if (input.name) {
-    insertPayload.name = input.name;
-  }
-
-  const { data, error } = await supabase
-    .from("masters")
-    .insert(insertPayload)
-    .select()
-    .single();
-
-  if (error) {
-    throw new Error(`Error creating master record: ${error.message}`);
-  }
-
-  return data as MasterRecord;
 }
 
 /**
@@ -543,41 +319,4 @@ export async function getUserTracksCount(userId: string): Promise<number> {
     return 0;
   }
 }
-
-/**
- * Records an auditable event in the track lifecycle (uploaded, analyzed, draft_saved, etc.)
- * Runs asynchronously and best-effort without blocking the user interface.
- */
-export async function logTrackEvent(
-  userId: string,
-  trackId: string,
-  eventType: TrackEventType,
-  details: unknown = {}
-): Promise<void> {
-  try {
-    const supabase = createClient();
-    // Plain insert. The previous `.upsert(...).onConflict(...)` chain called a
-    // method postgrest-js does not have (`onConflict` is an upsert option), so
-    // every call threw and no audit event was ever stored. An upsert would also
-    // need a unique constraint on (track_id, event_type, user_id), which no
-    // migration in this repository declares.
-    const { error } = await supabase.from("track_events").insert({
-      track_id: trackId,
-      user_id: userId,
-      event_type: eventType,
-      details,
-    });
-
-    // supabase-js resolves with `{ error }` instead of throwing: report it, with
-    // the PostgREST code. A duplicate (23505) is harmless for an audit trail.
-    if (error && error.code !== "23505") {
-      console.warn(
-        `[Audit Notice] Could not log event '${eventType}' for track ${trackId}: [${error.code}] ${error.message}`,
-      );
-    }
-  } catch (err) {
-    console.warn(`[Audit Notice] Could not log event '${eventType}':`, err);
-  }
-}
-
 

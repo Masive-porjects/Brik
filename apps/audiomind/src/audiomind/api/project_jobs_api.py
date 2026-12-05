@@ -53,7 +53,14 @@ class ProjectChatRequest(BaseModel):
     history: list[dict[str, Any]] | None = None
 
 
-_PRIVATE_KEYS = ("session_id", "stems_dir", "file_path", "local_path")
+_PRIVATE_KEYS = ("session_id", "stems_dir", "file_path", "local_path", "r2_key")
+
+
+def _is_private_key(key: object) -> bool:
+    """A session id, a disk path or a storage key (Bloque 3B F8): never shown by project."""
+    return isinstance(key, str) and (
+        key in _PRIVATE_KEYS or key.endswith("_path") or key.endswith("_r2_key")
+    )
 
 
 def _without_session(node: Any, session_id: str | None) -> Any:
@@ -61,7 +68,7 @@ def _without_session(node: Any, session_id: str | None) -> Any:
 
     A job runs on the project's session, so its result can name the session
     and the files on the container disk (an agent's tool log carries stem
-    paths). By project the client gets neither: entries named like the
+    paths). By project the client gets neither, nor a storage key: entries named like the
     session id or a path are dropped, and so is any text naming the session
     (a disk path). A signed ``http(s)`` URL stays: its object key carries the
     session id, as every signed medium of the project does.
@@ -70,8 +77,7 @@ def _without_session(node: Any, session_id: str | None) -> Any:
         return {
             k: _without_session(v, session_id)
             for k, v in node.items()
-            if not (isinstance(k, str) and (k in _PRIVATE_KEYS or k.endswith("_path")))
-            and not _names_session(v, session_id)
+            if not _is_private_key(k) and not _names_session(v, session_id)
         }
     if isinstance(node, list):
         return [
