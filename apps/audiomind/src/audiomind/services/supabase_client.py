@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 import httpx
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
 
 from audiomind.config import settings
 
@@ -35,22 +35,32 @@ def get_supabase_client(token: str | None = None) -> Client | None:
     if not url:
         return None
 
-    # Determine key to use
-    key = (
-        token
-        or settings.supabase_service_role_key.strip()
-        or settings.supabase_anon_key.strip()
-    )
-    if not key:
-        return None
+    service_key = settings.supabase_service_role_key.strip()
+    anon_key = settings.supabase_anon_key.strip()
 
-    # If asking for a specific token or if service_role is not cached, create new
     if token:
+        # The gateway's ``apikey`` must be a project key: projects on the
+        # asymmetric signing keys (ES256 user tokens, Supabase develop since
+        # 2026-12-04) reject a user token there with "Invalid API key". The
+        # user token goes in ``Authorization`` only, which is what PostgREST
+        # and Storage read to apply RLS as the user. Anon first: the least
+        # privileged key that the gateway accepts.
+        project_key = anon_key or service_key
+        if not project_key:
+            return None
         try:
-            return create_client(url, key)
+            return create_client(
+                url,
+                project_key,
+                options=ClientOptions(headers={"Authorization": f"Bearer {token}"}),
+            )
         except Exception as e:
             logger.warning("Failed to initialize token-specific Supabase client: %s", e)
             return None
+
+    key = service_key or anon_key
+    if not key:
+        return None
 
     if _default_client is None:
         try:

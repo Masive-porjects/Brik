@@ -11,6 +11,8 @@ export interface Env {
   // Supabase (service role: the DSP worker writes sessions/jobs server-side).
   AUDIOMIND_SUPABASE_URL?: string;
   AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY?: string;
+  // Project apikey of per-user clients; the user token rides in Authorization.
+  AUDIOMIND_SUPABASE_ANON_KEY?: string;
 
   // Cloudflare R2 (mastered/mixed audio destination).
   AUDIOMIND_R2_ENDPOINT?: string;

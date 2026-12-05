@@ -11,6 +11,9 @@ const FORWARDED_ENV_KEYS = [
   // Secrets (wrangler secret bulk).
   "AUDIOMIND_SUPABASE_URL",
   "AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY",
+  // Gateway apikey of per-user clients (services/supabase_client.py): the
+  // least privileged project key; the service role is only the fallback.
+  "AUDIOMIND_SUPABASE_ANON_KEY",
   "AUDIOMIND_R2_ENDPOINT",
   "AUDIOMIND_R2_ACCESS_KEY_ID",
   "AUDIOMIND_R2_SECRET_ACCESS_KEY",
