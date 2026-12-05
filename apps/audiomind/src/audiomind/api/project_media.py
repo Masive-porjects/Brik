@@ -11,7 +11,7 @@
   master is a durable asset; every other preset render stays cache. Each
   choice copies the session's render server-side to a NEW object
   ``{scope}/projects/{pid}/master/{source}/{preset_id}/{choice_id}.wav``, then
-  ONE ``audio_assets`` row per (preset, source) is upserted by the service role
+  ONE ``audio_assets`` row per (original, preset, source) is upserted by the service role
   to point at it. The bytes a row points at are never overwritten.
 
 Ownership is the project row read with the caller's token
@@ -252,8 +252,10 @@ async def choose_master(
 ) -> AssetOut:
     """Keep the session's render of ``preset_id`` from ``source`` as a durable master.
 
-    Re-choosing the same (preset, source) keeps the same row and points it at
-    a new object; another preset or source is another row. A render fenced off
+    Re-choosing the same (original, preset, source) keeps the same row and
+    points it at a new object; another original, preset or source is another
+    row, so a project with several originals (an album, an attached beat)
+    never overwrites one original's chosen master with another's. A render fenced off
     (reset, deleted session) or replaced while it was being copied registers
     nothing (409 ``stale_render``): the row keeps its previous key and bytes,
     and the fresh copy is left unreferenced for retention.
@@ -270,7 +272,10 @@ async def choose_master(
     token = session_fencing.snapshot(session)
 
     asset_id = str(
-        uuid.uuid5(_MASTER_ASSET_NAMESPACE, f"{project_id}:{body.preset_id}:{body.source}")
+        uuid.uuid5(
+            _MASTER_ASSET_NAMESPACE,
+            f"{project_id}:{session.project_asset_id}:{body.preset_id}:{body.source}",
+        )
     )
     try:
         dest_key = object_keys.project_master_key(

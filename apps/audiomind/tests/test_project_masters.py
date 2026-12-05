@@ -3,7 +3,7 @@
 ``POST /projects/{id}/masters {preset_id, source}`` copies the open session's
 render of that preset (a cache object) to the project layout
 ``{scope}/projects/{pid}/master/{source}/{preset_id}/{aid}.wav`` and upserts ONE
-``audio_assets`` row per (preset, source), written by the service role only.
+``audio_assets`` row per (original, preset, source), written by the service role only.
 A render fenced off or replaced during the copy registers nothing.
 """
 
@@ -287,3 +287,49 @@ def test_bad_preset_id_is_422(db: _FakeClient, r2: FakeS3) -> None:
 
     assert _choose("../fuego").status_code == 422
     assert _choose("fuego", source="both").status_code == 422
+
+
+def test_a_second_original_never_overwrites_the_first_originals_master(
+    db: _FakeClient, r2: FakeS3
+) -> None:
+    """Review #5 HIGH: an album (or a project with an attached beat) has several
+    originals; choosing the same preset on another original is another master."""
+    first = _seed(db)
+    _render(r2, first, "fuego", data=b"song-master")
+    assert _choose("fuego").status_code == 200
+    [song_row] = _masters(db)
+    song_key = song_row["r2_key"]
+
+    beat_asset = "33333333-3333-4333-8333-333333333333"
+    beat_key = object_keys.project_asset_key("user-a", PROJECT, "original", f"{beat_asset}.wav")
+    db.tables["audio_assets"].append(
+        {
+            "id": beat_asset,
+            "project_id": PROJECT,
+            "user_id": "user-a",
+            "kind": "original",
+            "r2_key": beat_key,
+            "media_hash": "b" * 64,
+        }
+    )
+    second = SessionData(
+        session_id=str(uuid.uuid4()),
+        owner_id="user-a",
+        is_demo=False,
+        status=ProcessingStatus.COMPLETED,
+        original_filename="beat.wav",
+        original_r2_key=beat_key,
+        project_id=PROJECT,
+        project_asset_id=beat_asset,
+    )
+    upload_mod.sessions[second.session_id] = second
+    _render(r2, second, "fuego", data=b"beat-master")
+
+    resp = _choose("fuego")
+
+    assert resp.status_code == 200, resp.text
+    masters = _masters(db)
+    assert len(masters) == 2
+    kept = next(r for r in masters if r["id"] == song_row["id"])
+    assert kept["r2_key"] == song_key
+    assert r2.objects[song_key] == b"song-master"
