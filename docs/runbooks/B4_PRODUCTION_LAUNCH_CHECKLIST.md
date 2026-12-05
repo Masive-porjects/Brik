@@ -37,9 +37,43 @@
 - [ ] Variables de Production apuntan a Supabase de producción y al Worker de producción.
 - [ ] La ruta `app/api/tracks/[id]/download` (service role sin auth, sin uso) está eliminada o protegida (backlog
       B3A U7). Eliminada en `integration/r1-22` (Bloque 3B S1).
-- [ ] Quitar `SUPABASE_SERVICE_ROLE_KEY` de Vercel Production: en `main` (`1e94777`) su único lector es esa ruta, y sin
-      la variable cae a la clave anon (404 por RLS). Se puede quitar ya, antes del deploy de esta rama
-      (`docs/recovery/bloque3b-seguridad.md` §S1).
+- [ ] **Decisión del owner (Bloque 4A, 2026-12-05): quitar `SUPABASE_SERVICE_ROLE_KEY` de Vercel Production.** En
+      `main` (`1e94777`) su único lector es esa ruta, y sin la variable cae a la clave anon (404 por RLS). Se puede
+      quitar ya, antes del deploy de esta rama (`docs/recovery/bloque3b-seguridad.md` §S1).
+
+## Supabase Auth de producción (decisión del owner, Bloque 4A)
+
+- [ ] Supabase producción (`cugltenppujxjuesrqim`) → Authentication → URL Configuration → Redirect URLs:
+      `https://www.brikmusic.online/**`, `https://brikmusic.online/**` y `https://wave-ia-studio.vercel.app/**`.
+      Comprobar con un login real en cada dominio que el callback vuelve al Studio y no a `localhost`.
+
+## CORS del bucket de producción (decisión del owner, Bloque 4A)
+
+El Studio sube con `PUT` directo a una URL firmada de R2 (`addOriginalToProject` en
+`apps/studio/src/adapters/api/projects.ts`) y lee masters y stems con `GET` firmado. Sin CORS en el bucket, el
+navegador bloquea ambos. Develop ya lo tiene (Bloque 4A, `brikmaster-develop`); producción usa la misma regla con
+sus orígenes:
+
+```json
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": ["https://www.brikmusic.online", "https://brikmusic.online", "https://wave-ia-studio.vercel.app"],
+        "methods": ["GET", "HEAD", "PUT"],
+        "headers": ["content-type", "range"]
+      },
+      "exposeHeaders": ["Content-Length", "Content-Range", "Content-Type", "ETag", "Accept-Ranges"],
+      "maxAgeSeconds": 3600
+    }
+  ]
+}
+```
+
+- [ ] Guardar el JSON fuera del repo y aplicarlo: `npx wrangler r2 bucket cors set brikmaster-outputs --file <archivo>`.
+- [ ] Verificar con `npx wrangler r2 bucket cors list brikmaster-outputs` y con un `GET` firmado enviando
+      `Origin: https://www.brikmusic.online` (responde `Access-Control-Allow-Origin`) y otro con un origen ajeno
+      (sin esa cabecera).
 
 ## Despliegue
 
@@ -51,6 +85,7 @@
 
 ## Supabase después del deploy (Bloque 3B)
 
+**Decisión del owner (Bloque 4A): las migraciones pendientes de esta sección se aplican en la salida a producción.**
 Cada paso: respaldo `supabase db dump` (esquema y datos, fuera del repo), aplicar, verificar en la base y mover el
 archivo de `supabase/pending-migrations/` a `supabase/migrations/`.
 
