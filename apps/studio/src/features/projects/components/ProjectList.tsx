@@ -177,7 +177,7 @@ export default function ProjectList({ onOpen, currentProjectId }: ProjectListPro
               <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
                 {t(
                   "library.deleteProjectBody",
-                  "Deja de aparecer en tu biblioteca ahora. Su audio, sus mezclas y sus masters se borran de forma definitiva en 30 días.",
+                  "El proyecto desaparecerá de tu biblioteca. Si lo borraste por error, escríbenos dentro de los 30 días siguientes y lo recuperamos.",
                 )}
               </p>
               {deleteFailed && (

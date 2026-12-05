@@ -795,7 +795,7 @@
     "noProjects": "You have no projects yet. Upload audio to create your first one.",
     "deleteProject": "Delete project",
     "deleteProjectTitle": "Delete this project?",
-    "deleteProjectBody": "It leaves your library now. Its audio, mixes and masters are permanently erased in 30 days.",
+    "deleteProjectBody": "The project will disappear from your library. If you deleted it by mistake, write to us within the next 30 days and we will recover it.",
     "deleteProjectError": "The project could not be deleted. Try again.",
     "deleteProjectConfirm": "Delete",
     "legacyTitle": "Earlier history (read-only)",

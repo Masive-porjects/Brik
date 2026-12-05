@@ -795,7 +795,7 @@
     "noProjects": "Todavía no tienes proyectos. Sube un audio para crear el primero.",
     "deleteProject": "Eliminar proyecto",
     "deleteProjectTitle": "¿Eliminar este proyecto?",
-    "deleteProjectBody": "Deja de aparecer en tu biblioteca ahora. Su audio, sus mezclas y sus masters se borran de forma definitiva en 30 días.",
+    "deleteProjectBody": "El proyecto desaparecerá de tu biblioteca. Si lo borraste por error, escríbenos dentro de los 30 días siguientes y lo recuperamos.",
     "deleteProjectError": "No se pudo eliminar el proyecto. Prueba de nuevo.",
     "deleteProjectConfirm": "Eliminar",
     "legacyTitle": "Historial anterior (solo lectura)",
