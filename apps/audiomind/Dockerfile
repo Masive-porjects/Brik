@@ -24,16 +24,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Set working directory
 WORKDIR /app
 
+# Third-party dependencies come from the frozen uv.lock, the versions pytest,
+# ruff and mypy check. `pip install -e .` used to resolve pyproject's open
+# ranges on build day: the 2026-12-04 develop image got fastapi 0.165.1 with
+# opentelemetry-api 1.46.0 and answered 500 on every route
+# (tests/test_image_dependency_lock.py). The lock also pins demucs-onnx 0.3.4.
+# This layer only changes with the lock, so source edits reuse it.
+COPY pyproject.toml uv.lock ./
+RUN pip install --no-cache-dir uv==0.11.32 \
+    && uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.lock.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.lock.txt \
+    && rm /tmp/requirements.lock.txt
+
 # src/ must be present before the editable install: setuptools discovers the
 # package from src/ ([tool.setuptools.packages.find] where = ["src"]), so
-# `pip install -e .` fails if the tree is missing.
-COPY pyproject.toml ./
+# `pip install -e .` fails if the tree is missing. --no-deps: everything it
+# needs is already installed from the lock above.
 COPY src/ ./src/
-
-# Install Python dependencies
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && pip install --no-cache-dir -e . \
-    && pip install --no-cache-dir demucs-onnx==0.3.4
+RUN pip install --no-cache-dir --no-deps -e .
 
 # Prewarm Demucs ONNX weights at build time to avoid runtime downloads
 # This must match the precision in config.py (demucs_precision = "fp16weights")
