@@ -251,6 +251,9 @@ export default function Player({
   // Mirror of `source` for event handlers created before a toggle
   // (WaveSurfer callbacks close over this ref, not stale state).
   const sourceRef = useRef<SourceKind>("original");
+  // Sets every instance to its loudness-matched level (Bloque 5, R3); filled
+  // in below, called by each instance as soon as it is ready.
+  const applyLevelsRef = useRef<() => void>(() => {});
   // Instance that was active before the last source switch — used to
   // hand off position/playback state on toggle.
   const lastActiveWsRef = useRef<WaveSurfer | null>(null);
@@ -412,6 +415,7 @@ export default function Player({
       }
       const tw = revealWave(overlayOrigRef.current);
       if (tw) revealTweensRef.current.push(tw);
+      applyLevelsRef.current();
     };
 
     const onOrigTime = (t: number) => {
@@ -462,6 +466,8 @@ export default function Player({
         // Point 2: Automatically switch to Master tab upon new mix/master
         setSource("mastered");
         sourceRef.current = "mastered";
+        // A new instance starts at full volume: level it before it plays.
+        applyLevelsRef.current();
 
         // Point 3: Reiniciar la pista (reset time to 0)
         mast.seekTo(0);
@@ -555,6 +561,7 @@ export default function Player({
       setNoteBurst((n) => n + 1);
       const tw = revealWave(overlayRefPtr.current);
       if (tw) revealTweensRef.current.push(tw);
+      applyLevelsRef.current();
     };
 
     const onRefTime = (t: number) => {
@@ -620,11 +627,14 @@ export default function Player({
     },
     [matchLoudness, gains],
   );
-  // Re-level the audible source when the matching or the measurements change
-  // (the swap itself lands on the right level through the crossfade).
-  useEffect(() => {
-    wsFor(sourceRef.current)?.setVolume(volumeFor(sourceRef.current));
-  }, [volumeFor, wsFor, originalUrl, masteredUrl]);
+  // The audible instance plays at its matched level, the others are silent.
+  // A swap itself lands on the right level through the crossfade.
+  const applyLevels = useCallback(() => {
+    const active = sourceRef.current;
+    for (const kind of ["original", "mastered", "reference"] as const) {
+      wsFor(kind)?.setVolume(kind === active ? volumeFor(kind) : 0);
+    }
+  }, [wsFor, volumeFor]);
 
   // "Comparar" from the Brik IA card: listen to the master, matched.
   const [seenCompare, setSeenCompare] = useState(compareSignal ?? 0);
@@ -633,6 +643,13 @@ export default function Player({
     setMatchLoudness(true);
     if (masteredUrl) setSource("mastered");
   }
+
+  // Re-level when the matching, the measurements or the instances change,
+  // and on every "Comparar" (even when nothing else changed).
+  useEffect(() => {
+    applyLevelsRef.current = applyLevels;
+    applyLevels();
+  }, [applyLevels, originalSrc, masteredSrc, seenCompare]);
 
   /* ── Crossfade on toggle (smooth A/B swap) ─────────── */
   useEffect(() => {
