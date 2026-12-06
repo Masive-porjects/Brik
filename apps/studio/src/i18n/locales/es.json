@@ -1146,5 +1146,15 @@
   },
   "privacy": {
     "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA."
+  },
+  "abReview": {
+    "title": "Comparación a ciegas",
+    "intro": "Cada canción dos veces, A y B, al mismo volumen. Escucha y anota cuál prefieres; la clave no está aquí.",
+    "reload": "Recargar enlaces",
+    "expires": "Los enlaces duran {minutes} minutos; si uno deja de sonar, recárgalos.",
+    "forbidden": "Esta página es solo para administradores.",
+    "signIn": "Inicia sesión para ver la comparación.",
+    "notFound": "No existe esa comparación.",
+    "error": "No pudimos cargar la comparación. Intenta de nuevo."
   }
 }

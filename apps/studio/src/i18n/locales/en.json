@@ -1146,5 +1146,15 @@
   },
   "privacy": {
     "noTraining": "Your music is yours. We never use it to train any AI."
+  },
+  "abReview": {
+    "title": "Blind comparison",
+    "intro": "Each song twice, A and B, at the same loudness. Listen and note which you prefer; the key is not here.",
+    "reload": "Reload links",
+    "expires": "Links last {minutes} minutes; if one stops playing, reload them.",
+    "forbidden": "This page is for admins only.",
+    "signIn": "Sign in to see the comparison.",
+    "notFound": "That comparison does not exist.",
+    "error": "We could not load the comparison. Try again."
   }
 }
