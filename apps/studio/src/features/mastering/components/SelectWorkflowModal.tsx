@@ -183,7 +183,7 @@ export default function SelectWorkflowModal({
                   <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-3">
                     {t(
                       "workflow.manualDescription",
-                      "Tendrás acceso completo a los 5 módulos DSP analógicos (EQ 8 bandas, Compresor dinámico, Válvulas, Limitador True-Peak y Estéreo). El balance final responde 100% a tus decisiones y criterio acústico."
+                      "Tendrás acceso completo a la cadena DSP de mastering: ecualización, compresión, saturación, limitador True-Peak y campo estéreo. El balance final responde 100% a tus decisiones y criterio acústico."
                     )}
                   </p>
 

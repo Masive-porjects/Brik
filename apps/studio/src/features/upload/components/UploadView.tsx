@@ -148,7 +148,7 @@ export default function UploadView({
             </span>
             <span className="flex items-center gap-1 text-[var(--text-muted)] text-xs">
               <Headphones size={12} />
-              {t("upload.dspModules", "4 Módulos DSP")}
+              {t("upload.dspModules", "Cadena DSP completa")}
             </span>
             <span className="flex items-center gap-1 text-[var(--text-muted)] text-xs">
               <AudioWaveform size={12} />
