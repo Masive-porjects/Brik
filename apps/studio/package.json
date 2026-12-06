@@ -12,9 +12,10 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e:fixtures": "python e2e/fixtures/generate_fixture.py",
-    "e2e": "npm run e2e:fixtures && playwright test --config=e2e/playwright.config.ts",
-    "e2e:ui": "playwright test --config=e2e/playwright.config.ts --ui",
+    "e2e:fixtures": "python ../../e2e/fixtures/generate_fixture.py",
+    "e2e": "npm run e2e:fixtures && playwright test --config=../../e2e/playwright.config.ts --project=chromium",
+    "e2e:mobile": "playwright test --config=../../e2e/playwright.config.ts --project=iphone-15 --project=iphone-se mobile",
+    "e2e:ui": "playwright test --config=../../e2e/playwright.config.ts --ui",
     "e2e:report": "playwright show-report",
     "eleven:list": "node scripts/eleven-list.mjs"
   },

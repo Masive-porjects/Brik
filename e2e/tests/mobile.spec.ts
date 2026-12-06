@@ -7,8 +7,8 @@
 // Brik card as a bottom sheet (title visible, expandable, closable) → approve
 // → compare → Mis Canciones, with the dock inside the screen.
 //
-//   E2E_BASE_URL=https://<preview> [E2E_EMAIL=... E2E_PASSWORD=...] \
-//   npx playwright test --config=e2e/playwright.config.ts --project=iphone-15 --project=iphone-se mobile
+// Needs WebKit once (npx playwright install webkit). Then, from apps/studio:
+//   E2E_BASE_URL=https://<preview> [E2E_EMAIL=... E2E_PASSWORD=...] npm run e2e:mobile
 
 import { test, expect, type Page } from '@playwright/test';
 import * as path from 'path';
