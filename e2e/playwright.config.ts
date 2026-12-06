@@ -27,7 +27,19 @@ export default defineConfig({
   },
 
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /mobile.spec/ },
+    // Bloque 5B (R3): phones on WebKit. The Chromium-only launch flags above
+    // are cleared: WebKit rejects them.
+    {
+      name: 'iphone-15',
+      use: { ...devices['iPhone 15'], launchOptions: { args: [] } },
+      testMatch: /mobile.spec/,
+    },
+    {
+      name: 'iphone-se',
+      use: { ...devices['iPhone SE'], launchOptions: { args: [] } },
+      testMatch: /mobile.spec/,
+    },
   ],
 
   webServer: BASE_URL ? undefined : [
