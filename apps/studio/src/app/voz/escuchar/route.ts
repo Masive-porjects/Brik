@@ -154,7 +154,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(
       {
         error:
-          "No se pudo transcribir. Revisá ELEVENLABS_API_KEY y GEMINI_API_KEY en el entorno.",
+          "No se pudo transcribir. Revisa ELEVENLABS_API_KEY y GEMINI_API_KEY en el entorno.",
       },
       { status: 502 },
     );

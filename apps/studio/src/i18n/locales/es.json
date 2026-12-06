@@ -230,7 +230,7 @@
     "mute": "Silenciar",
     "instantSwitch": "Cambio instantáneo",
     "generatingReference": "Generando referencia…",
-    "fairReferenceHint": "Mismo volumen que tu master — compará el carácter, no la fuerza.",
+    "fairReferenceHint": "Mismo volumen que tu master — compara el carácter, no la fuerza.",
     "referenceError": "No se pudo generar la referencia. Prueba de nuevo.",
     "restart": "Volver al inicio",
     "expand": "Expandir",
@@ -417,7 +417,7 @@
   "splitter": {
     "title": "Stem",
     "titleAccent": "Splitter",
-    "subtitle": "Separá tu mezcla en 4 pistas independientes",
+    "subtitle": "Separa tu mezcla en 4 pistas independientes",
     "splitButton": "Separar Stems",
     "splitting": "Separando...",
     "splittingTracks": "Separando pistas...",

@@ -448,7 +448,7 @@ export function useMasteringWorkflow(
           } else {
             errMsg = t(
               "errors.fileTooLarge",
-              "El archivo es demasiado grande (máximo 50MB). Probá comprimirlo o exportar en WAV 16-bit / MP3 320kbps.",
+              "El archivo es demasiado grande (máximo 50MB). Prueba comprimirlo o exportar en WAV 16-bit / MP3 320kbps.",
             );
           }
         } else if (err instanceof ApiError && !err.hasDetail) {
@@ -689,7 +689,7 @@ export function useMasteringWorkflow(
       try {
         const blob = await studio.download(format, activePresetId ?? undefined);
         if (!blob || blob.size === 0) {
-          setError(t("errors.emptyMaster", "El master descargado está vacío. Probá de nuevo o reprocesá el track."));
+          setError(t("errors.emptyMaster", "El master descargado está vacío. Prueba de nuevo o vuelve a procesar el track."));
           setIsDownloading(false);
           return;
         }

@@ -555,7 +555,7 @@ export default function SongStarter({
             SongStarter
           </h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            {t("songstarter.subtitle", "Generá bases rítmicas y armónicas al instante")}
+            {t("songstarter.subtitle", "Genera bases rítmicas y armónicas al instante")}
           </p>
         </div>
       </div>

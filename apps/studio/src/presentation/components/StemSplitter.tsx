@@ -372,7 +372,7 @@ export default function StemSplitter({
             {t("splitter.title", "Stem")} <span className="serif-accent">{t("splitter.titleAccent", "Splitter")}</span>
           </h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            {t("splitter.subtitle", "Separá tu mezcla en 4 pistas independientes")}
+            {t("splitter.subtitle", "Separa tu mezcla en 4 pistas independientes")}
           </p>
         </div>
 

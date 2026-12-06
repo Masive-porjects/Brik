@@ -857,7 +857,7 @@ export default function Player({
             ? t("player.generatingReference", "Generando referencia…")
             : referenceError
               ? referenceError
-              : t("player.fairReferenceHint", "Mismo volumen que tu master — compará el carácter, no la fuerza.")}
+              : t("player.fairReferenceHint", "Mismo volumen que tu master — compara el carácter, no la fuerza.")}
         </p>
       )}
 
