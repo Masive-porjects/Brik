@@ -44,15 +44,16 @@ function projectRow(page: Page, projectId: string) {
   return page.locator('li', { has: page.locator(`[data-project-id="${projectId}"]`) });
 }
 
+// The selectors are the Spanish copy; the app follows navigator.language.
+// No trace or video: they would record the password typed at sign-in.
+test.use({ locale: 'es-ES', trace: 'off', video: 'off', screenshot: 'off' });
+
 test.describe('Library by projects', () => {
   test.skip(!EMAIL || !PASSWORD, 'needs E2E_EMAIL and E2E_PASSWORD');
   test.describe.configure({ mode: 'serial', timeout: 300_000 });
-  // The selectors are the Spanish copy; the app follows navigator.language.
-  // No trace or video: they would record the password typed at sign-in.
-  test.use({ locale: 'es-ES', trace: 'off', video: 'off', screenshot: 'off' });
 
   test.beforeAll(() => {
-    if (!fs.existsSync(FIXTURE_PATH)) execSync(`python "${GENERATOR}"`, { stdio: 'inherit' });
+    if (!fs.existsSync(FIXTURE_PATH)) execSync(`${process.env.PYTHON ?? 'python'} "${GENERATOR}"`, { stdio: 'inherit' });
   });
 
   test('opens the library from the studio header and /upload and returns to a project', async ({ page }) => {
