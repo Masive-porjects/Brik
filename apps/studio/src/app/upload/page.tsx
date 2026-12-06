@@ -26,7 +26,6 @@ export default function UploadPage() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [latestTrack, setLatestTrack] = useState<Track | null>(null);
-  const [hasSavedTracks, setHasSavedTracks] = useState(false);
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
   const [isNavigatingToStudio, setIsNavigatingToStudio] = useState(false);
@@ -37,7 +36,6 @@ export default function UploadPage() {
   // resetting it from an effect one render later.
   if (!user) {
     if (latestTrack !== null) setLatestTrack(null);
-    if (hasSavedTracks) setHasSavedTracks(false);
     if (resumeModalOpen) setResumeModalOpen(false);
   }
 
@@ -50,13 +48,11 @@ export default function UploadPage() {
     fetchLatestUserTrack(user.id).then((track) => {
       if (track) {
         setLatestTrack(track);
-        setHasSavedTracks(true);
         if (!workflow.session) {
           setResumeModalOpen(true);
         }
       } else {
         setLatestTrack(null);
-        setHasSavedTracks(false);
         setResumeModalOpen(false);
       }
     });
@@ -156,7 +152,7 @@ export default function UploadPage() {
           setMobileMenuOpen={setMobileMenuOpen}
           onOpenLibrary={() => setLibraryOpen(true)}
           autosaveStatus={workflow.autosaveStatus}
-          hasSavedTracks={hasSavedTracks}
+          canOpenLibrary={Boolean(user)}
         />
 
         <MobileDrawer
@@ -190,7 +186,6 @@ export default function UploadPage() {
             setLibraryOpen(false);
             setResumeModalOpen(false);
           }}
-          onTracksCountChange={(count) => setHasSavedTracks(count > 0)}
         />
 
         {/* Prompt to Resume Latest Project for Returning Users */}

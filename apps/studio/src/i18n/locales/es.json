@@ -820,7 +820,16 @@
     "deleteProjectError": "No se pudo eliminar el proyecto. Prueba de nuevo.",
     "deleteProjectConfirm": "Eliminar",
     "legacyTitle": "Historial anterior (solo lectura)",
-    "legacyInProjects": "Esta canción ya está en tus proyectos: ábrela desde la lista de proyectos."
+    "legacyInProjects": "Esta canción ya está en tus proyectos: ábrela desde la lista de proyectos.",
+    "statusOriginal": "Original",
+    "statusMix": "Con mezcla",
+    "statusMaster": "Master elegido",
+    "versionOriginal": "Original",
+    "versionMix": "Mezcla",
+    "versionMasterFromMix": "Master de la mezcla",
+    "versionMasterFromOriginal": "Master del original",
+    "draftSaved": "Borrador guardado",
+    "openProject": "Abrir proyecto"
   },
   "resume": {
     "title": "¡Hola, {name}!",

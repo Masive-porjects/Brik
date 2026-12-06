@@ -232,6 +232,26 @@ class AssetOut(BaseModel):
     created_at: str | None = None
 
 
+class LibraryDraftOut(BaseModel):
+    """The project's autosaved mastering draft (its document's master intent)."""
+
+    updated_at: str | None = None
+    preset_id: str | None = None
+
+
+class LibraryEntryOut(BaseModel):
+    """One project in the user's library (Bloque 4B U1).
+
+    ``assets`` holds the versions a user can return to: originals, mixes and
+    chosen masters, oldest first. Stems and files with no recognised layout are
+    left out. ``draft`` is ``None`` until the autosave writes a document.
+    """
+
+    project: ProjectOut
+    assets: list[AssetOut]
+    draft: LibraryDraftOut | None = None
+
+
 class AssetDownloadOut(BaseModel):
     """Respuesta de ``GET /projects/{id}/assets/{asset_id}/download``.
 
@@ -493,6 +513,66 @@ async def list_projects(
     rows = [row for row in _data(resp) if not _is_deleted(row)]
     rows.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
     return [_project_out(row) for row in rows]
+
+
+#: Asset roles the library lists: the versions a user can return to.
+_LIBRARY_ROLES = frozenset({"original", "mix", "master"})
+
+
+def _library_draft(row: dict[str, Any] | None) -> LibraryDraftOut | None:
+    if row is None:
+        return None
+    document = row.get("document_json")
+    intent = document.get("master_intent") if isinstance(document, dict) else None
+    preset_id = intent.get("preset_id") if isinstance(intent, dict) else None
+    return LibraryDraftOut(
+        updated_at=row.get("updated_at"),
+        preset_id=preset_id if isinstance(preset_id, str) else None,
+    )
+
+
+@router.get("/library", response_model=list[LibraryEntryOut])
+async def list_library(
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> list[LibraryEntryOut]:
+    """The caller's library: live projects, newest first, with their versions.
+
+    Three queries for the whole list (projects, assets, documents) instead of
+    one per project. Declared before ``/{project_id}`` so "library" is never
+    read as a project id.
+    """
+    client = _client_for(ctx)
+    projects = [
+        row
+        for row in _data(client.table("projects").select("*").eq("user_id", ctx.user_id).execute())
+        if not _is_deleted(row)
+    ]
+    projects.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+    live = {str(row.get("id")) for row in projects}
+
+    assets: dict[str, list[AssetOut]] = {pid: [] for pid in live}
+    asset_rows = _data(client.table("audio_assets").select("*").eq("user_id", ctx.user_id).execute())
+    asset_rows.sort(key=lambda r: str(r.get("created_at") or ""))
+    for row in asset_rows:
+        pid = str(row.get("project_id"))
+        out = _asset_out(row)
+        if pid in live and out.role in _LIBRARY_ROLES:
+            assets[pid].append(out)
+
+    documents = {
+        str(row.get("project_id")): row
+        for row in _data(
+            client.table("project_documents").select("*").eq("user_id", ctx.user_id).execute()
+        )
+    }
+    return [
+        LibraryEntryOut(
+            project=_project_out(row),
+            assets=assets[str(row.get("id"))],
+            draft=_library_draft(documents.get(str(row.get("id")))),
+        )
+        for row in projects
+    ]
 
 
 @router.get("/{project_id}", response_model=ProjectOut)

@@ -136,6 +136,7 @@ class _FakeClient:
             "projects": [],
             "audio_assets": [],
             "project_states": [],
+            "project_documents": [],
         }
         self.auth = _FakeAuth(users or {})
 
@@ -407,6 +408,67 @@ class TestPresignAssets:
             ("master", "fuego", "mix"),
             (None, None, None),
         ]
+
+
+# ── Library (Bloque 4B U1) ─────────────────────────────────────────────────
+
+
+class TestLibrary:
+    """``GET /projects/library``: each live project with its files and draft."""
+
+    def _asset(self, fake_db: _FakeClient, pid: str, user: str, kind: str, key: str, at: str) -> None:
+        fake_db.tables["audio_assets"].append(
+            {"id": str(uuid.uuid4()), "project_id": pid, "user_id": user, "kind": kind, "r2_key": key, "created_at": at}
+        )
+
+    def test_lists_projects_with_their_files_and_draft(self, fake_db: _FakeClient) -> None:
+        old = client.post("/api/projects", json={"name": "Vieja"}, headers=_auth("tok_a")).json()["id"]
+        new = client.post("/api/projects", json={"name": "Nueva"}, headers=_auth("tok_a")).json()["id"]
+        fake_db.tables["projects"][0]["updated_at"] = "2026-12-01T00:00:00+00:00"
+        fake_db.tables["projects"][1]["updated_at"] = "2026-12-05T00:00:00+00:00"
+        self._asset(fake_db, new, "user-a", "original", object_keys.project_asset_key("user-a", new, "original", f"{uuid.uuid4()}.wav"), "2026-12-05T01:00:00+00:00")
+        self._asset(fake_db, new, "user-a", "master", object_keys.project_master_key("user-a", new, "mix", "cinta", str(uuid.uuid4())), "2026-12-05T03:00:00+00:00")
+        self._asset(fake_db, new, "user-a", "stem", object_keys.project_asset_key("user-a", new, "stems", "job1", "vocals.wav"), "2026-12-05T02:00:00+00:00")
+        fake_db.tables["audio_assets"][-1]["stem_name"] = "vocals"
+        fake_db.tables["project_documents"].append(
+            {
+                "id": "d1",
+                "project_id": new,
+                "user_id": "user-a",
+                "updated_at": "2026-12-05T04:00:00+00:00",
+                "document_json": {"master_intent": {"preset_id": "cinta"}},
+            }
+        )
+
+        resp = client.get("/api/projects/library", headers=_auth("tok_a"))
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert [e["project"]["name"] for e in body] == ["Nueva", "Vieja"]
+        newest = body[0]
+        assert [(a["role"], a["preset_id"], a["source"]) for a in newest["assets"]] == [
+            ("original", None, None),
+            ("master", "cinta", "mix"),
+        ]
+        assert newest["draft"] == {"updated_at": "2026-12-05T04:00:00+00:00", "preset_id": "cinta"}
+        assert body[1]["assets"] == [] and body[1]["draft"] is None
+        assert old in {e["project"]["id"] for e in body}
+
+    def test_is_scoped_to_the_caller_and_skips_deleted_projects(self, fake_db: _FakeClient) -> None:
+        mine = client.post("/api/projects", json={"name": "Mía"}, headers=_auth("tok_a")).json()["id"]
+        gone = client.post("/api/projects", json={"name": "Borrada"}, headers=_auth("tok_a")).json()["id"]
+        theirs = client.post("/api/projects", json={"name": "Ajena"}, headers=_auth("tok_b")).json()["id"]
+        fake_db.tables["projects"][1]["deleted_at"] = "2026-12-05T00:00:00+00:00"
+        self._asset(fake_db, theirs, "user-b", "original", object_keys.project_asset_key("user-b", theirs, "original", f"{uuid.uuid4()}.wav"), "2026-12-05T00:00:00+00:00")
+
+        body = client.get("/api/projects/library", headers=_auth("tok_a")).json()
+
+        assert [e["project"]["id"] for e in body] == [mine]
+        assert body[0]["assets"] == []
+        assert gone not in {e["project"]["id"] for e in body}
+
+    def test_missing_token_is_401(self, fake_db: _FakeClient) -> None:
+        assert client.get("/api/projects/library").status_code == 401
 
 
 # ── Asset download (presigned GET) ─────────────────────────────────────────

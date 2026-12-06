@@ -32,7 +32,7 @@ import { LibraryView } from "@/features/remastering-history";
 import AgentStemStack from "@/features/mastering/components/AgentStemStack";
 import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
-import { fetchUserTracks, renameTrackDraft, getUserTracksCount } from "@/features/tracks";
+import { fetchUserTracks, renameTrackDraft } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
 
 const TABS: { key: MasteringTab; label: string }[] = [
@@ -86,7 +86,6 @@ function MezclasContent() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [consolidateModalOpen, setConsolidateModalOpen] = useState(false);
   const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
-  const [hasSavedTracks, setHasSavedTracks] = useState(true);
 
   /* `?mode=` only seeds the mode for the visit that /upload redirects into. Remember
      which param value has already been applied so an explicit user choice (workflow
@@ -100,14 +99,6 @@ function MezclasContent() {
       setMasteringMode(urlMode);
     }
   }
-
-  useEffect(() => {
-    if (user?.id) {
-      getUserTracksCount(user.id).then((count) => {
-        setHasSavedTracks(count > 0 || Boolean(workflow.currentTrack));
-      });
-    }
-  }, [user?.id, workflow.currentTrack]);
 
   /* Si un `?track=` viene en la URL y no está cargado, se busca en TODAS las páginas
      del usuario: antes sólo miraba las primeras 50 y un track más viejo quedaba
@@ -320,7 +311,7 @@ function MezclasContent() {
           onOpenLibrary={() => setLibraryOpen(true)}
           onConsolidate={() => setConsolidateModalOpen(true)}
           draftName={workflow.currentTrack?.draft_name || workflow.currentTrack?.active_preset || "Mezcla Principal"}
-          hasSavedTracks={Boolean(workflow.currentTrack || hasSavedTracks)}
+          canOpenLibrary={Boolean(user)}
           onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
           onRenameDraft={async (newName) => {
             if (workflow.currentTrack) {
@@ -680,7 +671,6 @@ function MezclasContent() {
             setLibraryOpen(false);
             window.open(`/mezclas?track=${track.id}`, "_blank");
           }}
-          onTracksCountChange={(count) => setHasSavedTracks(count > 0 || Boolean(workflow.currentTrack))}
           onNewUpload={handleHomeClick}
         />
 

@@ -820,7 +820,16 @@
     "deleteProjectError": "The project could not be deleted. Try again.",
     "deleteProjectConfirm": "Delete",
     "legacyTitle": "Earlier history (read-only)",
-    "legacyInProjects": "This song is already in your projects: open it from the projects list."
+    "legacyInProjects": "This song is already in your projects: open it from the projects list.",
+    "statusOriginal": "Original",
+    "statusMix": "Mixed",
+    "statusMaster": "Master chosen",
+    "versionOriginal": "Original",
+    "versionMix": "Mix",
+    "versionMasterFromMix": "Master of the mix",
+    "versionMasterFromOriginal": "Master of the original",
+    "draftSaved": "Draft saved",
+    "openProject": "Open project"
   },
   "resume": {
     "title": "Welcome back, {name}!",

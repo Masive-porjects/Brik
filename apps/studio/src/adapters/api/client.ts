@@ -2257,6 +2257,59 @@ export async function listAssets(projectId: string): Promise<ProjectAsset[]> {
   return raw.map(toProjectAsset);
 }
 
+/** One version of a project in the library: an original, a mix or a chosen master. */
+export interface LibraryVersion {
+  id: string;
+  role: "original" | "mix" | "master";
+  /** For a chosen master: its preset and the audio it was rendered from. */
+  presetId: string | null;
+  source: "original" | "mix" | null;
+  originalFilename: string | null;
+  createdAt: string | null;
+}
+
+/** A project in the user's library with its versions and its autosaved draft. */
+export interface LibraryEntry {
+  project: ProjectOut;
+  versions: LibraryVersion[];
+  draft: { updatedAt: string | null; presetId: string | null } | null;
+}
+
+interface RawLibraryEntry {
+  project: RawProjectOut;
+  assets: Array<{
+    id: string;
+    role: string | null;
+    preset_id: string | null;
+    source: string | null;
+    original_filename: string | null;
+    created_at: string | null;
+  }>;
+  draft: { updated_at: string | null; preset_id: string | null } | null;
+}
+
+const LIBRARY_ROLES = new Set(["original", "mix", "master"]);
+
+/** `GET /projects/library`: every live project with its versions, newest first. */
+export async function listLibrary(): Promise<LibraryEntry[]> {
+  const res = await apiRequest(`${API_BASE}/projects/library`);
+  const raw = (await res.json()) as RawLibraryEntry[];
+  return raw.map((entry) => ({
+    project: toProjectOut(entry.project),
+    versions: entry.assets
+      .filter((asset) => asset.role !== null && LIBRARY_ROLES.has(asset.role))
+      .map((asset) => ({
+        id: asset.id,
+        role: asset.role as LibraryVersion["role"],
+        presetId: asset.preset_id,
+        source: asset.source === "original" || asset.source === "mix" ? asset.source : null,
+        originalFilename: asset.original_filename,
+        createdAt: asset.created_at,
+      })),
+    draft: entry.draft ? { updatedAt: entry.draft.updated_at, presetId: entry.draft.preset_id } : null,
+  }));
+}
+
 /** Pide una URL firmada de descarga para reproducir un asset desde la librería. */
 export async function getAssetDownloadUrl(
   projectId: string,

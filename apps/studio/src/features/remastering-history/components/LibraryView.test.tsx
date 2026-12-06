@@ -69,6 +69,8 @@ describe("LibraryView", () => {
     expect(screen.getByText("Historial anterior (solo lectura)")).toBeTruthy();
     expect(screen.getByText("Toma vieja")).toBeTruthy();
     expect(screen.queryByTitle("Eliminar")).toBeNull();
+    // Opening a legacy track in the studio only ends in a read-only error.
+    expect(screen.queryByTitle("Continuar masterizando")).toBeNull();
   });
 
   it("without projects, a track can still be deleted", () => {
@@ -76,5 +78,6 @@ describe("LibraryView", () => {
 
     expect(screen.queryByTestId("project-list")).toBeNull();
     expect(screen.getByTitle("Eliminar")).toBeTruthy();
+    expect(screen.getByTitle("Continuar masterizando")).toBeTruthy();
   });
 });

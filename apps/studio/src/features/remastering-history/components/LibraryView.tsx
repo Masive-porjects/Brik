@@ -472,8 +472,10 @@ export default function LibraryView({
                           </button>
                         )}
 
-                        {/* Continue Mastering Button / Active Return Button */}
-                        {isCurrentActive ? (
+                        {/* Continue Mastering Button / Active Return Button. Next to
+                            projects an older track is read-only: opening it in the
+                            studio would only end in a read-only error. */}
+                        {legacyReadOnly ? null : isCurrentActive ? (
                           <button
                             type="button"
                             onClick={onClose}

@@ -41,7 +41,8 @@ interface MasteringHeaderProps {
   onConsolidate?: () => void;
   draftName?: string | null;
   onRenameDraft?: (newName: string) => void;
-  hasSavedTracks?: boolean;
+  /** Show the library button and menu entry: any signed-in user (Bloque 4B U1). */
+  canOpenLibrary?: boolean;
   onOpenWorkflowModal?: () => void;
 }
 
@@ -61,7 +62,7 @@ export default function MasteringHeader({
   onConsolidate,
   draftName,
   onRenameDraft,
-  hasSavedTracks = false,
+  canOpenLibrary = false,
   onOpenWorkflowModal,
 }: MasteringHeaderProps) {
   const { t } = useTranslation();
@@ -221,7 +222,7 @@ export default function MasteringHeader({
           </button>
         )}
 
-        {onOpenLibrary && hasSavedTracks && (
+        {onOpenLibrary && canOpenLibrary && (
           <button
             type="button"
             onClick={onOpenLibrary}
@@ -236,7 +237,7 @@ export default function MasteringHeader({
 
         <ThemeToggle />
         <LanguageSwitcher />
-        <UserMenu onOpenLibrary={hasSavedTracks ? onOpenLibrary : undefined} />
+        <UserMenu onOpenLibrary={canOpenLibrary ? onOpenLibrary : undefined} />
 
         {currentView === "mastering" && (
           <button
