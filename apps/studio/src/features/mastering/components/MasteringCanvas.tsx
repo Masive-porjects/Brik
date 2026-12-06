@@ -1,6 +1,5 @@
 "use client";
 
-import { RotateCcw } from "lucide-react";
 import ModulePanel from "@/presentation/components/ModulePanel";
 import AgentPanel from "@/features/mastering/components/AgentPanel";
 import StemSplitter, { type StemSplitterState } from "@/presentation/components/StemSplitter";
@@ -17,6 +16,7 @@ import type { MasteringParameters, SessionData, StemSplitResult } from "@/lib/ap
 import { hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { playerSources, studioForSession } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n/useTranslation";
+import { DiscardMastersButton } from "./DiscardMastersButton";
 import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 
 interface MasteringCanvasProps {
@@ -89,17 +89,7 @@ function MasteringCanvasContent({
                 {t("mastering.selectOrTweak", "Selecciona un perfil o ajusta fino abajo")}
               </p>
             </div>
-            <button
-              onClick={onReset}
-              disabled={processing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium
-                text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]
-                disabled:opacity-30 disabled:cursor-not-allowed
-                transition-all duration-200"
-            >
-              <RotateCcw size={13} />
-              {t("common.reset", "Restablecer")}
-            </button>
+            <DiscardMastersButton onConfirm={onReset} disabled={processing} />
           </div>
 
           <ModulePanel

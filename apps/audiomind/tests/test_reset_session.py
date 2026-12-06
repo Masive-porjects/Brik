@@ -98,3 +98,29 @@ class TestResetSession:
     def test_reset_unknown_session_404(self):
         resp = client.post("/api/session/no-such-id/reset")
         assert resp.status_code == 404
+
+class TestResetNeverDeletesSources:
+    """Bloque 5B IA6: "Descartar masters" never deletes the original, the stems
+    or the mix; only the masters and the reference are discarded."""
+
+    def test_reset_keeps_original_stems_and_mix(self, tmp_path):
+        session_id, _ = _seed_mastered_session(tmp_path)
+        session = sessions[session_id]
+        mix = tmp_path / f"{session_id}_mix.wav"
+        mix.write_bytes(b"RIFFtiny-fake")
+        session.mix_path = str(mix.resolve())
+        session.mix_r2_key = "mixes/u/p/mix.wav"
+        session.mix_status = "completed"
+        session.stem_r2_keys = {"vocals": "stems/u/p/vocals.wav", "drums": "stems/u/p/drums.wav"}
+
+        resp = client.post(f"/api/session/{session_id}/reset")
+
+        assert resp.status_code == 200
+        kept = sessions[session_id]
+        assert kept.stem_r2_keys == {"vocals": "stems/u/p/vocals.wav", "drums": "stems/u/p/drums.wav"}
+        assert kept.mix_r2_key == "mixes/u/p/mix.wav"
+        assert mix.exists()
+        assert Path(kept.original_path).exists()
+        # The mix stops feeding the master until the user mixes again: the
+        # button's confirmation says so.
+        assert kept.mix_status == "none"

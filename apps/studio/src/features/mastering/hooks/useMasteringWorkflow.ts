@@ -684,6 +684,8 @@ export function useMasteringWorkflow(
       // mirror all three: stale master pointers make isPresetCompleted()
       // report a preset as ready and the UI then requests a preset that
       // no longer exists → 404.
+      // The readings of the discarded master go too: left behind, the pill
+      // and the dock kept showing a master that no longer exists.
       setSession((prev) =>
         prev
           ? {
@@ -691,15 +693,22 @@ export function useMasteringWorkflow(
               mix_status: reset.mix_status ?? "none",
               mastered_path: null,
               preset_masters: {},
+              master_result: null,
+              mastering_report: null,
+              validation: null,
             }
           : prev,
       );
-    } catch {
-      // Backend best-effort
+      presetCacheRef.current.clear();
+    } catch (err) {
+      // Nothing was discarded: keep the knobs and the master, and say so.
+      setError(err instanceof Error ? err.message : t("mastering.resetFailed"));
+      return;
     }
+    setError(null);
     setParams(DEFAULT_PARAMS);
     setActivePresetId(null);
-  }, [studio]);
+  }, [studio, t]);
 
   /* ── Reset Workflow / Back to Upload ───────────────── */
   const handleBackToUpload = useCallback(() => {

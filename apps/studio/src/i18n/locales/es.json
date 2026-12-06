@@ -408,7 +408,13 @@
       "tidal": "Tidal (-14 LUFS / -1.0 dBTP)",
       "custom": "Personalizado"
     },
-    "choosePresetToKeep": "Elige un preset para guardar el master en tu proyecto."
+    "choosePresetToKeep": "Elige un preset para guardar el master en tu proyecto.",
+    "discardMasters": "Descartar masters",
+    "discardConfirmTitle": "¿Descartar los masters?",
+    "discardConfirmBody": "Se descartan los masters de todos los presets y la referencia cargada, y los controles vuelven a sus valores iniciales. La mezcla deja de usarse para el master hasta que mezcles de nuevo. Tu audio original, tus stems y el proyecto no se borran.",
+    "discardConfirm": "Descartar",
+    "discardCancel": "Cancelar",
+    "resetFailed": "No pudimos descartar los masters. Prueba de nuevo."
   },
   "upload": {
     "heroPrefix": "Masteriza Tu",

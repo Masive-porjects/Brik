@@ -408,7 +408,13 @@
       "tidal": "Tidal (-14 LUFS / -1.0 dBTP)",
       "custom": "Custom"
     },
-    "choosePresetToKeep": "Choose a preset to save the master in your project."
+    "choosePresetToKeep": "Choose a preset to save the master in your project.",
+    "discardMasters": "Discard masters",
+    "discardConfirmTitle": "Discard the masters?",
+    "discardConfirmBody": "The masters of every preset and the loaded reference are discarded, and the controls go back to their starting values. The mix stops feeding the master until you mix again. Your original audio, your stems and the project are not deleted.",
+    "discardConfirm": "Discard",
+    "discardCancel": "Cancel",
+    "resetFailed": "We could not discard the masters. Try again."
   },
   "upload": {
     "heroPrefix": "Master Your",

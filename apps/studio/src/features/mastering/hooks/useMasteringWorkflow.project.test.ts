@@ -321,3 +321,68 @@ describe("guest: the demo upload stays", () => {
     expect(projects.uploadOriginalToProject).not.toHaveBeenCalled();
   });
 });
+
+describe("Bloque 5B IA6: discarding the masters", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false });
+    vi.mocked(projects.uploadOriginalToProject).mockResolvedValue({ projectId: PID, assetId: "a-1" });
+    vi.mocked(projects.openProject).mockResolvedValue({ project_id: PID, asset_id: "a-1", status: "completed", reused: false });
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(dsp() as never);
+    vi.mocked(projects.loadProjectMasterIntent).mockResolvedValue({ presetId: null, parameters: null });
+    vi.mocked(projects.processProject).mockResolvedValue(
+      dsp({
+        status: "completed",
+        has_master: true,
+        master_result: { integrated_lufs: -16.6 },
+        mastering_report: { lufs_i: -16.6 },
+        validation: { status: "warning" },
+      }) as never,
+    );
+  });
+  afterEach(() => cleanup());
+
+  async function mastered() {
+    const hook = renderHook(() => useMasteringWorkflow());
+    await act(async () => {
+      await hook.result.current.handleFileSelected(wav());
+    });
+    await act(async () => {
+      await hook.result.current.handlePresetSelect({} as never, "fuego");
+    });
+    return hook;
+  }
+
+  it("clears the old master readings and the preset cache", async () => {
+    vi.mocked(projects.resetProject).mockResolvedValue(dsp() as never);
+    const { result } = await mastered();
+    expect(result.current.session?.master_result).toBeTruthy();
+
+    await act(async () => {
+      await result.current.handleReset();
+    });
+
+    expect(result.current.session?.master_result ?? null).toBeNull();
+    expect(result.current.session?.mastering_report ?? null).toBeNull();
+    expect(result.current.session?.validation ?? null).toBeNull();
+    await act(async () => {
+      await result.current.handlePresetSelect({} as never, "fuego");
+    });
+    // Served again by the backend, never from the discarded cache.
+    expect(vi.mocked(projects.processProject)).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps everything and says so when the reset fails", async () => {
+    vi.mocked(projects.resetProject).mockRejectedValue(new Error("offline"));
+    const { result } = await mastered();
+
+    await act(async () => {
+      await result.current.handleReset();
+    });
+
+    expect(result.current.activePresetId).toBe("fuego");
+    expect(result.current.session?.master_result).toBeTruthy();
+    expect(result.current.error).toBeTruthy();
+  });
+});
