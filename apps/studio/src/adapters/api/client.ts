@@ -5,6 +5,7 @@ import { LICENSE_KEY_STORAGE_KEY } from "./licenseStorage";
 export type { IntentProfile };
 
 import { API_BASE } from "./config";
+import { fetchWithColdStartRetry } from "./coldStartRetry";
 import { createClient } from "@/lib/supabase/client";
 import { purgeUserScopedState } from "@/lib/purgeUserState";
 
@@ -269,7 +270,7 @@ function sessionStatusRequest(
   const url = `${API_BASE}/session/${sessionId}`;
   if (identity === "anonymous-demo") {
     // License-only by explicit choice: no token lookup happens here.
-    return fetch(url, { headers: { ...licenseHeaders() } });
+    return fetchWithColdStartRetry(url, { headers: { ...licenseHeaders() } });
   }
   return strictAuthFetch(url, { headers: { ...licenseHeaders() } });
 }
@@ -606,11 +607,11 @@ export async function strictAuthFetch(
     },
   });
 
-  let response = await fetch(input, withToken(accessToken));
+  let response = await fetchWithColdStartRetry(input, withToken(accessToken));
   if (response.status === 401) {
     const refreshedToken = await refreshWithinBudget();
     if (refreshedToken) {
-      response = await fetch(input, withToken(refreshedToken));
+      response = await fetchWithColdStartRetry(input, withToken(refreshedToken));
     }
   }
 
@@ -714,12 +715,12 @@ async function fetchWithAuthHeaders(
   };
 
   const first = await buildInit();
-  let res = await fetch(input, first.init);
+  let res = await fetchWithColdStartRetry(input, first.init);
   if (res.status !== 401 || (!first.hasBearer && !refreshAnonymous)) return res;
 
   // En 401, intentar refresh + retry una sola vez antes de rendirse.
   if (await tryRefreshSession()) {
-    res = await fetch(input, (await buildInit()).init);
+    res = await fetchWithColdStartRetry(input, (await buildInit()).init);
   }
 
   if (res.status === 401) {
@@ -765,7 +766,7 @@ export interface LicenseStatus {
 }
 
 export async function checkLicense(): Promise<LicenseStatus> {
-  const res = await fetch(`${API_BASE}/license/status`);
+  const res = await fetchWithColdStartRetry(`${API_BASE}/license/status`);
   if (!res.ok) return { licensed: false, message: "Error al verificar licencia" };
   return res.json();
 }
@@ -773,7 +774,7 @@ export async function checkLicense(): Promise<LicenseStatus> {
 export async function activateLicense(
   key: string,
 ): Promise<{ success: boolean; message: string }> {
-  const res = await fetch(`${API_BASE}/license/activate`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/license/activate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ key }),
@@ -1619,7 +1620,7 @@ export interface SavedBeat {
 }
 
 export async function createSession(): Promise<{ session_id: string }> {
-  const res = await fetch(`${API_BASE}/session/new`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/session/new`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await identityHeaders()) },
     body: JSON.stringify({}),
@@ -1635,7 +1636,7 @@ export async function generateBeat(
   sessionId: string,
   params: BeatParams,
 ): Promise<BeatResponse> {
-  const res = await fetch(
+  const res = await fetchWithColdStartRetry(
     `${API_BASE}/session/${sessionId}/beat/generate`,
     {
       method: "POST",
@@ -1664,7 +1665,7 @@ export async function saveBeat(
     body.root_note = params.root_note;
     body.swing_amount = params.swing_amount ?? 0.3;
   }
-  const res = await fetch(`${API_BASE}/beat/save`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/beat/save`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(await identityHeaders()) },
     body: JSON.stringify(body),
@@ -1677,7 +1678,7 @@ export async function saveBeat(
 }
 
 export async function listBeats(): Promise<SavedBeat[]> {
-  const res = await fetch(`${API_BASE}/beats`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/beats`, {
     headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to list beats");
@@ -1685,7 +1686,7 @@ export async function listBeats(): Promise<SavedBeat[]> {
 }
 
 export async function getBeat(beatId: string): Promise<SavedBeat> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/beat/${beatId}`, {
     headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Beat not found");
@@ -1693,7 +1694,7 @@ export async function getBeat(beatId: string): Promise<SavedBeat> {
 }
 
 export async function deleteBeat(beatId: string): Promise<{ message: string }> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/beat/${beatId}`, {
     method: "DELETE",
     headers: { ...(await identityHeaders()) },
   });
@@ -1714,7 +1715,7 @@ export async function fetchBeatAudioBlob(
 ): Promise<Blob> {
   let url = `${API_BASE}/session/${sessionId}/beat/${beatId}/audio`;
   if (stem) url += `?stem=${encodeURIComponent(stem)}`;
-  const res = await fetch(url, {
+  const res = await fetchWithColdStartRetry(url, {
     headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to fetch beat audio");
@@ -1732,7 +1733,7 @@ export async function fetchBeatAudioBlob(
 export async function getSavedBeatAudioUrl(
   beatId: string,
 ): Promise<{ url: string; expires_in: number }> {
-  const res = await fetch(`${API_BASE}/beat/${beatId}/audio`, {
+  const res = await fetchWithColdStartRetry(`${API_BASE}/beat/${beatId}/audio`, {
     headers: { ...(await identityHeaders()) },
   });
   if (!res.ok) throw new Error("Failed to fetch saved beat audio");

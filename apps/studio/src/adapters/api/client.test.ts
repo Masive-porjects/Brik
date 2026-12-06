@@ -1191,6 +1191,35 @@ describe('apiRequest — Authorization header y 401', () => {
     await expect(apiRequest(`${API}/projects`)).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('reintenta una vez un GET que falla por arranque en frío (500) y devuelve el segundo intento', async () => {
+    vi.useFakeTimers();
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-abc' } } });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 'p-1' }) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = apiRequest(`${API}/projects/p-1`);
+    await vi.advanceTimersByTimeAsync(1000);
+    const res = await pending;
+    vi.useRealTimers();
+
+    expect(await res.json()).toEqual({ id: 'p-1' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('no reintenta un POST que falla con 500', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-abc' } } });
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      apiRequest(`${API}/projects`, { method: 'POST', body: '{}' }),
+    ).rejects.toBeInstanceOf(ApiError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('en 401 intenta refresh; si falla, llama a signOut y redirige a /login', async () => {
     mockGetSession.mockResolvedValue({
       data: { session: { access_token: 'tok-expired' } },
