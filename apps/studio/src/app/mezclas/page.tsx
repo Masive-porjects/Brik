@@ -39,6 +39,7 @@ import BrikRecommendationCard from "@/features/brik-ai/BrikRecommendationCard";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
+import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
@@ -533,6 +534,7 @@ function MezclasContent() {
                                   compareSignal={compareSignal}
                                 />
                               </PanelErrorBoundary>
+                              <LoudnessShortfallNote report={workflow.session?.mastering_report ?? null} />
                               {(currentTab === null || currentTab === "productor") &&
                                 workflow.studio && (
                                   <div className="w-full pt-2">

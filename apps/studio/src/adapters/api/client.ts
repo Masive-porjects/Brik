@@ -68,6 +68,17 @@ export interface MasteringReport {
   crest_factor_db: number | null;
   target_lufs: number | null; // target REAL usado (null = no se aplicó loudness)
   warnings: string[]; // en español neutro latinoamericano
+  /** Set only when the master landed clearly under target_lufs (Bloque 5B, IA5). */
+  loudness_shortfall?: LoudnessShortfall | null;
+}
+
+export interface LoudnessShortfall {
+  target_lufs: number;
+  reached_lufs: number;
+  gain_needed_db: number | null;
+  gain_applied_db: number | null;
+  /** gain_capped: the +6 dB loudness cap held it to keep the dynamics. */
+  reason: "gain_capped" | "limiter";
 }
 
 /**

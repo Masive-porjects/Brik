@@ -677,6 +677,7 @@ def target_lufs(
     sample_rate: int,
     target: float,
     loudness_delta_lu: float = 0.0,
+    report: dict[str, float] | None = None,
 ) -> np.ndarray:
     """
     Adjust gain to hit target LUFS (BS.1770-4 measurement).
@@ -693,14 +694,61 @@ def target_lufs(
 
     Robust to silence/empty input: the compliant meter floors at -70 LKFS,
     so the gain is always finite and clamped — never NaN/inf.
+
+    ``report`` (Bloque 5B, IA5), when given, receives ``gain_needed_db`` and
+    ``gain_applied_db`` so the caller can say the cap held the master under
+    its target instead of hiding it. The audio is unchanged by it.
     """
     current = measure_lufs(audio, sample_rate)
     gain_db = target - (current - loudness_delta_lu)
     if not np.isfinite(gain_db):
         gain_db = 6.0  # never emit NaN gain
+    needed_db = float(gain_db)
     gain_db = max(-12, min(6, gain_db))
+    if report is not None:
+        report["gain_needed_db"] = round(needed_db, 2)
+        report["gain_applied_db"] = round(float(gain_db), 2)
     gain_linear = 10 ** (gain_db / 20)
     return audio * gain_linear
+
+
+#: A master this many LU (or more) under its target reports the shortfall.
+LOUDNESS_SHORTFALL_LU = 1.0
+
+
+def loudness_shortfall(
+    target: float,
+    reached: float,
+    gain: dict[str, float],
+    loudness_delta_lu: float = 0.0,
+) -> dict[str, Any] | None:
+    """Why the master is under its target, or ``None`` when it is not.
+
+    ``gain_capped``: the loudness stage needed more than its +6 dB (more would
+    only push the limiter and flatten the dynamics). ``limiter``: the gain was
+    applied, and the limiter took the rest back.
+    """
+    if not np.isfinite(reached) or reached > target + loudness_delta_lu - LOUDNESS_SHORTFALL_LU:
+        return None
+    needed = gain.get("gain_needed_db")
+    applied = gain.get("gain_applied_db")
+    capped = needed is not None and applied is not None and needed > applied + 0.05
+    return {
+        "target_lufs": round(float(target), 1),
+        "reached_lufs": round(float(reached), 1),
+        "gain_needed_db": needed,
+        "gain_applied_db": applied,
+        "reason": "gain_capped" if capped else "limiter",
+    }
+
+
+def shortfall_warning(shortfall: dict[str, Any]) -> str:
+    reached = f"{shortfall['reached_lufs']:.1f}".replace(".", ",").replace("-", "−")
+    target = f"{shortfall['target_lufs']:.1f}".replace(".", ",").replace("-", "−")
+    return (
+        f"El master quedó en {reached} LUFS para no aplastar la dinámica; "
+        f"el objetivo era {target} LUFS."
+    )
 
 
 def final_limit(
@@ -1784,8 +1832,13 @@ def process_audio(
         if texture_recipe is not None
         else 0.0
     )
+    loudness_gain: dict[str, float] = {}
     effected = target_lufs(
-        effected, sr, target_lufs_val, loudness_delta_lu=loudness_delta_lu
+        effected,
+        sr,
+        target_lufs_val,
+        loudness_delta_lu=loudness_delta_lu,
+        report=loudness_gain,
     )
     if texture_adaptation is not None and loudness_delta_lu != 0.0:
         # S5: normalise the PROGRAM, not the noise. The consequence is stated,
@@ -1895,6 +1948,13 @@ def process_audio(
         "dr_ratio": round(dr_ratio, 3) if dr_ratio is not None else None,
         "smart_gate": smart_gate if smart_gate_active else None,
     }
+    # IA5 (Bloque 5B): a master that lands clearly under its target says why.
+    shortfall = loudness_shortfall(
+        target_lufs_val, integrated_lufs, loudness_gain, loudness_delta_lu
+    )
+    if shortfall is not None:
+        result["loudness_shortfall"] = shortfall
+        warnings.append(shortfall_warning(shortfall))
     # S3: the report gains ``texture_adaptation`` ONLY when a recipe was read.
     # No recipe ⇒ no key ⇒ every key of the returned dict is exactly today's.
     if texture_adaptation is not None:

@@ -414,7 +414,9 @@
     "discardConfirmBody": "The masters of every preset and the loaded reference are discarded, and the controls go back to their starting values. The mix stops feeding the master until you mix again. Your original audio, your stems and the project are not deleted.",
     "discardConfirm": "Discard",
     "discardCancel": "Cancel",
-    "resetFailed": "We could not discard the masters. Try again."
+    "resetFailed": "We could not discard the masters. Try again.",
+    "shortfallCapped": "It landed at {reached} LUFS to keep the dynamics from being squashed; target {target} LUFS.",
+    "shortfallLimiter": "It landed at {reached} LUFS: the limiter took back part of the gain; target {target} LUFS."
   },
   "upload": {
     "heroPrefix": "Master Your",

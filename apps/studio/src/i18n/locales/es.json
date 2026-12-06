@@ -414,7 +414,9 @@
     "discardConfirmBody": "Se descartan los masters de todos los presets y la referencia cargada, y los controles vuelven a sus valores iniciales. La mezcla deja de usarse para el master hasta que mezcles de nuevo. Tu audio original, tus stems y el proyecto no se borran.",
     "discardConfirm": "Descartar",
     "discardCancel": "Cancelar",
-    "resetFailed": "No pudimos descartar los masters. Prueba de nuevo."
+    "resetFailed": "No pudimos descartar los masters. Prueba de nuevo.",
+    "shortfallCapped": "Quedó en {reached} LUFS para no aplastar la dinámica; objetivo {target} LUFS.",
+    "shortfallLimiter": "Quedó en {reached} LUFS: el limitador recortó parte de la ganancia; objetivo {target} LUFS."
   },
   "upload": {
     "heroPrefix": "Masteriza Tu",

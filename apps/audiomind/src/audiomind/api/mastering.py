@@ -849,6 +849,7 @@ def _mastering_report_from_engine(result: dict[str, Any]) -> MasteringReport:
         stereo_correlation=result.get("stereo_correlation"),
         target_lufs=result.get("target_lufs"),
         warnings=result.get("warnings", []),
+        loudness_shortfall=result.get("loudness_shortfall"),
     )
 
 

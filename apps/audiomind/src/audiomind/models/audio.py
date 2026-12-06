@@ -642,6 +642,18 @@ class MasterResultMetrics(BaseModel):
     lra: float | None = None
 
 
+class LoudnessShortfall(BaseModel):
+    """Why a master landed under its loudness target (Bloque 5B, IA5)."""
+
+    target_lufs: float
+    reached_lufs: float
+    gain_needed_db: float | None = None
+    gain_applied_db: float | None = None
+    #: ``gain_capped``: the +6 dB loudness gain cap held it, to keep the
+    #: dynamics; ``limiter``: the limiter took the gain back.
+    reason: Literal["gain_capped", "limiter"]
+
+
 class MasteringReport(BaseModel):
     """Delivery compliance report (Compliance Phase 1).
 
@@ -671,6 +683,8 @@ class MasteringReport(BaseModel):
     stereo_correlation: float | None = None
     target_lufs: float | None = None
     warnings: list[str] = Field(default_factory=list)
+    #: Set only when the master landed clearly under target_lufs (Bloque 5B).
+    loudness_shortfall: LoudnessShortfall | None = None
 
 
 class ValidationIssue(BaseModel):
