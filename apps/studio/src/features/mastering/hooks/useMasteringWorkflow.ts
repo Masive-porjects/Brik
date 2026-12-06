@@ -638,19 +638,28 @@ export function useMasteringWorkflow(
       const controller = new AbortController();
       abortRef.current = controller;
 
-      setParams(brikParams);
+      // The proposal decides the sound and the loudness target; the user's
+      // delivery format (sample rate, strict mode) is kept.
+      const merged: MasteringParameters = {
+        ...brikParams,
+        output_sr: params.output_sr,
+        strict_mode: params.strict_mode,
+      };
+      setParams(merged);
       setActivePresetId(presetId);
       setProcessing(true);
       setError(null);
       const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
       try {
-        const result = await studio.process(brikParams, {
+        const result = await studio.process(merged, {
           signal: controller.signal,
           presetId,
           source,
         });
         completeProgress();
-        presetCacheRef.current.set(presetId, result);
+        // Not kept in the preset cache: this master carries the proposal's
+        // deltas, so picking the plain preset later must render it again.
+        presetCacheRef.current.delete(presetId);
         setSession(result);
         return result;
       } catch (err) {
@@ -662,7 +671,7 @@ export function useMasteringWorkflow(
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [studio, completeProgress, t],
+    [studio, completeProgress, t, params.output_sr, params.strict_mode],
   );
 
   /* ── Reset to Original ─────────────────────────────── */

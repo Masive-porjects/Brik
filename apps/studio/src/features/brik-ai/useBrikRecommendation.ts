@@ -80,38 +80,67 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
   const [error, setError] = useState<string | null>(null);
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  const requested = useRef<string | null>(null);
+  // The project whose latest proposal has been read, and the one a proposal
+  // is being (or was) asked for: each happens once per project.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const createdFor = useRef<string | null>(null);
 
   const { projectId, enabled, autoCreate, analysisReady } = deps;
 
-  // Load once per project: the latest proposal, or a new one when asked.
+  // Another project: forget the previous one's proposal (adjusted during
+  // render, React's pattern for state derived from props).
+  // The load below then starts from "loading" without a setState in it.
+  const loadKey = enabled && projectId ? projectId : null;
+  const [trackedKey, setTrackedKey] = useState<string | null>(null);
+  if (trackedKey !== loadKey) {
+    setTrackedKey(loadKey);
+    setRecord(null);
+    setPhase(loadKey ? "loading" : "idle");
+    setError(null);
+  }
+
+  // Read the latest proposal once per project. Opening or closing the card
+  // never reloads it, so a run in progress is never overwritten.
   useEffect(() => {
     if (!enabled || !projectId) return;
-    const key = `${projectId}:${autoCreate && analysisReady}`;
-    if (requested.current === key) return;
-    requested.current = key;
     let alive = true;
-    setPhase("loading");
-    setError(null);
-    (async () => {
-      try {
-        let latest = await latestBrikRecommendation(projectId);
-        if (!latest && autoCreate && analysisReady) {
-          latest = await createBrikRecommendation(projectId);
-        }
+    latestBrikRecommendation(projectId)
+      .then((latest) => {
         if (!alive) return;
         setRecord(latest);
         setPhase(latest ? (latest.result ? "done" : "ready") : "idle");
-      } catch (err) {
+        setLoadedFor(projectId);
+      })
+      .catch((err: unknown) => {
         if (!alive) return;
         setError(err instanceof Error ? err.message : String(err));
         setPhase("error");
-      }
-    })();
+      });
     return () => {
       alive = false;
     };
-  }, [enabled, projectId, autoCreate, analysisReady]);
+  }, [enabled, projectId]);
+
+  // Ask for a proposal when the project has none, the card is open and the
+  // analysis is there (whichever comes last).
+  useEffect(() => {
+    if (!enabled || !projectId || loadedFor !== projectId || record) return;
+    if (!autoCreate || !analysisReady || createdFor.current === projectId) return;
+    createdFor.current = projectId;
+    setPhase("loading");
+    createBrikRecommendation(projectId)
+      .then((created) => {
+        if (depsRef.current.projectId !== projectId) return;
+        setRecord(created);
+        setPhase("ready");
+      })
+      .catch((err: unknown) => {
+        if (depsRef.current.projectId !== projectId) return;
+        createdFor.current = null;
+        setError(err instanceof Error ? err.message : String(err));
+        setPhase("error");
+      });
+  }, [enabled, projectId, loadedFor, record, autoCreate, analysisReady]);
 
   const decide = useCallback(
     async (

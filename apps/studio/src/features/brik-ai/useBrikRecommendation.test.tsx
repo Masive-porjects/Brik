@@ -191,4 +191,48 @@ describe("useBrikRecommendation", () => {
     expect(d.onAdjust).not.toHaveBeenCalled();
     expect(result.current.record?.decision).toBe("discarded");
   });
+
+  it("asks for the proposal once the analysis arrives after the card opened", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(null);
+    api.createBrikRecommendation.mockResolvedValue(brikRecord());
+    const { result, rerender } = renderHook((d: BrikRecommendationDeps) => useBrikRecommendation(d), {
+      initialProps: deps({ analysisReady: false }),
+    });
+    await waitFor(() => expect(result.current.phase).toBe("idle"));
+    expect(api.createBrikRecommendation).not.toHaveBeenCalled();
+
+    rerender(deps({ analysisReady: true }));
+
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    expect(api.createBrikRecommendation).toHaveBeenCalledTimes(1);
+  });
+
+  it("closing and reopening the card during a run neither reloads nor loses the result", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    let finishMaster: (v: unknown) => void = () => {};
+    const runBrikMaster = vi.fn(() => new Promise((r) => (finishMaster = r)));
+    const base = deps({ runBrikMaster: runBrikMaster as never });
+    const { result, rerender } = renderHook((d: BrikRecommendationDeps) => useBrikRecommendation(d), {
+      initialProps: base,
+    });
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    let approving: Promise<void> = Promise.resolve();
+    act(() => {
+      approving = result.current.approve();
+    });
+    await waitFor(() => expect(result.current.phase).toBe("mastering"));
+    rerender({ ...base, autoCreate: false });
+    rerender({ ...base, autoCreate: true });
+    expect(result.current.phase).toBe("mastering");
+
+    await act(async () => {
+      finishMaster({ master_result: { integrated_lufs: -12, true_peak_db: -1 } });
+      await approving;
+    });
+
+    expect(result.current.phase).toBe("done");
+    expect(result.current.record?.result?.integrated_lufs).toBe(-12);
+    expect(api.latestBrikRecommendation).toHaveBeenCalledTimes(1);
+  });
 });

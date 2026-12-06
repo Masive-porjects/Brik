@@ -15,6 +15,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { GhostIcon } from "@/presentation/components/ThemeToggle";
 import { MusicNote } from "@/presentation/components/Player";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
+import { useAuth } from "@/features/auth";
 
 interface SelectWorkflowModalProps {
   isOpen: boolean;
@@ -39,7 +40,11 @@ export default function SelectWorkflowModal({
   // Bloque 5: the second option is "Brik IA te recomienda", available to every
   // user wherever BRIK_AI_RECOMMEND is on; elsewhere the locked card stays.
   const { brik_ai_recommend: brikEnabled } = useBrikFeatures();
-  const aiModeDisabled = !brikEnabled;
+  // The proposal is kept on the project, so a guest (no project) is asked
+  // to sign in instead of landing in a studio without the card.
+  const { user } = useAuth();
+  const needsAccount = brikEnabled && !user;
+  const aiModeDisabled = !brikEnabled || !user;
 
   // Título para el botón de confirmación según el estado del usuario
   const buttonTitle = aiModeDisabled
@@ -259,16 +264,16 @@ export default function SelectWorkflowModal({
 
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-white/5 border border-white/10 text-[var(--text-muted)]">
                           <Lock size={10} />
-                          <span>{t("workflow.lockedBadge", "Próximamente • Fase 6")}</span>
+                          <span>{needsAccount ? t("workflow.brikAccountBadge") : t("workflow.lockedBadge", "Próximamente • Fase 6")}</span>
                         </span>
                       </div>
 
                       <h3 className="text-base font-bold text-[var(--text-muted)] mb-1 flex items-center gap-2">
-                        <span>{t("workflow.aiTitle", "Asistente IA Autónomo")}</span>
+                        <span>{needsAccount ? t("workflow.brikTitle") : t("workflow.aiTitle", "Asistente IA Autónomo")}</span>
                       </h3>
 
                       <p className="text-xs text-[var(--text-muted)] leading-relaxed mb-3">
-                        {t(
+                        {needsAccount ? t("workflow.brikDescription") : t(
                           "workflow.aiDescription",
                           "Un agente neural analiza el espectro sonoro, densidad armónica y rango dinámico para aplicar sugerencias de ecualización y loudness LUFS de forma automatizada."
                         )}
@@ -276,10 +281,10 @@ export default function SelectWorkflowModal({
 
                       <div className="p-2.5 rounded-xl bg-black/30 border border-white/5 text-[11px] text-[var(--text-muted)] leading-relaxed">
                         <span className="font-semibold text-amber-400/90 block mb-0.5">
-                          {t("workflow.lockedNoticeTitle", "Módulo actualmente apagado:")}
+                          {needsAccount ? t("workflow.brikAccountTitle") : t("workflow.lockedNoticeTitle", "Módulo actualmente apagado:")}
                         </span>
                         <span>
-                          {t(
+                          {needsAccount ? t("workflow.brikAccountMessage") : t(
                             "workflow.lockedNoticeMessage",
                             "La red de inferencia acústica se integrará en la fase de Agentes Inteligentes. Todo el flujo actual opera con precisión analógica en Modo Manual."
                           )}
@@ -289,7 +294,7 @@ export default function SelectWorkflowModal({
 
                     <div className="mt-4 pt-3 flex items-center justify-between border-t border-white/5">
                       <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">
-                        {t("workflow.statusLocked", "Bloqueado en esta versión")}
+                        {needsAccount ? t("workflow.brikAccountStatus") : t("workflow.statusLocked", "Bloqueado en esta versión")}
                       </span>
                       <Lock size={13} className="text-[var(--text-muted)]" />
                     </div>

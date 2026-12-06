@@ -86,7 +86,11 @@
     "brikBenefit1": "Preset, loudness and balance proposal",
     "brikBenefit2": "Every adjustment explained in plain language",
     "brikBenefit3": "Loudness-matched A/B comparison",
-    "continueBrik": "See Brik AI recommendation"
+    "continueBrik": "See Brik AI recommendation",
+    "brikAccountBadge": "Account required",
+    "brikAccountTitle": "Sign in to use it:",
+    "brikAccountMessage": "Brik AI keeps every proposal in your project. Create an account or sign in, then upload your track again.",
+    "brikAccountStatus": "Available with your account"
   },
   "auth": {
     "signIn": "Sign In",
@@ -1077,7 +1081,7 @@
     "warnings": "Warnings",
     "mixTitle": "Mix",
     "masterTitle": "Master: {preset} · {lufs} LUFS",
-    "measured": "Measured in your audio: {lufs} LUFS · peak {peak} dBFS · crest {crest} dB · {bpm} BPM",
+    "measured": "Measured in your audio: {lufs} LUFS · peak {peak} dBTP · crest {crest} dB · {bpm} BPM",
     "resultLine": "Done: {preset} delivered {lufs} LUFS and {peak} dBTP.",
     "approve": "Approve",
     "adjust": "Adjust",

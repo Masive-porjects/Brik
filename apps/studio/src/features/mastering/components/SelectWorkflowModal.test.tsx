@@ -9,6 +9,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, loaded: true }));
 vi.mock("@/features/brik-ai/useBrikFeatures", () => ({ useBrikFeatures: () => flags }));
+const auth = vi.hoisted(() => ({ user: { id: "u-1" } as { id: string } | null }));
+vi.mock("@/features/auth", () => ({ useAuth: () => auth }));
 vi.mock("@/i18n/useTranslation", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -18,6 +20,7 @@ import SelectWorkflowModal from "./SelectWorkflowModal";
 describe("SelectWorkflowModal", () => {
   beforeEach(() => {
     flags.brik_ai_recommend = false;
+    auth.user = { id: "u-1" };
   });
   afterEach(() => cleanup());
 
@@ -55,6 +58,20 @@ describe("SelectWorkflowModal", () => {
 
     fireEvent.click(screen.getByText("workflow.continueManual"));
 
+    expect(onConfirm).toHaveBeenCalledWith("manual");
+  });
+
+  it("asks a guest to sign in instead of offering a proposal it cannot keep", () => {
+    flags.brik_ai_recommend = true;
+    auth.user = null;
+    const onConfirm = vi.fn();
+    render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
+
+    expect(screen.getByText("workflow.brikAccountBadge")).toBeTruthy();
+    expect(screen.getByText("workflow.brikAccountMessage")).toBeTruthy();
+    expect(screen.queryByText("workflow.continueBrik")).toBeNull();
+
+    fireEvent.click(screen.getByText("workflow.continueManual"));
     expect(onConfirm).toHaveBeenCalledWith("manual");
   });
 });

@@ -86,7 +86,11 @@
     "brikBenefit1": "Propuesta de preset, loudness y balance",
     "brikBenefit2": "Cada ajuste explicado en lenguaje claro",
     "brikBenefit3": "Comparación A/B con volumen igualado",
-    "continueBrik": "Ver la recomendación de Brik IA"
+    "continueBrik": "Ver la recomendación de Brik IA",
+    "brikAccountBadge": "Requiere cuenta",
+    "brikAccountTitle": "Inicia sesión para usarlo:",
+    "brikAccountMessage": "Brik IA guarda cada propuesta en tu proyecto. Crea una cuenta o inicia sesión y vuelve a subir tu pista.",
+    "brikAccountStatus": "Disponible con tu cuenta"
   },
   "auth": {
     "signIn": "Iniciar sesión",
@@ -1077,7 +1081,7 @@
     "warnings": "Avisos",
     "mixTitle": "Mezcla",
     "masterTitle": "Master: {preset} · {lufs} LUFS",
-    "measured": "Medido en tu audio: {lufs} LUFS · pico {peak} dBFS · cresta {crest} dB · {bpm} BPM",
+    "measured": "Medido en tu audio: {lufs} LUFS · pico {peak} dBTP · cresta {crest} dB · {bpm} BPM",
     "resultLine": "Listo: {preset} entregó {lufs} LUFS y {peak} dBTP.",
     "approve": "Aprobar",
     "adjust": "Ajustar",
