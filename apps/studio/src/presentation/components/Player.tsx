@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import { Play, Pause, ChevronDown, ChevronUp, SkipBack } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import gsap from "gsap";
@@ -9,6 +9,7 @@ import WaveSurfer from "wavesurfer.js";
 import AudioSpectrum from "@/presentation/components/AudioSpectrum";
 import { PRESET_COLORS, DEFAULT_PRESET_COLOR } from "@/core/presets";
 import { useCrossfade } from "@/shared/useCrossfade";
+import { matchedGains } from "@/shared/loudnessMatch";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
@@ -43,6 +44,13 @@ interface PlayerProps {
   studio?: StudioBackend | null;
   /** External signal: every increment fires a note burst over the waves */
   burstSignal?: number;
+  /** Integrated loudness of the original and of the master, for the
+   *  loudness-matched A/B (Bloque 5, R3). */
+  originalLufs?: number | null;
+  masteredLufs?: number | null;
+  /** External signal: every increment switches to the master with the
+   *  loudness matched (the "Comparar" of the Brik IA card). */
+  compareSignal?: number;
 }
 
 function createWS(
@@ -187,12 +195,15 @@ export default function Player({
   presetId,
   studio,
   burstSignal,
+  originalLufs,
+  masteredLufs,
+  compareSignal,
 }: PlayerProps) {
   const studioKey = studio ? JSON.stringify(studio.target) : "";
   const keyOf = (m: MediaLocator | null) =>
     m === null ? null : typeof m === "string" ? m : JSON.stringify(m);
   const masteredKey = keyOf(masteredUrl);
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const overlayOrigRef = useRef<HTMLDivElement>(null);
   const overlayMastRef = useRef<HTMLDivElement>(null);
@@ -596,6 +607,33 @@ export default function Player({
   // signal or the external signal re-fires the note burst over the waves.
   const burstKey = noteBurst + (burstSignal ?? 0);
 
+  /* ── Loudness-matched A/B (Bloque 5, R3) ──────────────
+     On by default: the louder of original and master is turned down to the
+     other one's LUFS so "louder" never passes for "better". The Crudo
+     reference is already rendered at the master's loudness. */
+  const [matchLoudness, setMatchLoudness] = useState(true);
+  const gains = useMemo(() => matchedGains(originalLufs, masteredLufs), [originalLufs, masteredLufs]);
+  const volumeFor = useCallback(
+    (kind: SourceKind): number => {
+      if (!matchLoudness || !gains) return 1;
+      return kind === "original" ? gains.original : kind === "mastered" ? gains.mastered : 1;
+    },
+    [matchLoudness, gains],
+  );
+  // Re-level the audible source when the matching or the measurements change
+  // (the swap itself lands on the right level through the crossfade).
+  useEffect(() => {
+    wsFor(sourceRef.current)?.setVolume(volumeFor(sourceRef.current));
+  }, [volumeFor, wsFor, originalUrl, masteredUrl]);
+
+  // "Comparar" from the Brik IA card: listen to the master, matched.
+  const [seenCompare, setSeenCompare] = useState(compareSignal ?? 0);
+  if ((compareSignal ?? 0) !== seenCompare) {
+    setSeenCompare(compareSignal ?? 0);
+    setMatchLoudness(true);
+    if (masteredUrl) setSource("mastered");
+  }
+
   /* ── Crossfade on toggle (smooth A/B swap) ─────────── */
   useEffect(() => {
     const nextWs = wsFor(source);
@@ -609,9 +647,12 @@ export default function Player({
 
     // Crossfade from previous to next (10ms, no clicks)
     if (prevWs && nextWs && prevWs !== nextWs && liveInstances.has(prevWs)) {
-      crossfade(prevWs, nextWs);
+      crossfade(prevWs, nextWs, volumeFor(source));
     }
     lastActiveWsRef.current = nextWs;
+    // volumeFor is read at swap time only; level changes go through the
+    // re-level effect above, never through a second crossfade.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, wsFor, crossfade]);
 
   /* ── WaveSurfer compression on minimize/expand ───────────
@@ -842,9 +883,26 @@ export default function Player({
           </button>
         </div>
 
-        {hasBoth && (
+        {hasBoth && gains ? (
+          <button
+            type="button"
+            data-testid="player-match-loudness"
+            aria-pressed={matchLoudness}
+            onClick={() => setMatchLoudness((on) => !on)}
+            title={t("player.matchLoudnessHint", { db: Math.abs(gains.offsetDb).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
+            className={`text-[10px] whitespace-nowrap rounded-full border px-2 py-1 transition-colors ${
+              matchLoudness
+                ? "border-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--accent-primary)]/10"
+                : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+            }`}
+          >
+            {matchLoudness
+              ? t("player.matchLoudnessOn", "Volumen igualado")
+              : t("player.matchLoudnessOff", "Volumen real")}
+          </button>
+        ) : hasBoth ? (
           <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap">{t("player.instantSwitch", "Cambio instantáneo")}</span>
-        )}
+        ) : null}
       </div>
 
       {/* Reference hint / status line */}

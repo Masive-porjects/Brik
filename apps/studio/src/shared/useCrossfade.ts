@@ -18,9 +18,10 @@ export function useCrossfade() {
    * - Syncs `toWs` position to `fromWs`
    * - Fades out old, fades in new over 10ms
    * - Preserves play/pause state
+   * - Lands `toWs` on `toVolume` (the loudness-matched level, 1 by default)
    */
   const crossfade = useCallback(
-    (fromWs: WaveSurfer | null, toWs: WaveSurfer | null) => {
+    (fromWs: WaveSurfer | null, toWs: WaveSurfer | null, toVolume = 1) => {
       if (!fromWs || !toWs || fromWs === toWs || fadingRef.current) return;
 
       fadingRef.current = true;
@@ -45,14 +46,14 @@ export function useCrossfade() {
 
         // Linear crossfade: old fades out, new fades in
         fromWs.setVolume(fromVol * (1 - t));
-        toWs.setVolume(t);
+        toWs.setVolume(toVolume * t);
 
         if (step < steps) {
           setTimeout(tick, stepMs);
         } else {
           // Ensure final state is clean
           fromWs.setVolume(0);
-          toWs.setVolume(1);
+          toWs.setVolume(toVolume);
 
           if (playing) toWs.play();
           fadingRef.current = false;
