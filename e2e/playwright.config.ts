@@ -1,5 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// E2E_BASE_URL points the suite at a deployed Studio (e.g. the develop
+// preview) instead of a local dev server, which is then not started.
+const BASE_URL = process.env.E2E_BASE_URL;
+
 export default defineConfig({
   testDir: './tests',
   timeout: 30_000,
@@ -10,7 +14,7 @@ export default defineConfig({
   reporter: [['html', { open: 'never' }], ['list']],
 
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: BASE_URL ?? 'http://localhost:3000',
     trace: 'retain-on-failure',
     video: 'retain-on-failure',
     launchOptions: {
@@ -26,7 +30,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
 
-  webServer: [
+  webServer: BASE_URL ? undefined : [
     {
       command: 'npm run dev --workspace=apps/studio',
       url: 'http://localhost:3000',

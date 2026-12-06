@@ -145,6 +145,7 @@ export default function ProjectList({ onOpen, currentProjectId }: ProjectListPro
                 <button
                   type="button"
                   onClick={() => onOpen(project.id)}
+                  data-project-id={project.id}
                   aria-label={`${t("library.openProject", "Abrir proyecto")}: ${project.name}`}
                   className="flex min-w-0 flex-1 items-start gap-3 text-left cursor-pointer"
                 >
