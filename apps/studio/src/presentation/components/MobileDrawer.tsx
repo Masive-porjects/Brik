@@ -90,7 +90,7 @@ export default function MobileDrawer({
                 </div>
                 <div>
                   <h2 className="text-sm font-bold text-[#f4f4f2]">
-                    Brik
+                    BrikMaster
                   </h2>
                   <p className="text-[9px] text-[var(--text-muted)] uppercase tracking-wider">
                     Studio

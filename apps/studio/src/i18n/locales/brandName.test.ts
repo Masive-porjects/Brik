@@ -41,7 +41,8 @@ describe("BrikMaster brand name", () => {
         .split("\n")
         .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
         .join("\n");
-      return /Brik Studio/.test(code);
+      // "Brik Studio", or the bare "Brik" wordmark as a JSX text node.
+      return /Brik Studio/.test(code) || />\s*Brik\s*</.test(code) || /\bBrik<span/.test(code);
     });
     expect(offenders).toEqual([]);
   });

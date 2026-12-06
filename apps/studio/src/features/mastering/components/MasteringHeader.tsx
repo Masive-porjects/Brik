@@ -86,7 +86,7 @@ export default function MasteringHeader({
             className="w-5 h-5 rounded-md object-contain shrink-0"
           />
           <span className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-            Brik<span className="text-[var(--accent-primary)]">.</span>
+            BrikMaster<span className="text-[var(--accent-primary)]">.</span>
           </span>
         </div>
 

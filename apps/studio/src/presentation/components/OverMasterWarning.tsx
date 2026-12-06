@@ -117,7 +117,7 @@ export default function OverMasterWarning({
                   deseada.
                 </p>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs">
-                  Si decidís continuar, se aplicará una cadena reducida al 80%
+                  Si decides continuar, se aplicará una cadena reducida al 80%
                   para preservar la calidad original.
                 </p>
 
