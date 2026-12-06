@@ -59,7 +59,8 @@ html[data-theme="light"] {
   --surface-elevated: #171821;
   --text-primary: #f4f4f2;
   --text-secondary: #a6adb4;
-  --text-muted: #6c737a;
+  /* 4.5:1 or more on every dark surface up to --bg-elevated (Bloque 5B P1). */
+  --text-muted: #848b92;
   --text-on-accent: #06201e;
   --accent-primary: #6ee9e0;
   --accent-hover: #4ecdc4;

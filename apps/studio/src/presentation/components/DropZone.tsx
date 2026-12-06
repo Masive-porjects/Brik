@@ -132,6 +132,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
         <input
           ref={inputRef}
           type="file"
+          aria-label={t("upload.fileInputLabel")}
           accept=".wav,.mp3,.flac"
           onChange={handleFileInput}
           disabled={disabled}
@@ -202,6 +203,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
       <input
         ref={inputRef}
         type="file"
+        aria-label={t("upload.fileInputLabel")}
         accept=".wav,.mp3,.flac"
         onChange={handleFileInput}
         disabled={disabled}

@@ -252,6 +252,9 @@ export default function MasteringHeader({
         )}
 
         <button
+          type="button"
+          aria-label={mobileMenuOpen ? t("nav.closeMenu") : t("nav.openMenu")}
+          aria-expanded={mobileMenuOpen}
           className="lg:hidden rounded-full w-9 h-9 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-all"
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
         >

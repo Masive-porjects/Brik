@@ -321,7 +321,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
               if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
             }}
           >
-            <input ref={fileInputRef} type="file" accept="audio/*" multiple className="hidden" onChange={e => e.target.files && handleFiles(e.target.files)} />
+            <input ref={fileInputRef} type="file" aria-label={t("upload.fileInputLabel")} accept="audio/*" multiple className="hidden" onChange={e => e.target.files && handleFiles(e.target.files)} />
             <Upload size={48} className="mx-auto mb-4 text-[var(--text-muted)]" />
             <p className="text-lg font-medium text-[var(--text-primary)] mb-1">Arrastra tus tracks aquí</p>
             <p className="text-sm text-[var(--text-muted)]">{t("upload.albumDropHint", { maxMb: MAX_UPLOAD_MB })}</p>

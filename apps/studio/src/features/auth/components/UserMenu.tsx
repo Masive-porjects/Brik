@@ -147,6 +147,7 @@ export default function UserMenu({ onOpenLibrary }: UserMenuProps = {}) {
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         aria-haspopup="true"
+        aria-label={t("nav.accountMenu", { name: displayName })}
         className={`flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full border bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] transition-all text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-primary)] ${
           isAdmin
             ? "border-amber-500/40 hover:border-amber-500/60 shadow-[0_0_12px_rgba(245,158,11,0.15)]"

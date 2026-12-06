@@ -53,7 +53,10 @@
     "chat": "Asistente IA",
     "delivery": "Entrega",
     "report": "Reporte de Cumplimiento",
-    "studio": "Mastering Studio"
+    "studio": "Mastering Studio",
+    "openMenu": "Abrir el menú",
+    "closeMenu": "Cerrar el menú",
+    "accountMenu": "Menú de tu cuenta ({name})"
   },
   "workflow": {
     "stepBadge": "Configuración de Flujo",
@@ -440,7 +443,8 @@
     "cloudStored": "Track guardado en tu biblioteca",
     "or": "o",
     "guestSaveRequiresAccount": "Modo demo: nada se guarda. Crea una cuenta para guardar tus proyectos.",
-    "guestCreateAccountCta": "Crear cuenta"
+    "guestCreateAccountCta": "Crear cuenta",
+    "fileInputLabel": "Elige un archivo de audio"
   },
   "splitter": {
     "title": "Stem",
