@@ -61,7 +61,9 @@ class CreateIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    genre: GenreId | None = None
+    #: A genre, or ``"auto"`` to forget a genre picked before and follow the
+    #: detected one again.
+    genre: GenreId | Literal["auto"] | None = None
 
 
 class DecisionIn(BaseModel):
@@ -104,10 +106,12 @@ async def create_recommendation(
 
     With ``{"genre": ...}`` (the card's genre picker, IA3) the proposal is
     recalculated for that genre and the choice is kept on the project; without
-    a body a genre picked before is reused.
+    a body a genre picked before is reused; ``"auto"`` forgets it.
     """
-    picked: str | None = payload.genre if payload is not None else None
-    if picked is None:
+    asked: str | None = payload.genre if payload is not None else None
+    forget = asked == "auto"
+    picked: str | None = None if forget else asked
+    if picked is None and not forget:
         picked = read_document(_client_for(ctx), project_id, ctx.user_id).brik_genre
     try:
         recommendation = await asyncio.to_thread(
@@ -125,7 +129,9 @@ async def create_recommendation(
     def add(document: ProjectDocument) -> ProjectDocument:
         kept = [*document.brik_recommendations, record][-BRIK_RECOMMENDATIONS_KEPT:]
         document.brik_recommendations = kept
-        if picked is not None:
+        if forget:
+            document.brik_genre = None
+        elif picked is not None:
             document.brik_genre = picked
         document.updated_by = "intelligence"
         return document

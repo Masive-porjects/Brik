@@ -207,6 +207,25 @@ def test_the_picked_genre_is_kept_on_the_project_and_reused(
     assert len(_stored_records(fake_db, pid)) == 2
 
 
+def test_auto_forgets_the_picked_genre(
+    fake_db: _FakeClient, session_holder, brik_on, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "brik_ai_llm", False)
+    session_holder["session"].analysis = _analysis(detected_genre="jazz", genre_confidence=0.7)
+    pid = client.post("/api/projects", json={"name": "P"}, headers=_auth("tok_a")).json()["id"]
+    url = f"/api/projects/{pid}/brik/recommendation"
+
+    client.post(url, json={"genre": "hip_hop"}, headers=_auth("tok_a"))
+    auto = client.post(url, json={"genre": "auto"}, headers=_auth("tok_a"))
+    again = client.post(url, headers=_auth("tok_a"))
+
+    assert auto.status_code == 201, auto.text
+    assert auto.json()["recommendation"]["input"]["genre_source"] == "detected"
+    assert again.json()["recommendation"]["input"]["genre_source"] == "detected"
+    rows = [r for r in fake_db.tables["project_documents"] if r["project_id"] == pid]
+    assert rows[0]["document_json"]["brik_genre"] is None
+
+
 def test_an_unknown_genre_is_422(fake_db: _FakeClient, session_holder, brik_on) -> None:
     pid = client.post("/api/projects", json={"name": "P"}, headers=_auth("tok_a")).json()["id"]
     resp = client.post(
