@@ -21,7 +21,10 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("@/i18n/useTranslation", () => ({
-  useTranslation: () => ({ t: (_k: string, fallback?: string) => fallback ?? _k, locale: "es" }),
+  useTranslation: () => ({
+    t: (_k: string, fallback?: unknown) => (typeof fallback === "string" ? fallback : _k),
+    locale: "es",
+  }),
 }));
 vi.mock("@/lib/api", () => ({ createProject: api.createProject }));
 vi.mock("@/adapters/api/projects", () => ({

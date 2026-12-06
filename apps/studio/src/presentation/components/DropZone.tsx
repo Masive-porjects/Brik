@@ -4,8 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { fadeUp } from "@/shared/motion";
 import { useTranslation } from "@/i18n/useTranslation";
-
-const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+import { MAX_UPLOAD_MB, isUploadTooLarge } from "@/shared/config/upload";
 
 interface DropZoneProps {
   onFileSelected: (file: File) => void;
@@ -63,10 +62,10 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
           );
           return;
         }
-        if (file.size > MAX_FILE_SIZE_BYTES) {
+        if (isUploadTooLarge(file)) {
           onError?.(
             t("common.error"),
-            t("upload.fileTooLarge"),
+            t("upload.fileTooLarge", { maxMb: MAX_UPLOAD_MB }),
           );
           return;
         }
@@ -91,10 +90,10 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
           );
           return;
         }
-        if (file.size > MAX_FILE_SIZE_BYTES) {
+        if (isUploadTooLarge(file)) {
           onError?.(
             t("common.error"),
-            t("upload.fileTooLarge"),
+            t("upload.fileTooLarge", { maxMb: MAX_UPLOAD_MB }),
           );
           return;
         }
@@ -238,7 +237,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
           <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
             {t("upload.dropzoneSubtitle")}
             <br />
-            <span className="text-[var(--text-muted)]">{t("upload.supportedFormats")}</span>
+            <span className="text-[var(--text-muted)]">{t("upload.supportedFormats", { maxMb: MAX_UPLOAD_MB })}</span>
           </p>
         </div>
       </div>

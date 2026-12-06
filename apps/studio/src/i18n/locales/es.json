@@ -401,10 +401,11 @@
     "uploadAnother": "Subir otro track",
     "dropzoneTitle": "Carga tu track para masterizar",
     "dropzoneSubtitle": "Arrastra tu archivo o haz clic para comenzar.",
-    "supportedFormats": "Soporta WAV, MP3 y FLAC — máximo 50MB",
+    "supportedFormats": "Soporta WAV, MP3 y FLAC — máximo {maxMb} MB",
     "uploading": "Subiendo audio...",
     "invalidFormat": "Solo aceptamos archivos WAV, MP3 o FLAC. ¡Mantengamos la compatibilidad!",
-    "fileTooLarge": "El archivo es demasiado grande (máximo 50MB).",
+    "fileTooLarge": "El archivo es demasiado grande (máximo {maxMb} MB).",
+    "albumDropHint": "O haz clic para seleccionar múltiples archivos (WAV, MP3, FLAC — máx {maxMb} MB c/u)",
     "selectFile": "Seleccionar archivo",
     "dropHere": "Suelta tu track aquí",
     "changeTrack": "Arrastra un track diferente",
@@ -754,6 +755,7 @@
     "warnings": "Advertencias detectadas"
   },
   "errors": {
+    "fileTooLarge": "El archivo es demasiado grande (máximo {maxMb} MB). Prueba comprimirlo o exportar en WAV 16-bit / MP3 320 kbps.",
     "serverRestartTitle": "El servidor se reinició",
     "serverRestartMessage": "La sesión se perdió mientras se procesaba. Recarga la página: si la sesión no se recupera sola, sube el audio de nuevo.",
     "analysisTimeout": "El análisis del audio tardó demasiado. Vuelve a subir el track.",

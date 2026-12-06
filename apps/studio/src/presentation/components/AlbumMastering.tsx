@@ -12,6 +12,7 @@ import {
 } from "@/adapters/api/projects";
 import { createProject } from "@/lib/api";
 import { useTranslation } from "@/i18n/useTranslation";
+import { MAX_UPLOAD_MB, isUploadTooLarge } from "@/shared/config/upload";
 import JSZip from "jszip";
 
 type NegotiatedTrack = Omit<AlbumNegotiationTrack, "session_id">;
@@ -143,6 +144,13 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     // Upload all tracks in parallel; each result is kept here, not read back from state.
     const refs = await Promise.all(newTracks.map(async (track, index) => {
       const trackIndex = prior.length + index;
+      if (isUploadTooLarge(track.file)) {
+        patch(trackIndex, {
+          uploadStatus: "error",
+          uploadError: t("upload.fileTooLarge", { maxMb: MAX_UPLOAD_MB }),
+        });
+        return null;
+      }
       patch(trackIndex, { uploadStatus: "uploading" });
       try {
         const ref = await uploadTrack(track.file, (pct) => patch(trackIndex, { uploadProgress: pct }));
@@ -164,7 +172,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     } else {
       setPhase("idle");
     }
-  }, [uploadTrack, analyzeAlbum]);
+  }, [uploadTrack, analyzeAlbum, t]);
 
   const processAlbumMaster = async () => {
     const refs = tracks.map(t => t.ref).filter((s): s is string => s !== null);
@@ -316,7 +324,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             <input ref={fileInputRef} type="file" accept="audio/*" multiple className="hidden" onChange={e => e.target.files && handleFiles(e.target.files)} />
             <Upload size={48} className="mx-auto mb-4 text-[var(--text-muted)]" />
             <p className="text-lg font-medium text-[var(--text-primary)] mb-1">Arrastra tus tracks aquí</p>
-            <p className="text-sm text-[var(--text-muted)]">O haz clic para seleccionar múltiples archivos (WAV, MP3, FLAC — máx 50MB c/u)</p>
+            <p className="text-sm text-[var(--text-muted)]">{t("upload.albumDropHint", { maxMb: MAX_UPLOAD_MB })}</p>
           </div>
         )}
 

@@ -35,6 +35,7 @@ import {
   type Track,
   type MasterRecord,
 } from "@/features/tracks";
+import { MAX_UPLOAD_MB } from "@/shared/config/upload";
 import { useAutosaveDraft, type AutosaveStatus } from "./useAutosaveDraft";
 import {
   idbGetSession,
@@ -448,7 +449,7 @@ export function useMasteringWorkflow(
           } else {
             errMsg = t(
               "errors.fileTooLarge",
-              "El archivo es demasiado grande (máximo 50MB). Prueba comprimirlo o exportar en WAV 16-bit / MP3 320kbps.",
+              { maxMb: MAX_UPLOAD_MB },
             );
           }
         } else if (err instanceof ApiError && !err.hasDetail) {

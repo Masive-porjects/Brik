@@ -401,10 +401,11 @@
     "uploadAnother": "Upload another track",
     "dropzoneTitle": "Load your track to master",
     "dropzoneSubtitle": "Drag and drop your file or click to get started.",
-    "supportedFormats": "Supports WAV, MP3 and FLAC — max 50MB",
+    "supportedFormats": "Supports WAV, MP3 and FLAC — max {maxMb} MB",
     "uploading": "Uploading audio...",
     "invalidFormat": "We only accept WAV, MP3 or FLAC files. Let's keep compatibility!",
-    "fileTooLarge": "File is too large (maximum 50MB).",
+    "fileTooLarge": "File is too large (maximum {maxMb} MB).",
+    "albumDropHint": "Or click to select several files (WAV, MP3, FLAC — max {maxMb} MB each)",
     "selectFile": "Select file",
     "dropHere": "Drop your track here",
     "changeTrack": "Drag a different track",
@@ -754,6 +755,7 @@
     "warnings": "Detected warnings"
   },
   "errors": {
+    "fileTooLarge": "The file is too large (maximum {maxMb} MB). Try compressing it or exporting as 16-bit WAV / 320 kbps MP3.",
     "serverRestartTitle": "Server restarted",
     "serverRestartMessage": "The session was lost during processing. Reload the page: if the session is not restored, upload your audio again.",
     "analysisTimeout": "Audio analysis took too long. Upload the track again.",
