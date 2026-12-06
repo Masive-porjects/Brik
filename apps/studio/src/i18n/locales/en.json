@@ -153,7 +153,7 @@
     "logout": "Sign Out",
     "email": "Email Address",
     "password": "Password",
-    "welcome": "Welcome to Brik",
+    "welcome": "Welcome to BrikMaster",
     "linkInvalid": "The link expired or was opened in another browser. Sign in with your email and password",
     "forgotPasswordLink": "Forgot your password?",
     "forgotPasswordTitle": "Reset your password",
@@ -839,7 +839,7 @@
       "perfiles": "Mastering Profiles",
       "precios": "Pricing",
       "faq": "FAQ",
-      "enterStudio": "Enter Brik Studio",
+      "enterStudio": "Enter BrikMaster",
       "openMenu": "Open menu",
       "closeMenu": "Close menu",
       "menuLabel": "Navigation menu",
@@ -849,7 +849,7 @@
     "hero": {
       "title": "Professional masters in seconds.",
       "subtitle": "Upload your mix and get a sound with punch and dynamics, ready for streaming platforms. Without damaging your original audio.",
-      "ctaEnter": "Enter Brik Studio"
+      "ctaEnter": "Enter BrikMaster"
     },
     "benefits": {
       "title": "Benefits",
@@ -961,7 +961,7 @@
       "toggleClose": "Hide details",
       "delivery": "Final delivery in original WAV format.",
       "batch": "Full album upload and batch processing (Mix and Master multiple tracks at once).",
-      "cta": "Enter Brik Studio"
+      "cta": "Enter BrikMaster"
     },
     "faq": {
       "title": "Frequently asked questions",
@@ -1003,7 +1003,7 @@
       "copy": "© 2026 Brik Audio.",
       "navTitle": "Navigation",
       "nav": {
-        "studio": "Brik Studio",
+        "studio": "BrikMaster",
         "beneficios": "Benefits",
         "brikIA": "BrikIA",
         "comparador": "A/B Comparator",

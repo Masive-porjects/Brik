@@ -213,7 +213,7 @@ export default function MobileDrawer({
             {/* Footer */}
             <div className="mt-auto px-5 py-4 border-t border-white/10 shrink-0">
               <p className="text-[9px] text-[var(--text-muted)] text-center">
-                Brik Studio — Mastering &amp; Mix IA
+                BrikMaster — Mastering &amp; Mix IA
               </p>
             </div>
           </motion.div>

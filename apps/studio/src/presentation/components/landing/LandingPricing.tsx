@@ -82,7 +82,7 @@ export default function LandingPricing() {
                     href="/upload"
                     className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-[var(--color-on-primary)] transition-colors hover:bg-primary-container focus-visible:ring-2 focus-visible:ring-primary/70"
                   >
-                    <span>{t("landing.pricing.cta", "Ingresar a Brik Studio")}</span>
+                    <span>{t("landing.pricing.cta", "Ingresar a BrikMaster")}</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Link>
                 </div>

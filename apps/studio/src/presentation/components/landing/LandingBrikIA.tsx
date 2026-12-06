@@ -191,7 +191,7 @@ export default function LandingBrikIA() {
               </span>
               <Link
                 href="/upload"
-                aria-label={t("landing.hero.ctaEnter", "Ingresar a Brik Studio")}
+                aria-label={t("landing.hero.ctaEnter", "Ingresar a BrikMaster")}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-semibold text-[var(--color-on-primary)] transition-colors hover:bg-primary-container"
               >
                 <span>{t("landing.brikIA.openChatCta", "Probar en Studio")}</span>

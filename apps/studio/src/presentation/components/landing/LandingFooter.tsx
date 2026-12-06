@@ -5,7 +5,7 @@ import { useTranslation } from "@/i18n";
 
 // Real destinations only: the studio route plus the landing section anchors.
 const FOOTER_NAV = [
-  { key: "landing.footer.nav.studio", fallback: "Brik Studio", href: "/upload" },
+  { key: "landing.footer.nav.studio", fallback: "BrikMaster", href: "/upload" },
   { key: "landing.footer.nav.beneficios", fallback: "Beneficios", href: "#beneficios" },
   { key: "landing.footer.nav.brikIA", fallback: "BrikIA", href: "#brik-ia" },
   { key: "landing.footer.nav.comparador", fallback: "Comparador A/B", href: "#comparador" },

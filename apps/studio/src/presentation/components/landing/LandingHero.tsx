@@ -35,7 +35,7 @@ export default function LandingHero() {
           href="/upload"
           className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-8 py-4 font-semibold text-[var(--color-on-primary)] transition-colors hover:bg-primary-container focus-visible:ring-2 focus-visible:ring-primary/70 sm:w-auto"
         >
-          <span>{t("landing.hero.ctaEnter", "Ingresar a Brik Studio")}</span>
+          <span>{t("landing.hero.ctaEnter", "Ingresar a BrikMaster")}</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>

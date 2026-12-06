@@ -4,8 +4,8 @@ import { RegisterForm } from "@/features/auth";
 import AuthLayout from "@/features/auth/components/AuthLayout";
 
 export const metadata: Metadata = {
-  title: "Registro | Brik Studio",
-  description: "Crea una cuenta en Brik Studio y lleva tus producciones musicales al siguiente nivel.",
+  title: "Registro | BrikMaster",
+  description: "Crea una cuenta en BrikMaster y lleva tus producciones musicales al siguiente nivel.",
 };
 
 export default function RegisterPage() {

@@ -153,7 +153,7 @@
     "logout": "Cerrar Sesión",
     "email": "Correo Electrónico",
     "password": "Contraseña",
-    "welcome": "Bienvenido a Brik",
+    "welcome": "Bienvenido a BrikMaster",
     "linkInvalid": "El enlace expiró o se abrió en otro navegador. Inicia sesión con tu correo y contraseña",
     "forgotPasswordLink": "¿Olvidaste tu contraseña?",
     "forgotPasswordTitle": "Recupera tu contraseña",
@@ -839,7 +839,7 @@
       "perfiles": "Perfiles de Master",
       "precios": "Precios",
       "faq": "FAQ",
-      "enterStudio": "Ingresar a Brik Studio",
+      "enterStudio": "Ingresar a BrikMaster",
       "openMenu": "Abrir menú",
       "closeMenu": "Cerrar menú",
       "menuLabel": "Menú de navegación",
@@ -849,7 +849,7 @@
     "hero": {
       "title": "Masters profesionales en segundos.",
       "subtitle": "Sube tu mezcla y obtén un sonido con pegada, dinámica y listo para plataformas de streaming. Sin dañar tu audio original.",
-      "ctaEnter": "Ingresar a Brik Studio"
+      "ctaEnter": "Ingresar a BrikMaster"
     },
     "benefits": {
       "title": "Beneficios",
@@ -961,7 +961,7 @@
       "toggleClose": "Ocultar detalles",
       "delivery": "Entrega final en formato WAV original.",
       "batch": "Carga de álbumes completos y procesamiento por lotes (Mezcla y Master de múltiples tracks a la vez).",
-      "cta": "Ingresar a Brik Studio"
+      "cta": "Ingresar a BrikMaster"
     },
     "faq": {
       "title": "Preguntas frecuentes",
@@ -1003,7 +1003,7 @@
       "copy": "© 2026 Brik Audio.",
       "navTitle": "Navegación",
       "nav": {
-        "studio": "Brik Studio",
+        "studio": "BrikMaster",
         "beneficios": "Beneficios",
         "brikIA": "BrikIA",
         "comparador": "Comparador A/B",

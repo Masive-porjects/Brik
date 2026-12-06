@@ -10,7 +10,7 @@ import Reveal from "./Reveal";
 import type { ABMetricDefinition, ABMetricId, AccentToken } from "./types";
 
 /* ─────────────────────────────────────────────────────────────────────────
-   Real 40s A/B demo: "RESILIENCIA" (Raw mix vs Brik Master)
+   Real 40s A/B demo: "RESILIENCIA" (Raw mix vs BrikMaster)
 
    Two 40-second MP3 stems rendered from the same cut of RESILIENCIA:
    • `/audio/resiliencia-raw.mp3`      (-18.5 LUFS, -6.0 dBTP, unmastered headroom)
