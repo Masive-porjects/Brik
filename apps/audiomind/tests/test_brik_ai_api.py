@@ -340,3 +340,40 @@ def test_a_lost_race_is_retried_once_on_the_fresh_document(
     row = fake_db.tables["project_documents"][0]
     assert row["document_json"]["master_intent"]["preset_id"] == "cinta"
     assert [r["id"] for r in row["document_json"]["brik_recommendations"]] == [resp.json()["id"]]
+
+
+def test_the_flag_is_checked_before_the_project_audio_is_touched(
+    fake_db: _FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "brik_ai_recommend", False)
+    touched: list[bool] = []
+
+    def session_that_downloads() -> SessionData:
+        touched.append(True)
+        raise AssertionError("the session must not be resolved while the flag is off")
+
+    app.dependency_overrides[_dsp_session] = session_that_downloads
+    try:
+        pid = _project()
+        assert _create(pid).status_code == 404
+    finally:
+        app.dependency_overrides.pop(_dsp_session, None)
+    assert touched == []
+
+
+def test_a_decision_with_a_result_cannot_change(
+    fake_db: _FakeClient, session_holder, brik_on
+) -> None:
+    pid = _project()
+    rid = _create(pid).json()["id"]
+    _patch(pid, rid, {"decision": "approved"})
+    _patch(
+        pid,
+        rid,
+        {"result": {"preset_id": "cinematico", "source": "original", "completed_at": "2026-12-06T12:00:00Z"}},
+    )
+
+    resp = _patch(pid, rid, {"decision": "discarded"})
+
+    assert resp.status_code == 409
+    assert _stored_records(fake_db, pid)[0]["decision"] == "approved"

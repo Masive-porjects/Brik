@@ -165,7 +165,7 @@ def test_peaks_at_zero_dbfs_warn_and_name_the_limiter_ceiling():
     warning = next(w for w in rec.warnings if w.code == "peaks_over_zero")
     ceiling = PRESET_CHAINS["claridad"]["limiter_ceiling_db"]
     assert warning.message == (
-        "Hay picos en 0 dBFS: la mezcla toca 0 dB y puede tener recorte digital. "
+        "Hay picos en 0 dBTP: la mezcla toca 0 dB y puede tener recorte digital. "
         f"El limitador del master deja los picos en {fmt(ceiling)} dBTP."
     )
 
@@ -313,3 +313,18 @@ def test_all_copy_is_neutral_spanish_without_voseo():
 )
 def test_fmt_writes_numbers_as_the_spanish_copy_does(value, kwargs, expected):
     assert fmt(value, **kwargs) == expected
+
+
+def test_without_a_clear_genre_the_reference_reads_as_the_general_one() -> None:
+    """Found on the 210 s test audio: "la referencia de referencia"."""
+    rec = _recommend(
+        _analysis(genre="other", confidence=0.3),
+        _bands("other", {6000: -6.0, 10000: -6.0, 15000: -6.0, 60: 6.0, 150: 6.0}),
+    )
+
+    texts = [a.explanation for a in rec.master.adjustments] + [
+        n.explanation for n in rec.master.notes
+    ]
+    assert texts
+    assert all("referencia de referencia" not in t for t in texts)
+    assert any("referencia general" in t for t in texts)

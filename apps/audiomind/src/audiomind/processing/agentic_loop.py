@@ -1489,9 +1489,9 @@ def _master_feedback_loop(
             "text": (
                 _master_summary(measurements)
                 + "\n\nEl máster no convergió. Puedes corregirlo una sola vez: "
-                "mové UN parámetro con `send_to_master` después de mirar las "
+                "mueve UN parámetro con `send_to_master` después de mirar las "
                 "mediciones con `analyze_master_output`. Si no hay nada que "
-                "corregir, respondé con texto y el bucle cierra."
+                "corregir, responde con texto y el bucle cierra."
             ),
         }
     )

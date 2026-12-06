@@ -144,7 +144,7 @@ def _percent(confidence: float) -> str:
 
 def _genre_phrase(genre: str) -> str:
     label = GENRE_LABEL.get(genre)
-    return f"de {label}" if label else "de referencia"
+    return f"de {label}" if label else "general"
 
 
 # ── Rules ───────────────────────────────────────────────────────────────
@@ -368,7 +368,7 @@ def _warnings(
             RecommendationWarning(
                 code="peaks_over_zero",
                 message=(
-                    f"Hay picos en {fmt(analysis.true_peak_db)} dBFS: la mezcla toca "
+                    f"Hay picos en {fmt(analysis.true_peak_db)} dBTP: la mezcla toca "
                     "0 dB y puede tener recorte digital. El limitador del master deja "
                     f"los picos en {fmt(ceiling)} dBTP."
                 ),

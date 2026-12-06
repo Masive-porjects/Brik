@@ -8,7 +8,7 @@ from pathlib import Path
 import audiomind
 
 VOSEO = re.compile(
-    r"\b(querés|podés|tenés|sabés|hacé|elegí|probá|mirá|fijate|reformulás|subí|cargá|tocá)\b",
+    r"\b(querés|podés|tenés|sabés|hacé|elegí|probá|mirá|fijate|reformulás|subí|cargá|tocá|mové|respondé|movés|respondés)\b",
     re.IGNORECASE,
 )
 CHAT_SOURCES = ["api/agent.py", "processing/agentic_loop.py", "services/agent_jobs.py"]

@@ -78,6 +78,7 @@ def _now() -> datetime:
 
 @router.post(
     "/projects/{project_id}/brik/recommendation",
+    dependencies=[Depends(_require_feature)],
     response_model=BrikRecommendationRecord,
     status_code=status.HTTP_201_CREATED,
 )
@@ -87,7 +88,6 @@ async def create_recommendation(
     session: Annotated[SessionData, Depends(_dsp_session)],
 ) -> BrikRecommendationRecord:
     """Measure the project's audio, build the proposal and keep it (pending)."""
-    _require_feature()
     try:
         recommendation = await asyncio.to_thread(
             brik_recommendation.recommend_for_session, session
@@ -113,6 +113,7 @@ async def create_recommendation(
 
 @router.get(
     "/projects/{project_id}/brik/recommendation",
+    dependencies=[Depends(_require_feature)],
     response_model=LatestRecommendationOut,
 )
 async def latest_recommendation(
@@ -120,7 +121,6 @@ async def latest_recommendation(
     ctx: Annotated[UserContext, Depends(get_user_context)],
 ) -> LatestRecommendationOut:
     """The project's most recent proposal, or ``record: null``."""
-    _require_feature()
     client = _client_for(ctx)
     _get_owned_project(client, project_id, ctx.user_id)
     document = read_document(client, project_id, ctx.user_id)
@@ -130,6 +130,7 @@ async def latest_recommendation(
 
 @router.patch(
     "/projects/{project_id}/brik/recommendation/{record_id}",
+    dependencies=[Depends(_require_feature)],
     response_model=BrikRecommendationRecord,
 )
 async def decide_recommendation(
@@ -143,7 +144,6 @@ async def decide_recommendation(
     A result belongs to an approved or adjusted proposal only: a discarded or
     still pending one never ran anything, so it cannot have a result.
     """
-    _require_feature()
     if payload.decision is None and payload.result is None:
         raise HTTPException(422, "Nada que guardar.")
     client = _client_for(ctx)
@@ -157,6 +157,12 @@ async def decide_recommendation(
                 continue
             changed = record.model_copy()
             if payload.decision is not None and payload.decision != record.decision:
+                if record.result is not None:
+                    # The result belongs to the decision that produced it.
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "La propuesta ya tiene un resultado; pide una nueva.",
+                    )
                 changed.decision = payload.decision
                 changed.decided_at = _now()
             if payload.result is not None:
