@@ -97,6 +97,10 @@ export default function LibraryView({
     handleDownloadMaster,
     refresh,
   } = useTrackHistory({ initialPageSize: 8 });
+  // A user with projects and no older tracks gets no empty legacy section:
+  // "your library is empty" under their projects was false (Bloque 4B U4).
+  const hideLegacy =
+    legacyReadOnly && !isLoading && !error && totalCount === 0 && !search && filter === "all";
 
   const [trackToDelete, setTrackToDelete] = useState<Track | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -270,12 +274,14 @@ export default function LibraryView({
             {onOpenProject && (
               <>
                 <ProjectList onOpen={onOpenProject} currentProjectId={currentProjectId} />
-                <h3 className="pt-3 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-                  {t("library.legacyTitle", "Historial anterior (solo lectura)")}
-                </h3>
+                {!hideLegacy && (
+                  <h3 className="pt-3 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                    {t("library.legacyTitle", "Historial anterior (solo lectura)")}
+                  </h3>
+                )}
               </>
             )}
-            {isLoading ? (
+            {hideLegacy ? null : isLoading ? (
               <div className="space-y-3">
                 {[1, 2, 3].map((n) => (
                   <div
@@ -631,18 +637,20 @@ export default function LibraryView({
             )}
           </div>
 
-          {/* Pagination Footer */}
-          <div className="bg-[var(--surface-elevated)]/60">
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              totalCount={totalCount}
-              pageSizeOptions={[5, 8, 15]}
-              onPageChange={handlePageChange}
-              onPageSizeChange={handlePageSizeChange}
-              isLoading={isLoading}
-            />
-          </div>
+          {/* Pagination Footer (older tracks only) */}
+          {!hideLegacy && (
+            <div data-testid="library-pagination" className="bg-[var(--surface-elevated)]/60">
+              <Pagination
+                page={page}
+                pageSize={pageSize}
+                totalCount={totalCount}
+                pageSizeOptions={[5, 8, 15]}
+                onPageChange={handlePageChange}
+                onPageSizeChange={handlePageSizeChange}
+                isLoading={isLoading}
+              />
+            </div>
+          )}
         </motion.div>
 
         {/* Delete Confirmation Modal */}

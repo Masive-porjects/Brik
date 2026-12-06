@@ -28,7 +28,8 @@ export default function FloatingDeliveryPanel({
   return (
     <>
       {/* FAB — alterna el sheet de entrega */}
-      <div className="fixed right-4 bottom-20 z-50 flex flex-col items-center gap-1">
+      {/* Above the module dock: two rows on phones, one from md (Bloque 4B U4). */}
+      <div className="fixed right-4 bottom-48 md:bottom-28 z-50 flex flex-col items-center gap-1">
         <IconButton
           label={t("delivery.delivery", "Entrega")}
           icon={SlidersVertical}
@@ -47,10 +48,10 @@ export default function FloatingDeliveryPanel({
         <div
           role="dialog"
           aria-label={t("delivery.configTitle", "Configuración de entrega")}
-          className="fixed right-4 bottom-24 z-50 overflow-y-auto rounded-2xl p-4"
+          className="fixed right-4 bottom-52 md:bottom-32 z-50 overflow-y-auto rounded-2xl p-4"
           style={{
             width: "min(320px, calc(100vw - 2rem))",
-            maxHeight: "calc(100vh - 140px)",
+            maxHeight: "calc(100vh - 16rem)",
             background: "var(--bg-glass)",
             border: "1px solid var(--border-subtle)",
             backdropFilter: "blur(12px)",

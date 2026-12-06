@@ -38,7 +38,9 @@ describe("ModuleDock layout", () => {
     dock(true);
     const nav = screen.getByRole("navigation");
     expect(nav.className).toMatch(/(^| )left-0( |$)/);
-    expect(nav.className).toMatch(/(^| )right-80( |$)/);
+    // Phones have no side panel: the dock keeps the full width there.
+    expect(nav.className).toMatch(/(^| )right-0( |$)/);
+    expect(nav.className).toMatch(/(^| )md:right-80( |$)/);
     expect(nav.className).toMatch(/(^| )lg:right-96( |$)/);
     expect(nav.className).not.toMatch(/left-1\/2/);
   });

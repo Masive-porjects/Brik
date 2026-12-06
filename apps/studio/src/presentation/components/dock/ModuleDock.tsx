@@ -228,7 +228,7 @@ export default function ModuleDock({
     <nav
       aria-label="Módulos del estudio"
       className={`pointer-events-none fixed bottom-3 sm:bottom-6 left-0 z-50 flex justify-center ${
-        rightPanelOpen ? "right-80 lg:right-96" : "right-0"
+        rightPanelOpen ? "right-0 md:right-80 lg:right-96" : "right-0"
       }`}
     >
       <motion.div

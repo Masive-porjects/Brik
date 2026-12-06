@@ -4,7 +4,7 @@
  * With projects, the older tracks stay listed but read-only: no delete.
  * Without (the previous library), a track can still be deleted.
  */
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 const TRACK = {
@@ -26,10 +26,12 @@ const TRACK = {
   masters: [],
 };
 
+const legacy = vi.hoisted(() => ({ tracks: [] as unknown[], totalCount: 0 }));
+
 vi.mock("../hooks/useTrackHistory", () => ({
   useTrackHistory: () => ({
-    tracks: [TRACK],
-    totalCount: 1,
+    tracks: legacy.tracks,
+    totalCount: legacy.totalCount,
     page: 1,
     pageSize: 8,
     filter: "all",
@@ -61,6 +63,31 @@ const base = { isOpen: true, onClose: vi.fn(), onSelectTrack: vi.fn(), onNewUplo
 
 describe("LibraryView", () => {
   afterEach(() => cleanup());
+  beforeEach(() => {
+    legacy.tracks = [TRACK];
+    legacy.totalCount = 1;
+  });
+
+  it("with projects and no older tracks, shows no empty legacy section", () => {
+    // Bloque 4B U4: under the user's projects it said "Tu biblioteca de
+    // canciones está vacía" and "Mostrando 0 - 0 de 0".
+    legacy.tracks = [];
+    legacy.totalCount = 0;
+    render(<LibraryView {...base} onOpenProject={vi.fn()} />);
+
+    expect(screen.getByTestId("project-list")).toBeTruthy();
+    expect(screen.queryByText("Historial anterior (solo lectura)")).toBeNull();
+    expect(screen.queryByText("Tu biblioteca de canciones está vacía")).toBeNull();
+    expect(screen.queryByTestId("library-pagination")).toBeNull();
+  });
+
+  it("without projects or tracks, still shows the empty library", () => {
+    legacy.tracks = [];
+    legacy.totalCount = 0;
+    render(<LibraryView {...base} />);
+
+    expect(screen.getByText("Tu biblioteca de canciones está vacía")).toBeTruthy();
+  });
 
   it("with projects, lists them and keeps older tracks read-only", () => {
     render(<LibraryView {...base} onOpenProject={vi.fn()} />);

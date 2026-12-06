@@ -58,7 +58,7 @@ export default function FloatingReportCard({
         onClick={() => setExpanded(true)}
         aria-label={t("report.showFullReport")}
         title={t("report.showFullReport")}
-        className="fixed left-4 bottom-28 md:bottom-20 z-50 flex items-center gap-2 rounded-full px-3 py-2 transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
+        className="fixed left-4 bottom-48 md:bottom-28 z-50 flex max-w-[calc(100vw-6rem)] items-center gap-2 rounded-full px-3 py-2 transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
         style={{
           background: "var(--surface-hover)",
           border: "1px solid var(--border-subtle)",
@@ -81,10 +81,10 @@ export default function FloatingReportCard({
   /* Expandida — la tarjeta completa en el mismo rincón */
   return (
     <div
-      className="fixed left-4 bottom-28 md:bottom-20 z-50 overflow-y-auto"
+      className="fixed left-4 bottom-48 md:bottom-28 z-50 overflow-y-auto"
       style={{
         width: "min(380px, calc(100vw - 2rem))",
-        maxHeight: "calc(100vh - 140px)",
+        maxHeight: "calc(100vh - 16rem)",
       }}
     >
       <MasteringReportCard

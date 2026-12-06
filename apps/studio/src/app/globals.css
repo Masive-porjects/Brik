@@ -496,6 +496,14 @@ body {
   --dock-clearance: calc(11rem + env(safe-area-inset-bottom, 0px));
 }
 
+/* Phones: the dock takes two rows and the report pill and delivery button
+   sit in a row above it (bottom-48). */
+@media (max-width: 767px) {
+  :root {
+    --dock-clearance: calc(15rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .pb-dock {
   padding-bottom: var(--dock-clearance);
 }

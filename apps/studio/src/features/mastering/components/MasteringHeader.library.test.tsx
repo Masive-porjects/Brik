@@ -58,3 +58,16 @@ describe("MasteringHeader library button", () => {
     expect(screen.queryByRole("button", { name: "menu-library" })).toBeNull();
   });
 });
+
+describe("MasteringHeader on narrow screens", () => {
+  // Bloque 4B U4: at 375 and 768 px the right-hand group did not wrap and
+  // pushed the user menu and the menu button off the screen.
+  it("lets the actions wrap instead of overflowing the screen", () => {
+    header(true);
+    const nav = screen.getByRole("navigation");
+    const actions = screen.getByRole("button", { name: "Mis Canciones" }).parentElement;
+    expect(nav.className.split(" ")).toContain("flex-wrap");
+    expect(actions?.className.split(" ")).toEqual(expect.arrayContaining(["flex-wrap", "justify-end", "ml-auto"]));
+    expect(actions?.className.split(" ")).not.toContain("shrink-0");
+  });
+});
