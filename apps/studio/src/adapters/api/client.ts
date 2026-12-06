@@ -2273,6 +2273,18 @@ export interface LibraryEntry {
   project: ProjectOut;
   versions: LibraryVersion[];
   draft: { updatedAt: string | null; presetId: string | null } | null;
+  /** The latest Brik IA proposal of the project (Bloque 5), or null. */
+  brik: LibraryBrik | null;
+}
+
+/** A Brik IA proposal as the library lists it. */
+export interface LibraryBrik {
+  decision: "pending" | "approved" | "adjusted" | "discarded";
+  presetId: string;
+  presetName: string;
+  targetLufs: number;
+  createdAt: string;
+  resultLufs: number | null;
 }
 
 interface RawLibraryEntry {
@@ -2286,6 +2298,14 @@ interface RawLibraryEntry {
     created_at: string | null;
   }>;
   draft: { updated_at: string | null; preset_id: string | null } | null;
+  brik?: {
+    decision: LibraryBrik["decision"];
+    preset_id: string;
+    preset_name: string;
+    target_lufs_db: number;
+    created_at: string;
+    result_lufs: number | null;
+  } | null;
 }
 
 const LIBRARY_ROLES = new Set(["original", "mix", "master"]);
@@ -2307,6 +2327,16 @@ export async function listLibrary(): Promise<LibraryEntry[]> {
         createdAt: asset.created_at,
       })),
     draft: entry.draft ? { updatedAt: entry.draft.updated_at, presetId: entry.draft.preset_id } : null,
+    brik: entry.brik
+      ? {
+          decision: entry.brik.decision,
+          presetId: entry.brik.preset_id,
+          presetName: entry.brik.preset_name,
+          targetLufs: entry.brik.target_lufs_db,
+          createdAt: entry.brik.created_at,
+          resultLufs: entry.brik.result_lufs ?? null,
+        }
+      : null,
   }));
 }
 

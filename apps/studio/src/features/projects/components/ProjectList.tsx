@@ -56,6 +56,14 @@ function presetTitle(presetId: string | null): string {
  * loads it in the Studio; deleting asks first, because
  * the project leaves the list at once and is erased after a 30-day grace.
  */
+/** i18n key of each Brik IA decision in the library. */
+const BRIK_DECISION_KEY = {
+  pending: "library.brikDecisionPending",
+  approved: "library.brikDecisionApproved",
+  adjusted: "library.brikDecisionAdjusted",
+  discarded: "library.brikDecisionDiscarded",
+} as const;
+
 export default function ProjectList({ onOpen, currentProjectId }: ProjectListProps) {
   const { t } = useTranslation();
   const [projects, setProjects] = useState<LibraryEntry[] | null>(null);
@@ -170,7 +178,7 @@ export default function ProjectList({ onOpen, currentProjectId }: ProjectListPro
                     <span className="block text-[11px] text-[var(--text-muted)]">
                       {formatDate(project.updatedAt ?? project.createdAt)}
                     </span>
-                    {(versions.length > 0 || entry.draft) && (
+                    {(versions.length > 0 || entry.draft || entry.brik) && (
                       <span className="mt-1.5 flex flex-wrap gap-1.5">
                         {versions.map((version) => (
                           <span
@@ -194,6 +202,17 @@ export default function ProjectList({ onOpen, currentProjectId }: ProjectListPro
                             {t("library.draftSaved", "Borrador guardado")}
                             {entry.draft.presetId ? ` · ${presetTitle(entry.draft.presetId)}` : ""}
                             {entry.draft.updatedAt ? ` · ${formatDate(entry.draft.updatedAt)}` : ""}
+                          </span>
+                        )}
+                        {entry.brik && (
+                          <span
+                            data-testid="library-brik"
+                            className="rounded-lg border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                          >
+                            {t("library.brikProposal", {
+                              preset: entry.brik.presetName,
+                              decision: t(BRIK_DECISION_KEY[entry.brik.decision]),
+                            })}
                           </span>
                         )}
                       </span>

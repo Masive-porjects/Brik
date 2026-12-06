@@ -116,4 +116,26 @@ describe("ProjectList", () => {
     expect(li.textContent).toMatch(/library.versionMasterFromOriginal|.* Brutal/);
     expect(li.textContent).toMatch(/library.draftSaved|.* Cristalino/);
   });
+
+  it("shows the latest Brik IA proposal and its decision (Bloque 5)", async () => {
+    api.listLibrary.mockResolvedValue([
+      {
+        ...entry("p-1", "Con Brik"),
+        brik: {
+          decision: "approved",
+          presetId: "cinematico",
+          presetName: "Épico",
+          targetLufs: -12,
+          createdAt: "2026-12-06T10:00:00Z",
+          resultLufs: -12.1,
+        },
+      },
+      entry("p-2", "Sin Brik"),
+    ]);
+    render(<ProjectList onOpen={vi.fn()} />);
+
+    const tag = await screen.findByTestId("library-brik");
+    expect(tag.textContent).toBe("library.brikProposal Épico library.brikDecisionApproved");
+    expect((screen.getByText("Sin Brik").closest("li") as HTMLElement).querySelector("[data-testid=library-brik]")).toBeNull();
+  });
 });
