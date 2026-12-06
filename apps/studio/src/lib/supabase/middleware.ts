@@ -54,7 +54,9 @@ export async function updateSession(request: NextRequest) {
   const isAuthRoute =
     pathname.startsWith("/login") ||
     pathname.startsWith("/register") ||
-    pathname.startsWith("/auth/callback");
+    pathname.startsWith("/forgot-password") ||
+    pathname.startsWith("/auth/callback") ||
+    pathname.startsWith("/auth/confirm");
 
   const isPublicRoute =
     pathname === "/" ||

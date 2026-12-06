@@ -12,6 +12,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { getLoginSchema, type LoginFormData } from "../schemas/authSchemas";
 import SocialAuthButtons from "./SocialAuthButtons";
 import SocialStatusModal, { type SocialProvider } from "./SocialStatusModal";
+import { isStaleLinkError } from "@/lib/auth/authRedirects";
 
 export default function LoginForm() {
   const router = useRouter();
@@ -48,6 +49,10 @@ export default function LoginForm() {
     }
 
     let message = decodeURIComponent(errorParam);
+    if (isStaleLinkError(errorParam)) {
+      // Expired / used link, or a PKCE link opened in another browser: never show the technical text.
+      return { provider: null, message: t("auth.linkInvalid") };
+    }
     if (
       errorParam === "account_exists_with_different_provider" ||
       errorParam.includes("multiple accounts") ||
@@ -233,6 +238,14 @@ export default function LoginForm() {
                 {errors.password && (
                   <p className="text-[10px] text-red-400 mt-1 pl-1">{errors.password.message}</p>
                 )}
+                <div className="text-right mt-1">
+                  <Link
+                    href="/forgot-password"
+                    className="text-[10px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition-colors"
+                  >
+                    {t("auth.forgotPasswordLink", "¿Olvidaste tu contraseña?")}
+                  </Link>
+                </div>
               </div>
 
               <button
