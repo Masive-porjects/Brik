@@ -426,6 +426,8 @@ class AgentState:
     # Fase 1
     analysis: AnalysisResult | None = None
     diagnosis: str | None = None
+    #: Brik IA's proposal (Bloque 5), set by the analysis job only.
+    brik_recommendation: Any | None = None
     # Fase 2
     stems: dict[str, str] = field(default_factory=dict)
     # Fase 3

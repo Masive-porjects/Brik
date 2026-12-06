@@ -48,6 +48,7 @@ from audiomind.processing.agentic_loop import (
     ToolResult,
 )
 from audiomind.services import (
+    brik_recommendation,
     demo_guard,
     object_keys,
     project_assets,
@@ -265,7 +266,19 @@ def _execute_analyze(
             session.analysis = analysis
             session.verdict = verdict
 
-        state.diagnosis = _diagnose(state, transport)
+        # Bloque 5 (R2): the deterministic proposal ships with the verdict, with
+        # or without an LLM. The LLM only speaks when BRIK_AI_LLM is on.
+        if brik_recommendation.recommend_enabled():
+            state.brik_recommendation = brik_recommendation.recommendation_for(
+                analysis,
+                verdict,
+                stems_ready=bool(session.stem_r2_keys) if session else False,
+                spectrum_measured=band_energies is not None,
+                transport=transport,
+            )
+        state.diagnosis = (
+            _diagnose(state, transport) if brik_recommendation.llm_enabled() else None
+        )
         captured["state"] = state
 
     future = demo_guard.get_or_create_flight(session_id, f"job:{job_id}", _work)
@@ -400,6 +413,11 @@ def build_analyze_result(
     return {
         "session_id": state.session_id,
         "diagnosis": state.diagnosis,
+        "recommendation": (
+            state.brik_recommendation.model_dump(mode="json")
+            if state.brik_recommendation is not None
+            else None
+        ),
         "verdict": (
             state.verdict.model_dump(mode="json") if state.verdict else None
         ),

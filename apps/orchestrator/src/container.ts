@@ -31,6 +31,9 @@ const FORWARDED_ENV_KEYS = [
   "AUDIOMIND_DEBUG",
   "AUDIOMIND_SESSION_STORE_BACKEND",
   "AUDIOMIND_ENVIRONMENT",
+  // Brik IA feature flags (Bloque 5).
+  "BRIK_AI_RECOMMEND",
+  "BRIK_AI_LLM",
 ] as const satisfies readonly (keyof Env)[];
 
 /**

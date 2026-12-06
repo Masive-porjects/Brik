@@ -477,9 +477,11 @@ async def submit_agent_analyze(
     chain: the user has the last word on the route, so the chain may not start
     until they give it.
 
-    Validation mirrors ``submit_agent`` exactly (404 no session, 400 no audio,
-    503 no transport) -- a client that already polls the mix job should not learn
-    a second error vocabulary for the same three failures.
+    Validation mirrors ``submit_agent`` for 404 (no session) and 400 (no audio).
+    Unlike the agent run it never answers 503 for a missing LLM (Bloque 5, R2):
+    the verdict and Brik IA's proposal are deterministic, so the job runs and
+    ships them without a transport. The LLM only adds wording, and only when
+    BRIK_AI_LLM is on.
 
     The duration gate is deliberately ABSENT here. It exists to cap the cost of
     the expensive chain; this job runs no Demucs and no render, so refusing to
@@ -490,13 +492,6 @@ async def submit_agent_analyze(
         raise HTTPException(
             status_code=400, detail="No audio file found for this session"
         )
-
-    try:
-        ensure_transport_available()
-    except TransportUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
 
     record = submit_analyze_job(session_id)
     background_tasks.add_task(run_analyze_job, record.job_id, session_id)

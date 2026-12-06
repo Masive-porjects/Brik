@@ -72,7 +72,11 @@
         "AUDIOMIND_DEBUG": "false",
         "AUDIOMIND_SESSION_STORE_BACKEND": "supabase",
         "AUDIOMIND_R2_BUCKET": "brikmaster-develop",
-        "AUDIOMIND_ENVIRONMENT": "develop"
+        "AUDIOMIND_ENVIRONMENT": "develop",
+        // Bloque 5: "Brik IA recomienda, tu apruebas" on in develop; the LLM
+        // wording stays off (BRIK_AI_LLM) until the owner loads the key.
+        "BRIK_AI_RECOMMEND": "true",
+        "BRIK_AI_LLM": "false"
       },
       "containers": [
         {

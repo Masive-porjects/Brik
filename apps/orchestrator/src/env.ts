@@ -40,4 +40,9 @@ export interface Env {
   // Deployment environment; only "production" may write to the production
   // R2 bucket (audiomind services/storage.py refuse_production_writes).
   AUDIOMIND_ENVIRONMENT?: string;
+
+  // Brik IA (Bloque 5): "true" turns the recommendation on; BRIK_AI_LLM lets
+  // the LLM reword it. Both off unless set.
+  BRIK_AI_RECOMMEND?: string;
+  BRIK_AI_LLM?: string;
 }

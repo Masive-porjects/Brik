@@ -704,17 +704,60 @@ class TestAnalyzeJob:
 
         assert resp.status_code == 400
 
-    def test_no_usable_transport_is_503_not_a_doomed_job(self, agent_env, monkeypatch):
+    def test_no_llm_still_ships_the_verdict_and_the_proposal(self, agent_env, monkeypatch):
+        """Bloque 5 R2: /agent/analyze works without an LLM (no 503)."""
         def unavailable(**kwargs):
             raise al.TransportUnavailableError("no hay credencial del LLM")
 
         monkeypatch.setattr(al, "default_transport", unavailable)
+        monkeypatch.setattr(settings, "brik_ai_recommend", True)
+        monkeypatch.setattr(settings, "brik_ai_llm", False)
         session_id = _register_session(agent_env.tmp_path)
 
         resp = client.post(f"/api/jobs/agent/{session_id}/analyze")
 
-        assert resp.status_code == 503
-        assert agent_env.store._jobs == {}
+        assert resp.status_code == 202
+        body = client.get(f"/api/jobs/agent/{resp.json()['job_id']}").json()
+        assert body["status"] == "completed"
+        result = body["result"]
+        assert result["diagnosis"] is None
+        rec = result["recommendation"]
+        assert rec["text_source"] == "rules"
+        assert rec["route"] == result["verdict"]["recommended_path"]
+        assert rec["master"]["preset_id"]
+        assert rec["master"]["target_lufs_db"] <= -12
+
+    def test_the_llm_is_not_called_while_its_flag_is_off(self, agent_env, monkeypatch):
+        calls = []
+
+        class _Recording:
+            def turn(self, **kwargs):
+                calls.append(kwargs)
+                return SimpleNamespace(text="hola", tool_calls=[])
+
+        monkeypatch.setattr(al, "default_transport", lambda **kwargs: _Recording())
+        monkeypatch.setattr(settings, "brik_ai_recommend", True)
+        monkeypatch.setattr(settings, "brik_ai_llm", False)
+        session_id = _register_session(agent_env.tmp_path)
+
+        job_id = client.post(f"/api/jobs/agent/{session_id}/analyze").json()["job_id"]
+        result = client.get(f"/api/jobs/agent/{job_id}").json()["result"]
+
+        assert calls == []
+        assert result["diagnosis"] is None
+        assert result["recommendation"]["text_source"] == "rules"
+
+    def test_the_proposal_is_absent_while_brik_ai_recommend_is_off(
+        self, agent_env, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "brik_ai_recommend", False)
+        session_id = _register_session(agent_env.tmp_path)
+
+        job_id = client.post(f"/api/jobs/agent/{session_id}/analyze").json()["job_id"]
+        result = client.get(f"/api/jobs/agent/{job_id}").json()["result"]
+
+        assert result["recommendation"] is None
+        assert result["verdict"] is not None
 
     def test_a_dead_llm_does_not_cost_the_user_the_decision(
         self, agent_env, monkeypatch
@@ -728,6 +771,8 @@ class TestAnalyzeJob:
         lo dice con `diagnosis: None` en vez de inventar una.
         """
         monkeypatch.setattr(al, "default_transport", lambda **kwargs: _BoomTransport())
+        monkeypatch.setattr(settings, "brik_ai_recommend", True)
+        monkeypatch.setattr(settings, "brik_ai_llm", True)
         session_id = _register_session(agent_env.tmp_path)
 
         job_id = client.post(f"/api/jobs/agent/{session_id}/analyze").json()["job_id"]
@@ -735,6 +780,8 @@ class TestAnalyzeJob:
 
         assert body["status"] == "completed"
         assert body["result"]["diagnosis"] is None
+        # A dead LLM leaves the rules' wording in place, without an error.
+        assert body["result"]["recommendation"]["text_source"] == "rules"
         # Y la decisión sigue estando.
         assert body["result"]["verdict"]["recommended_path"] in (
             "mix_then_master",

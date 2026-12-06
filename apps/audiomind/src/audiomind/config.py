@@ -325,6 +325,21 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GEMINI_API_KEY", "AUDIOMIND_GEMINI_API_KEY"),
     )
 
+    # ── Brik IA (Bloque 5) ──────────────────────────────────────────────
+    # BRIK_AI_RECOMMEND: "Brik IA recomienda, tú apruebas" (the proposal
+    # endpoints and the studio card). On in develop, off unless set.
+    brik_ai_recommend: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BRIK_AI_RECOMMEND", "AUDIOMIND_BRIK_AI_RECOMMEND"),
+    )
+    # BRIK_AI_LLM: let the LLM reword the proposal and write the analysis
+    # diagnosis, and show the chat. Off by default: every number comes from
+    # the deterministic rules either way.
+    brik_ai_llm: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("BRIK_AI_LLM", "AUDIOMIND_BRIK_AI_LLM"),
+    )
+
     model_config = {
         "env_prefix": "AUDIOMIND_",
         "env_file": str(_BACKEND_DIR / ".env"),
