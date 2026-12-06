@@ -447,7 +447,7 @@ function MezclasContent() {
                         <ModuleDock
                           activeTab={currentTab}
                           onSelect={handleModuleClick}
-                          rightOffset={0}
+                          rightPanelOpen={rightPanelOpen}
                           processingProgress={workflow.processing ? workflow.progress : 0}
                           lufs={lufsReading(workflow.session)}
                         />
@@ -464,7 +464,7 @@ function MezclasContent() {
                       <div
                         className={`relative z-[1] w-full px-4 lg:px-6 mt-3 pt-2 pb-2 ${
                           currentTab === null || currentTab === "productor"
-                            ? "flex-1 flex flex-col justify-center min-h-0"
+                            ? "flex-1 flex flex-col justify-center min-h-0 pb-dock"
                             : "shrink-0"
                         }`}
                       >
@@ -507,7 +507,7 @@ function MezclasContent() {
 
                       {/* Scrollable Tab Canvas */}
                       <div
-                        className={`relative z-[1] w-full min-h-0 overflow-y-auto px-4 lg:px-6 pt-4 pb-40 ${
+                        className={`relative z-[1] w-full min-h-0 overflow-y-auto px-4 lg:px-6 pt-4 pb-dock ${
                           sheetTab !== null || currentTab === null
                             ? "hidden"
                             : "flex-1"
@@ -575,7 +575,7 @@ function MezclasContent() {
                         <ModuleDock
                           activeTab={currentTab}
                           onSelect={handleModuleClick}
-                          rightOffset={0}
+                          rightPanelOpen={rightPanelOpen}
                           processingProgress={workflow.processing ? workflow.progress : 0}
                           lufs={lufsReading(workflow.session)}
                         />

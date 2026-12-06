@@ -489,8 +489,15 @@ body {
    `pb-36` on the same element and collapse the clearance to 0px on every
    device without a home indicator (Android, desktop) — content ended up
    underneath the dock. This one is additive and cannot collapse. */
+:root {
+  /* Height the floating module dock can cover: the dock (~66px), its
+     fisheye lift and hover label (~90px more) and its bottom offset.
+     Bloque 4B U3: every scroll area above the dock ends this high. */
+  --dock-clearance: calc(11rem + env(safe-area-inset-bottom, 0px));
+}
+
 .pb-dock {
-  padding-bottom: calc(10rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--dock-clearance);
 }
 
 /* ── Global Interactive Cursors ────────────────────── */

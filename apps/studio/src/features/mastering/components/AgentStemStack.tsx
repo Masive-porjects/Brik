@@ -460,11 +460,18 @@ export default function AgentStemStack({
   );
 
   if (visibleStems.length === 0) {
-    // Not separated yet (or the manifest is still loading): mount no player.
-    if (manifestLoading || !onSeparate) return null;
+    // Not separated yet: mount no player. While the manifest loads, the same
+    // card is laid out invisibly so its answer does not move the centred
+    // Player (Bloque 4B U3, CLS).
+    if (!onSeparate) return null;
+    const placeholder = manifestLoading;
     return (
       <div
-        className="w-full flex flex-col items-center gap-2 rounded-2xl p-3 text-center backdrop-blur-2xl"
+        data-testid={placeholder ? "stem-stack-placeholder" : undefined}
+        aria-hidden={placeholder ? "true" : undefined}
+        className={`w-full flex flex-col items-center gap-2 rounded-2xl p-3 text-center backdrop-blur-2xl ${
+          placeholder ? "invisible" : ""
+        }`}
         style={{
           background: "var(--bg-glass-elevated)",
           border: "1px solid var(--border-subtle)",

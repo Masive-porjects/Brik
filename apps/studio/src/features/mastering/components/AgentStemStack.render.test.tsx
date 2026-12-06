@@ -72,6 +72,29 @@ describe("AgentStemStack on a project without stems", () => {
   });
 });
 
+describe("AgentStemStack while the manifest loads", () => {
+  // Bloque 4B U3: it rendered nothing until the manifest answered, then the
+  // "not separated" card appeared and pushed the centred Player up (CLS).
+  it("reserves the card's space, hidden, until the manifest answers", async () => {
+    let answer: (names: string[]) => void = () => undefined;
+    const studio = fakeStudio([]);
+    (studio.stems as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise<string[]>((resolve) => { answer = resolve; }),
+    );
+
+    render(<AgentStemStack studio={studio} onSeparate={vi.fn()} />);
+
+    const placeholder = screen.getByTestId("stem-stack-placeholder");
+    expect(placeholder.getAttribute("aria-hidden")).toBe("true");
+    expect(placeholder.className).toMatch(/(^| )invisible( |$)/);
+    expect(screen.queryByRole("button", { name: LABELS["productor.separateStems"] })).toBeNull();
+
+    answer([]);
+    await screen.findByRole("button", { name: LABELS["productor.separateStems"] });
+    expect(screen.queryByTestId("stem-stack-placeholder")).toBeNull();
+  });
+});
+
 describe("AgentStemStack on a project with stems", () => {
   it("only asks for the stems the manifest lists", async () => {
     const studio = fakeStudio(["vocals", "drums"]);

@@ -24,11 +24,10 @@ interface ModuleDockProps {
   /** Integrated LUFS of the master result (fallback analysis), null if unknown. */
   lufs: LufsReading;
   /**
-   * Horizontal space (px) reserved on the right by a side panel. The dock
-   * stays centred inside the remaining area instead of sliding underneath
-   * the panel it belongs to.
+   * The analysis side panel (w-80, lg:w-96) is open: the dock centres in the
+   * area left of it instead of covering the panel (Bloque 4B U3).
    */
-  rightOffset?: number;
+  rightPanelOpen?: boolean;
 }
 
 /* ── Fisheye tuning ─────────────────────────────────────
@@ -60,7 +59,7 @@ export default function ModuleDock({
   onSelect,
   processingProgress,
   lufs,
-  rightOffset = 0,
+  rightPanelOpen = false,
 }: ModuleDockProps) {
   const dockRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -228,8 +227,9 @@ export default function ModuleDock({
   return (
     <nav
       aria-label="Módulos del estudio"
-      className="pointer-events-none fixed bottom-3 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 flex justify-center"
-      style={rightOffset ? { right: rightOffset } : undefined}
+      className={`pointer-events-none fixed bottom-3 sm:bottom-6 left-0 z-50 flex justify-center ${
+        rightPanelOpen ? "right-80 lg:right-96" : "right-0"
+      }`}
     >
       <motion.div
         ref={dockRef}
