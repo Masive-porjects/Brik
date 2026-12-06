@@ -146,6 +146,27 @@ def test_a_band_limited_recording_is_named_honestly():
     assert "faltan los agudos desde unos 8 kHz" in warning.message
 
 
+@pytest.mark.parametrize("mixing", [False, True])
+def test_a_band_limited_recording_gets_no_brightness_and_says_why(mixing):
+    """Bloque 5C A3: with nothing above ~8 kHz, raising the treble only lifts
+    hiss, so no brightness move is proposed and the card says why."""
+    bands = _typical({10000: -10.0, 15000: -16.0})
+    analysis = _analysis(crest_factor_db=17.0, dynamic_range_db=14.0) if mixing else _analysis()
+    rec = _recommend(analysis, bands)
+
+    assert (rec.route == "mix_then_master") is mixing
+    assert "clarity_brightness_db" not in [a.param for a in rec.master.adjustments]
+    note = next(n for n in rec.master.notes if n.code == "band_limited_no_brightness")
+    assert "No subimos el brillo" in note.explanation
+    assert "ruido" in note.explanation
+
+
+def test_a_full_band_recording_still_gets_its_brightness():
+    rec = _recommend(_analysis(), _typical({6000: -6.0, 10000: -6.0}))
+    assert "clarity_brightness_db" in [a.param for a in rec.master.adjustments]
+    assert "band_limited_no_brightness" not in [n.code for n in rec.master.notes]
+
+
 def test_a_very_quiet_recording_is_named_honestly():
     rec = _recommend(_analysis(integrated_lufs=-34.0), _typical())
     warning = next(w for w in rec.warnings if w.code == "recording_quality")

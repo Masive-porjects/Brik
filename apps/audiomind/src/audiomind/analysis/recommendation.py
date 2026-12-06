@@ -247,9 +247,25 @@ def _cap_sentence(capped: bool, cap: float, unit: str = "dB", where: str = "el m
     )
 
 
+def _band_limited_air(deviations: list[ToneDeviation]) -> float | None:
+    """The 10 kHz deviation when the recording has nothing above ~8 kHz
+    (phone takes, heavily compressed files), else ``None``."""
+    air = deviation_at(deviations, 10000)
+    top = deviation_at(deviations, 15000)
+    if air is None or top is None:
+        return None
+    if air <= BAND_LIMITED_AIR_DB and top <= BAND_LIMITED_TOP_DB:
+        return air
+    return None
+
+
 def _brightness(deviations: list[ToneDeviation]) -> ParameterAdjustment | None:
     deviation = deviation_at(deviations, *BRIGHTNESS_BANDS_HZ)
     if deviation is None or abs(deviation) < TONE_THRESHOLD_DB:
+        return None
+    if deviation < 0 and _band_limited_air(deviations) is not None:
+        # Bloque 5C A3: no content up there, so a boost only lifts hiss;
+        # _band_limited_note says so on the card.
         return None
     cap = MAX_DELTA["clarity_brightness_db"]
     step, capped = _proportional(deviation, cap)
@@ -311,11 +327,28 @@ def _compression(analysis: AnalysisResult) -> ParameterAdjustment | None:
     return None
 
 
+def _band_limited_note(deviations: list[ToneDeviation]) -> RecommendationNote | None:
+    """Why a band-limited take gets no brightness move (Bloque 5C A3)."""
+    air = _band_limited_air(deviations)
+    deviation = deviation_at(deviations, *BRIGHTNESS_BANDS_HZ)
+    if air is None or deviation is None or deviation > -TONE_THRESHOLD_DB:
+        return None
+    return RecommendationNote(
+        code="band_limited_no_brightness",
+        explanation=(
+            "No subimos el brillo: la grabación casi no tiene contenido por encima "
+            f"de unos 8 kHz ({fmt(abs(air))} dB menos a 10 kHz que la música "
+            "publicada) y subir esa zona solo levantaría ruido."
+        ),
+    )
+
+
 def _master_notes(deviations: list[ToneDeviation], mixing: bool) -> list[RecommendationNote]:
     """Gaps the master does not move: the chain's reference EQ handles them."""
+    band_limited = _band_limited_note(deviations)
     if mixing:
-        return []
-    notes: list[RecommendationNote] = []
+        return [band_limited] if band_limited else []
+    notes: list[RecommendationNote] = [band_limited] if band_limited else []
     low = deviation_at(deviations, LOW_BAND_HZ)
     if low is not None and abs(low) >= TONE_THRESHOLD_DB:
         where = "por encima" if low > 0 else "por debajo"
@@ -405,11 +438,8 @@ def _quality_reasons(
 ) -> list[str]:
     """Signals that the RECORDING, not the mix, limits the result (IA2)."""
     reasons: list[str] = []
-    air = deviation_at(deviations, 10000)
-    top = deviation_at(deviations, 15000)
-    if air is not None and top is not None and air <= BAND_LIMITED_AIR_DB and (
-        top <= BAND_LIMITED_TOP_DB
-    ):
+    air = _band_limited_air(deviations)
+    if air is not None:
         reasons.append(
             f"faltan los agudos desde unos 8 kHz ({fmt(abs(air))} dB a 10 kHz), "
             "como en grabaciones de celular o archivos muy comprimidos"
