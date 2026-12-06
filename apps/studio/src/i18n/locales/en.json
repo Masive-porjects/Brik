@@ -1022,5 +1022,17 @@
     "panelError": "This section ran into a problem and couldn't be shown. The rest of the studio still works.",
     "panelRetry": "Retry",
     "backToLibrary": "Go to my songs"
+  },
+  "overMaster": {
+    "ariaLabel": "Over-mastering warning",
+    "title": "This audio is already mastered",
+    "confidence": "{pct}% detection confidence",
+    "riskBefore": "Processing it again can cause",
+    "riskTerm": "over-mastering",
+    "riskAfter": ": excessive compression, lost dynamics and unwanted distortion.",
+    "reducedChain": "If you continue, the chain runs at 80% intensity to preserve the original quality.",
+    "cancel": "Cancel",
+    "confirm": "Process anyway",
+    "close": "Close"
   }
 }

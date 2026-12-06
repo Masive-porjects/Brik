@@ -1022,5 +1022,17 @@
     "panelError": "Esta sección tuvo un problema y no se pudo mostrar. El resto del estudio sigue funcionando.",
     "panelRetry": "Reintentar",
     "backToLibrary": "Ir a mis canciones"
+  },
+  "overMaster": {
+    "ariaLabel": "Advertencia de sobremasterización",
+    "title": "Este audio ya cuenta con mastering",
+    "confidence": "{pct}% de confianza en la detección",
+    "riskBefore": "Procesarlo de nuevo puede causar",
+    "riskTerm": "sobremasterización",
+    "riskAfter": ": compresión excesiva, pérdida de dinámica y distorsión no deseada.",
+    "reducedChain": "Si decides continuar, se aplicará una cadena reducida al 80% para preservar la calidad original.",
+    "cancel": "Cancelar",
+    "confirm": "Procesar de todas formas",
+    "close": "Cerrar"
   }
 }

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, ShieldAlert, X } from "lucide-react";
+import { useTranslation } from "@/i18n/useTranslation";
 
 interface OverMasterWarningProps {
   open: boolean;
@@ -22,6 +23,7 @@ export default function OverMasterWarning({
   onConfirm,
   onCancel,
 }: OverMasterWarningProps) {
+  const { t } = useTranslation();
   /* Close on ESC → cancel */
   useEffect(() => {
     if (!open) return;
@@ -55,7 +57,7 @@ export default function OverMasterWarning({
               key="overmaster-panel"
               role="alertdialog"
               aria-modal="true"
-              aria-label="Advertencia de sobremasterización"
+              aria-label={t("overMaster.ariaLabel")}
               className="pointer-events-auto relative w-full max-w-md flex flex-col overflow-hidden rounded-2xl
                 border shadow-[var(--shadow-heavy)]
                 backdrop-blur-2xl backdrop-saturate-150"
@@ -91,7 +93,7 @@ export default function OverMasterWarning({
                   className="text-lg font-semibold text-[var(--text-primary)] mb-2"
                   style={{ letterSpacing: "-0.02em" }}
                 >
-                  Este audio ya cuenta con mastering
+                  {t("overMaster.title")}
                 </h2>
 
                 {/* Confidence badge */}
@@ -104,21 +106,19 @@ export default function OverMasterWarning({
                   }}
                 >
                   <AlertTriangle size={12} />
-                  {pct}% de confianza en la detección
+                  {t("overMaster.confidence", { pct })}
                 </div>
 
                 {/* Message */}
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-xs mb-1">
-                  Procesarlo de nuevo puede causar{" "}
+                  {t("overMaster.riskBefore")}{" "}
                   <span className="font-medium text-amber-400">
-                    sobremasterización
+                    {t("overMaster.riskTerm")}
                   </span>
-                  : compresión excesiva, pérdida de dinámica y distorsión no
-                  deseada.
+                  {t("overMaster.riskAfter")}
                 </p>
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed max-w-xs">
-                  Si decides continuar, se aplicará una cadena reducida al 80%
-                  para preservar la calidad original.
+                  {t("overMaster.reducedChain")}
                 </p>
 
                 {/* Actions */}
@@ -134,7 +134,7 @@ export default function OverMasterWarning({
                       WebkitBackdropFilter: "blur(8px)",
                     }}
                   >
-                    Cancelar
+                    {t("overMaster.cancel")}
                   </button>
                   <button
                     onClick={onConfirm}
@@ -147,7 +147,7 @@ export default function OverMasterWarning({
                       color: "#fbbf24",
                     }}
                   >
-                    Procesar de todas formas
+                    {t("overMaster.confirm")}
                   </button>
                 </div>
               </div>
@@ -155,7 +155,7 @@ export default function OverMasterWarning({
               {/* Close X */}
               <button
                 onClick={onCancel}
-                aria-label="Cerrar"
+                aria-label={t("overMaster.close")}
                 className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center
                   text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]
                   transition-all"
