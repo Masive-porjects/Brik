@@ -973,6 +973,9 @@ def _retry_once_on_lufs_miss(
             analysis_result=analysis,
             intensity_multiplier=_BASE_INTENSITY_MULTIPLIER * _RETRY_INTENSITY_SCALE,
             progress_cb=progress_cb,
+            # Same mix handshake as attempt 1 (Bloque 5C A2): a winning retry
+            # must not deliver a master that ignores the mix.
+            mix_metadata=master_input.mix_metadata,
         )
     except Exception:
         # Retry failed — keep attempt 1; the one-retry cap is consumed.
