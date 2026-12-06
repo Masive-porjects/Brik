@@ -26,6 +26,8 @@ function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = 
     onRefresh: vi.fn(),
     onCompare: vi.fn(),
     onClose: vi.fn(),
+    onMasterAnyway: vi.fn(),
+    onGenreChange: vi.fn(),
   };
   render(
     <BrikRecommendationCard record={record} phase={phase} progress={40} error={error} {...handlers} />,
@@ -114,5 +116,62 @@ describe("BrikRecommendationCard", () => {
     expect(screen.queryByText("brik.approve")).toBeNull();
     fireEvent.click(screen.getByText("brik.refresh"));
     expect(h.onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  describe("Bloque 5B", () => {
+    const mixRec = () =>
+      brikRecord({
+        recommendation: brikRecommendation({
+          ...MIX_ROUTE,
+          mix_reason: "Esta pista necesita mezcla antes del master: tiene la dinámica de una toma sin mezclar.",
+        }),
+      });
+
+    it("IA1: a mix route leads with the mix, its measured reason and the three-step plan", () => {
+      renderCard(mixRec());
+
+      expect(screen.getByText("brik.mixFirstTitle")).toBeTruthy();
+      expect(screen.getByText(/tiene la dinámica de una toma sin mezclar/)).toBeTruthy();
+      const steps = screen.getAllByTestId("brik-step");
+      expect(steps.map((s) => s.getAttribute("data-step"))).toEqual(["split", "mix", "master"]);
+    });
+
+    it("IA1: the plan shows where the run is", () => {
+      renderCard(mixRec(), "mixing");
+
+      const state = screen.getAllByTestId("brik-step").map((s) => s.getAttribute("data-state"));
+      expect(state).toEqual(["done", "active", "pending"]);
+    });
+
+    it("IA1: Masterizar igual is secondary, warns, and masters without the mix", () => {
+      const h = renderCard(mixRec());
+
+      expect(screen.getByText("brik.masterAnywayWarning")).toBeTruthy();
+      fireEvent.click(screen.getByText("brik.masterAnyway"));
+      expect(h.onMasterAnyway).toHaveBeenCalledTimes(1);
+      expect(h.onApprove).not.toHaveBeenCalled();
+    });
+
+    it("IA1: a master-only route shows no mix plan and no Masterizar igual", () => {
+      renderCard(brikRecord());
+
+      expect(screen.queryByText("brik.mixFirstTitle")).toBeNull();
+      expect(screen.queryByText("brik.masterAnyway")).toBeNull();
+    });
+
+    it("IA3: the genre picker recalculates the proposal", () => {
+      const h = renderCard(brikRecord());
+
+      fireEvent.change(screen.getByLabelText("brik.genreLabel"), { target: { value: "jazz" } });
+
+      expect(h.onGenreChange).toHaveBeenCalledWith("jazz");
+    });
+
+    it("IA3: an unsure genre is not shown as chosen", () => {
+      const rec = brikRecommendation();
+      renderCard(brikRecord({ recommendation: { ...rec, input: { ...rec.input, genre: "jazz", genre_confident: false } } }));
+
+      expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).value).toBe("");
+    });
   });
 });

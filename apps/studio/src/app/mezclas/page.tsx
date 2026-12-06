@@ -40,6 +40,7 @@ import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
+import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
@@ -383,7 +384,11 @@ function MezclasContent() {
         />
 
         {/* Main Workspaces Layout */}
-        <div className="flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 flex flex-col lg:flex-row gap-4 overflow-hidden">
+        <div
+          className={`flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 flex flex-col lg:flex-row gap-4 overflow-hidden transition-[padding] duration-300 ${
+            brikOn && brikOpen && brikProjectId ? "lg:pr-[26rem]" : ""
+          }`}
+        >
           <main className="flex-1 h-full w-full flex flex-col min-w-0 relative">
             <div className="flex flex-1 w-full min-h-0 relative">
               <div className="flex-1 w-full flex flex-col min-w-0 relative">
@@ -535,6 +540,13 @@ function MezclasContent() {
                                 />
                               </PanelErrorBoundary>
                               <LoudnessShortfallNote report={workflow.session?.mastering_report ?? null} />
+                              {workflow.session?.mastering_report && (
+                                <FloatingReportCard
+                                  report={workflow.session.mastering_report}
+                                  mode={workflow.session.parameters?.processing_mode ?? "master"}
+                                  platform={workflow.session.parameters?.platform_target ?? null}
+                                />
+                              )}
                               {(currentTab === null || currentTab === "productor") &&
                                 workflow.studio && (
                                   <div className="w-full pt-2">
@@ -766,19 +778,28 @@ function MezclasContent() {
           </p>
         )}
 
-        {/* Brik IA proposal card (Bloque 5): an overlay under the header. */}
+        {/* Brik IA proposal card (Bloque 5B, R1): a side panel with its own
+            scroll on desktop (the workspace makes room for it, so it never
+            covers the player) and a bottom sheet on phones. */}
         <AnimatePresence>
           {brikOn && brikOpen && brikProjectId && (
-            <div key="brik-card" className="pointer-events-none fixed left-4 right-4 top-20 z-40 flex justify-end sm:left-auto sm:w-[24rem]">
+            <div
+              key="brik-card"
+              data-testid="brik-card-layer"
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex items-end lg:inset-x-auto lg:bottom-28 lg:right-4 lg:top-20 lg:z-40 lg:w-[24rem] lg:items-stretch"
+            >
               <BrikRecommendationCard
                 record={brik.record}
                 phase={brik.phase}
                 progress={brik.progress}
                 error={brik.error}
-                onApprove={brik.approve}
+                onApprove={() => void brik.approve()}
                 onAdjust={brik.adjust}
                 onDiscard={brik.discard}
-                onRefresh={brik.refresh}
+                onRefresh={() => void brik.refresh()}
+                onMasterAnyway={() => void brik.approve({ masterOnly: true })}
+                onGenreChange={(genre) => void brik.refresh(genre)}
+                mixSkipped={brik.mixSkipped}
                 onCompare={() => setCompareSignal((n) => n + 1)}
                 onClose={() => setBrikOpen(false)}
               />

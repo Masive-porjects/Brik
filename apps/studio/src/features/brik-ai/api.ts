@@ -52,10 +52,16 @@ export interface BrikRecommendationInput {
   stems_ready: boolean;
   spectrum_measured: boolean;
   deficiencies: BrikDeficiency[];
+  /** Bloque 5B (IA3): false = the genre is a guess under 75 %. */
+  genre_confident?: boolean;
+  genre_source?: "detected" | "user";
+  detected_genre?: string | null;
 }
 
 export interface BrikParameterAdjustment {
   param: BrikAdjustableParam;
+  /** The safe cap held the move back (Bloque 5B, IA4). */
+  capped?: boolean;
   delta: number;
   explanation: string;
 }
@@ -63,6 +69,7 @@ export interface BrikParameterAdjustment {
 export interface BrikStemTrim {
   stem: BrikStemTrimKey;
   db: number;
+  capped?: boolean;
   explanation: string;
 }
 
@@ -99,6 +106,8 @@ export interface BrikRecommendation {
   rules_version: string;
   route: "mix_then_master" | "master_only";
   summary: string;
+  /** Route mix_then_master only: the measured reason (Bloque 5B, IA1). */
+  mix_reason?: string | null;
   input: BrikRecommendationInput;
   master: BrikMasterRecommendation;
   mix: BrikMixRecommendation | null;
@@ -122,6 +131,21 @@ export interface BrikRecommendationRecord {
   decided_at: string | null;
   result: BrikRecommendationResult | null;
 }
+
+/** Genres the card offers (the analyzer ids; Bloque 5B, IA3). */
+export const BRIK_GENRES = [
+  "hip_hop",
+  "reggaeton",
+  "electronic",
+  "metal",
+  "pop",
+  "rock",
+  "jazz",
+  "acoustic",
+  "classical",
+  "other",
+] as const;
+export type BrikGenre = (typeof BRIK_GENRES)[number];
 
 const brikUrl = (projectId: string, path = ""): string =>
   `${API_BASE}/projects/${encodeURIComponent(projectId)}/brik/recommendation${path}`;
@@ -147,8 +171,10 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
 export async function createBrikRecommendation(
   projectId: string,
   signal?: AbortSignal,
+  genre?: BrikGenre,
 ): Promise<BrikRecommendationRecord> {
-  const res = await apiRequest(brikUrl(projectId), { method: "POST", signal });
+  const init: RequestInit = genre ? json("POST", { genre }) : { method: "POST" };
+  const res = await apiRequest(brikUrl(projectId), { ...init, signal });
   return res.json();
 }
 

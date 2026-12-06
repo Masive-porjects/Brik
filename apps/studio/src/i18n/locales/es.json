@@ -1112,6 +1112,31 @@
       "adjusted": "Ajustada: los valores propuestos están cargados en los controles.",
       "discarded": "Descartada"
     },
-    "unavailable": "Brik IA no responde en este momento. Sigues en modo manual; lo reintentamos solo."
+    "unavailable": "Brik IA no responde en este momento. Sigues en modo manual; lo reintentamos solo.",
+    "mixFirstTitle": "Esta pista necesita mezcla antes del master",
+    "planLabel": "Plan de Brik IA",
+    "plan": {
+      "split": "Separar los stems",
+      "mix": "Ajustar la mezcla stem por stem",
+      "master": "Masterizar"
+    },
+    "masterAnyway": "Masterizar igual, sin mezclar",
+    "masterAnywayWarning": "El master no arregla el balance entre instrumentos: sin mezclar antes, el resultado puede sonar desequilibrado.",
+    "genreLabel": "Género",
+    "genreUnsure": "No estamos seguros: elige uno",
+    "genres": {
+      "hip_hop": "Hip-hop",
+      "reggaeton": "Reguetón",
+      "electronic": "Electrónica",
+      "metal": "Metal",
+      "pop": "Pop",
+      "rock": "Rock",
+      "jazz": "Jazz",
+      "acoustic": "Acústica",
+      "classical": "Clásica",
+      "other": "Otro / general"
+    },
+    "sheetExpand": "Expandir la propuesta",
+    "sheetCollapse": "Reducir la propuesta"
   }
 }

@@ -19,6 +19,7 @@ import {
   latestBrikRecommendation,
   type BrikRecommendationRecord,
   type BrikRecommendationResult,
+  type BrikGenre,
 } from "./api";
 import { brikMasterParams, brikMixOptions } from "./applyRecommendation";
 
@@ -98,6 +99,8 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
   const [record, setRecord] = useState<BrikRecommendationRecord | null>(null);
   const [phase, setPhase] = useState<BrikPhase>("idle");
   const [progress, setProgress] = useState(0);
+  // "Masterizar igual" ran: the mix-first plan was skipped on purpose.
+  const [mixSkipped, setMixSkipped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const depsRef = useRef(deps);
   depsRef.current = deps;
@@ -204,14 +207,17 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     return true;
   }, [record]);
 
-  /** Approve: run what the proposal says, then keep the result. */
-  const approve = useCallback(async () => {
+  /** Approve: run what the proposal says, then keep the result.
+   *  `masterOnly` is "Masterizar igual" (Bloque 5B, IA1): a mix-first proposal
+   *  mastered straight from the original, skipping the stems and the mix. */
+  const approve = useCallback(async (options: { masterOnly?: boolean } = {}) => {
     const rec = record?.recommendation;
     if (!rec) return;
     setError(null);
     try {
       await decide({ decision: "approved" });
-      const mixed = rec.route === "mix_then_master" && rec.mix !== null;
+      const mixed = !options.masterOnly && rec.route === "mix_then_master" && rec.mix !== null;
+      setMixSkipped(Boolean(options.masterOnly));
       if (mixed) await runMix();
       setPhase("mastering");
       const source = mixed ? "mix" : "original";
@@ -250,14 +256,17 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }
   }, [decide]);
 
-  /** Ask for a fresh proposal (e.g. after a discard or a new mix). */
-  const refresh = useCallback(async () => {
+  /** Ask for a fresh proposal (after a discard or a new mix), or one for the
+   *  genre the user picked (Bloque 5B, IA3; the project keeps the choice). */
+  const refresh = useCallback(async (genre?: BrikGenre) => {
     const { projectId: pid } = depsRef.current;
     if (!pid) return;
     setPhase("loading");
     setError(null);
     try {
-      const created = await createBrikRecommendation(pid);
+      const created = genre
+        ? await createBrikRecommendation(pid, undefined, genre)
+        : await createBrikRecommendation(pid);
       setRecord(created);
       setPhase("ready");
     } catch (err) {
@@ -289,5 +298,5 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [record, current, currentKey, decide]);
 
-  return { record, phase, progress, error, approve, adjust, discard, refresh };
+  return { record, phase, progress, error, mixSkipped, approve, adjust, discard, refresh };
 }

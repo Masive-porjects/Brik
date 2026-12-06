@@ -1,9 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Layers,
   Loader2,
   RotateCcw,
   SlidersHorizontal,
@@ -12,7 +17,7 @@ import {
   Headphones,
 } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
-import type { BrikRecommendationRecord } from "./api";
+import { BRIK_GENRES, type BrikGenre, type BrikRecommendationRecord } from "./api";
 import type { BrikPhase } from "./useBrikRecommendation";
 
 export interface BrikRecommendationCardProps {
@@ -25,10 +30,44 @@ export interface BrikRecommendationCardProps {
   onDiscard: () => void;
   onRefresh: () => void;
   onCompare: () => void;
+  /** "Masterizar igual": master a mix-first proposal without the mix (IA1). */
+  onMasterAnyway?: () => void;
+  /** The genre picker (IA3): recalculates the proposal for that genre. */
+  onGenreChange?: (genre: BrikGenre) => void;
+  /** The user chose "Masterizar igual" for this run. */
+  mixSkipped?: boolean;
   onClose: () => void;
 }
 
 const RUNNING: BrikPhase[] = ["splitting", "mixing", "mastering"];
+
+type StepState = "pending" | "active" | "done";
+const PLAN = ["split", "mix", "master"] as const;
+
+/** Where the mix-first plan is (Bloque 5B, IA1). */
+function planState(
+  phase: BrikPhase,
+  stemsReady: boolean,
+  finished: boolean,
+  mixSkipped: boolean,
+): StepState[] {
+  if (mixSkipped) {
+    const master: StepState = phase === "mastering" ? "active" : phase === "done" ? "done" : "pending";
+    return ["pending", "pending", master];
+  }
+  if (finished) return ["done", "done", "done"];
+  const split: StepState = stemsReady ? "done" : "pending";
+  switch (phase) {
+    case "splitting":
+      return ["active", "pending", "pending"];
+    case "mixing":
+      return ["done", "active", "pending"];
+    case "mastering":
+      return ["done", "done", "active"];
+    default:
+      return [split, "pending", "pending"];
+  }
+}
 
 function useNumber() {
   const { locale } = useTranslation();
@@ -53,8 +92,13 @@ export default function BrikRecommendationCard({
   onRefresh,
   onCompare,
   onClose,
+  onMasterAnyway,
+  onGenreChange,
+  mixSkipped = false,
 }: BrikRecommendationCardProps) {
   const { t } = useTranslation();
+  // Mobile bottom sheet: half height until the user expands it.
+  const [expanded, setExpanded] = useState(false);
   const num = useNumber();
   const rec = record?.recommendation ?? null;
   const running = RUNNING.includes(phase);
@@ -79,22 +123,36 @@ export default function BrikRecommendationCard({
       role="dialog"
       aria-labelledby="brik-card-title"
       data-testid="brik-card"
-      className="pointer-events-auto flex max-h-[calc(100vh-16rem)] w-full flex-col overflow-hidden rounded-2xl border backdrop-blur-2xl"
+      data-expanded={expanded}
+      className={`pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-2xl border backdrop-blur-2xl lg:h-full lg:max-h-none lg:rounded-2xl ${
+        expanded ? "max-h-[88dvh]" : "max-h-[55dvh]"
+      }`}
       style={{
         background: "var(--bg-glass-elevated)",
         borderColor: "var(--border-strong)",
         boxShadow: "var(--shadow-card)",
       }}
     >
-      <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
-        <div className="flex items-center gap-2">
+      <header className="relative flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-subtle)] px-4 pb-3 pt-4 lg:pt-3">
+        <span aria-hidden className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-[var(--border-strong)] lg:hidden" />
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-7 items-center justify-center rounded-lg bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]">
             <Sparkles size={15} />
           </span>
-          <h2 id="brik-card-title" className="text-sm font-semibold text-[var(--text-primary)]">
+          <h2 id="brik-card-title" className="text-sm font-semibold leading-snug text-[var(--text-primary)]">
             {t("brik.title")}
           </h2>
         </div>
+        <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          aria-label={expanded ? t("brik.sheetCollapse") : t("brik.sheetExpand")}
+          className="rounded-full p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] lg:hidden"
+        >
+          {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+        </button>
         <button
           type="button"
           onClick={onClose}
@@ -103,9 +161,10 @@ export default function BrikRecommendationCard({
         >
           <X size={15} />
         </button>
+        </div>
       </header>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 text-xs leading-relaxed">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 text-xs leading-relaxed break-words">
         {phase === "loading" && (
           <p className="flex items-center gap-2 text-[var(--text-secondary)]" role="status">
             <Loader2 size={14} className="animate-spin" />
@@ -119,9 +178,79 @@ export default function BrikRecommendationCard({
 
         {rec && (
           <>
+            {rec.mix && (
+              <section
+                aria-labelledby="brik-mixfirst-title"
+                data-testid="brik-mix-first"
+                className="space-y-2 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-3 py-2.5"
+              >
+                <h3 id="brik-mixfirst-title" className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)]">
+                  <Layers size={14} className="shrink-0 text-[var(--accent-primary)]" />
+                  {t("brik.mixFirstTitle")}
+                </h3>
+                {rec.mix_reason && <p className="text-[var(--text-secondary)]">{rec.mix_reason}</p>}
+                <ol className="space-y-1" aria-label={t("brik.planLabel")}>
+                  {planState(
+                    phase,
+                    rec.mix.stems_ready,
+                    Boolean(record?.result) && record?.result?.source === "mix",
+                    mixSkipped,
+                  ).map(
+                    (state, i) => (
+                      <li
+                        key={PLAN[i]}
+                        data-testid="brik-step"
+                        data-step={PLAN[i]}
+                        data-state={state}
+                        className={`flex items-center gap-2 ${
+                          state === "active" ? "text-[var(--text-primary)] font-semibold" : "text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {state === "done" ? (
+                          <CheckCircle2 size={13} className="shrink-0 text-emerald-300" />
+                        ) : state === "active" ? (
+                          <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent-primary)]" />
+                        ) : (
+                          <Circle size={13} className="shrink-0 text-[var(--text-muted)]" />
+                        )}
+                        <span>
+                          {i + 1}. {t(`brik.plan.${PLAN[i]}`)}
+                          {state === "active" && PLAN[i] === "mix" ? ` · ${Math.round(progress)} %` : ""}
+                        </span>
+                      </li>
+                    ),
+                  )}
+                </ol>
+              </section>
+            )}
+
             <p className="text-sm text-[var(--text-primary)]" data-testid="brik-summary">
               {rec.summary}
             </p>
+
+            <label className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <span>{t("brik.genreLabel")}</span>
+              <select
+                aria-label={t("brik.genreLabel")}
+                value={
+                  rec.input.genre_confident === false && rec.input.genre_source !== "user"
+                    ? ""
+                    : rec.input.genre
+                }
+                disabled={running || !onGenreChange}
+                onChange={(e) => {
+                  if (e.target.value) onGenreChange?.(e.target.value as BrikGenre);
+                }}
+                className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-50"
+              >
+                <option value="">{t("brik.genreUnsure")}</option>
+                {BRIK_GENRES.map((g) => (
+                  <option key={g} value={g}>
+                    {t(`brik.genres.${g}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             {rec.warnings.length > 0 && (
               <ul className="space-y-1.5" aria-label={t("brik.warnings")}>
@@ -225,7 +354,7 @@ export default function BrikRecommendationCard({
         )}
       </div>
 
-      <footer className="space-y-2 border-t border-[var(--border-subtle)] px-4 py-3">
+      <footer className="shrink-0 space-y-2 border-t border-[var(--border-subtle)] px-4 py-3">
         {rec && canDecide && !running && (
           <div className="flex flex-wrap gap-2">
             <button
@@ -252,6 +381,22 @@ export default function BrikRecommendationCard({
               <X size={14} />
               {t("brik.discard")}
             </button>
+          </div>
+        )}
+
+        {rec?.mix && canDecide && !running && onMasterAnyway && (
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={onMasterAnyway}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] underline-offset-2 transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] hover:underline"
+            >
+              {t("brik.masterAnyway")}
+            </button>
+            <p className="flex gap-1.5 text-[10px] text-amber-200/90">
+              <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+              <span>{t("brik.masterAnywayWarning")}</span>
+            </p>
           </div>
         )}
 

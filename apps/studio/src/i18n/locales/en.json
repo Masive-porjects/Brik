@@ -1112,6 +1112,31 @@
       "adjusted": "Adjusted: the proposed values are loaded in the controls.",
       "discarded": "Discarded"
     },
-    "unavailable": "Brik AI is not responding right now. You stay in manual mode; we keep retrying."
+    "unavailable": "Brik AI is not responding right now. You stay in manual mode; we keep retrying.",
+    "mixFirstTitle": "This track needs a mix before the master",
+    "planLabel": "Brik AI plan",
+    "plan": {
+      "split": "Split the stems",
+      "mix": "Adjust the mix stem by stem",
+      "master": "Master"
+    },
+    "masterAnyway": "Master anyway, without mixing",
+    "masterAnywayWarning": "Mastering does not fix the balance between instruments: without a mix first, the result may sound unbalanced.",
+    "genreLabel": "Genre",
+    "genreUnsure": "We are not sure: pick one",
+    "genres": {
+      "hip_hop": "Hip-hop",
+      "reggaeton": "Reggaeton",
+      "electronic": "Electronic",
+      "metal": "Metal",
+      "pop": "Pop",
+      "rock": "Rock",
+      "jazz": "Jazz",
+      "acoustic": "Acoustic",
+      "classical": "Classical",
+      "other": "Other / general"
+    },
+    "sheetExpand": "Expand the proposal",
+    "sheetCollapse": "Shrink the proposal"
   }
 }

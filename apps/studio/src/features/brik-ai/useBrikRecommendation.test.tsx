@@ -287,4 +287,33 @@ describe("useBrikRecommendation", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(api.decideBrikRecommendation).not.toHaveBeenCalled();
   });
+
+  it("5B IA1: Masterizar igual skips the mix and masters the original", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(
+      brikRecord({ recommendation: brikRecommendation(MIX_ROUTE) }),
+    );
+    const studio = studioMock([]);
+    const d = deps({ studio: studio as never });
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.approve({ masterOnly: true }));
+
+    expect(studio.splitStems).not.toHaveBeenCalled();
+    expect(studio.submitMix).not.toHaveBeenCalled();
+    expect(d.runBrikMaster).toHaveBeenCalledWith(expect.anything(), "cinematico", "original");
+    expect(result.current.phase).toBe("done");
+  });
+
+  it("5B IA3: picking a genre asks for a new proposal for that genre", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    api.createBrikRecommendation.mockResolvedValue(brikRecord({ id: "rec-2" }));
+    const { result } = renderHook(() => useBrikRecommendation(deps()));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.refresh("jazz"));
+
+    expect(api.createBrikRecommendation).toHaveBeenCalledWith("p-1", undefined, "jazz");
+    expect(result.current.record?.id).toBe("rec-2");
+  });
 });
