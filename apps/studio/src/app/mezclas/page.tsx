@@ -454,6 +454,7 @@ function MezclasContent() {
                       )}
                     </>
                   ) : (
+                    <>
                     <motion.div
                       className="flex-1 w-full flex flex-col min-h-0 relative"
                       initial={VIEW_TRANSITION.initial}
@@ -570,17 +571,22 @@ function MezclasContent() {
                         </AnimatePresence>
                       </div>
 
-                      {/* Floating Bottom ModuleDock */}
-                      {sheetTab === null && (
-                        <ModuleDock
-                          activeTab={currentTab}
-                          onSelect={handleModuleClick}
-                          rightPanelOpen={rightPanelOpen}
-                          processingProgress={workflow.processing ? workflow.progress : 0}
-                          lufs={lufsReading(workflow.session)}
-                        />
-                      )}
                     </motion.div>
+
+                    {/* Floating Bottom ModuleDock — outside the motion.div: its
+                        entrance transform made this fixed dock position
+                        against the container and jump to the viewport bottom
+                        when the animation ended (CLS 0.125 at 768 px, Bloque 4B U3). */}
+                    {sheetTab === null && (
+                      <ModuleDock
+                        activeTab={currentTab}
+                        onSelect={handleModuleClick}
+                        rightPanelOpen={rightPanelOpen}
+                        processingProgress={workflow.processing ? workflow.progress : 0}
+                        lufs={lufsReading(workflow.session)}
+                      />
+                    )}
+                    </>
                   )}
                 </div>
 

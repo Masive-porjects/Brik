@@ -54,7 +54,7 @@ export default function MobileMasteringView({
     <div className="flex flex-1 w-full min-h-0 flex-col overflow-hidden">
       {/* Player en la parte superior — siempre visible cuando hay sesión cargada */}
       <div className="relative z-[1] w-full shrink-0 px-3 sm:px-4 mt-2 pt-2 pb-1">
-        {session && (
+        {session ? (
           <Player
             originalUrl={sources?.original ?? null}
             masteredUrl={sources?.mastered ?? null}
@@ -63,6 +63,10 @@ export default function MobileMasteringView({
             studio={sources?.studio}
             burstSignal={masterBurst}
           />
+        ) : (
+          // The Player's height on a phone (164 px), held while the session
+          // loads so its arrival does not push the studio down (Bloque 4B U3).
+          <div data-testid="player-placeholder" aria-hidden="true" className="h-41" />
         )}
       </div>
 
