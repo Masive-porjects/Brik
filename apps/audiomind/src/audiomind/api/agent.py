@@ -645,7 +645,7 @@ def chat_with_brik(
             "El motor de IA no está disponible ahora mismo. "
             "Puedo explicarte el veredicto con los datos que tengo: "
             f"{_snapshot_to_context_text(snapshot)[:300]}... "
-            "¿Querés que lo intente de nuevo en un momento?"
+            "¿Quieres que lo intente de nuevo en un momento?"
         )
         _append_to_transcript(session, payload.message, fallback, escalated=False)
         return ChatResponse(reply=fallback, escalation=decision)
@@ -687,7 +687,7 @@ def chat_with_brik(
             escalation=decision,
         )
 
-    reply = turn.text or "No pude generar una respuesta coherente. ¿Reformulás?"
+    reply = turn.text or "No pude generar una respuesta coherente. ¿Puedes reformular la pregunta?"
 
     # Persistir el turno completado
     _append_to_transcript(session, payload.message, reply, escalated=False)
