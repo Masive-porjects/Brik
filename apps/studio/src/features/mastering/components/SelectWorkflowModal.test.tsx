@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, loaded: true }));
+const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, loaded: true, failed: false }));
 vi.mock("@/features/brik-ai/useBrikFeatures", () => ({ useBrikFeatures: () => flags }));
 const auth = vi.hoisted(() => ({ user: { id: "u-1" } as { id: string } | null }));
 vi.mock("@/features/auth", () => ({ useAuth: () => auth }));
@@ -20,6 +20,8 @@ import SelectWorkflowModal from "./SelectWorkflowModal";
 describe("SelectWorkflowModal", () => {
   beforeEach(() => {
     flags.brik_ai_recommend = false;
+    flags.loaded = true;
+    flags.failed = false;
     auth.user = { id: "u-1" };
   });
   afterEach(() => cleanup());
@@ -73,5 +75,18 @@ describe("SelectWorkflowModal", () => {
 
     fireEvent.click(screen.getByText("workflow.continueManual"));
     expect(onConfirm).toHaveBeenCalledWith("manual");
+  });
+
+  it.each([
+    ["while the flags load", { loaded: false, failed: false }, "workflow.brikLoadingBadge"],
+    ["when the flags cannot be read", { loaded: true, failed: true }, "workflow.brikUnavailableBadge"],
+  ])("shows Brik IA, not Próximamente, %s", (_label, state, badge) => {
+    Object.assign(flags, state);
+    render(<SelectWorkflowModal isOpen onConfirm={vi.fn()} />);
+
+    expect(screen.getByText(badge)).toBeTruthy();
+    expect(screen.getByText("workflow.brikTitle")).toBeTruthy();
+    expect(screen.queryByText("workflow.lockedBadge")).toBeNull();
+    expect(screen.queryByText("workflow.continueBrik")).toBeNull();
   });
 });

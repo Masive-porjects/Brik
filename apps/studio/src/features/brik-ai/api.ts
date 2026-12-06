@@ -132,18 +132,15 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-/** The two flags; both off when the backend cannot be reached. */
+/** The two flags. Throws when the backend cannot be reached, so the caller
+ *  can retry instead of hiding Brik IA for the whole visit. */
 export async function fetchBrikFeatures(): Promise<BrikFeatures> {
-  try {
-    const res = await apiRequest(`${API_BASE}/brik/features`);
-    const body = (await res.json()) as Partial<BrikFeatures>;
-    return {
-      brik_ai_recommend: body.brik_ai_recommend === true,
-      brik_ai_llm: body.brik_ai_llm === true,
-    };
-  } catch {
-    return { brik_ai_recommend: false, brik_ai_llm: false };
-  }
+  const res = await apiRequest(`${API_BASE}/brik/features`);
+  const body = (await res.json()) as Partial<BrikFeatures>;
+  return {
+    brik_ai_recommend: body.brik_ai_recommend === true,
+    brik_ai_llm: body.brik_ai_llm === true,
+  };
 }
 
 /** Measure the project's audio and keep a new (pending) proposal. */

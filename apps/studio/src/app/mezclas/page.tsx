@@ -38,6 +38,7 @@ import { useAuth } from "@/features/auth";
 import BrikRecommendationCard from "@/features/brik-ai/BrikRecommendationCard";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
+import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
@@ -96,13 +97,12 @@ function MezclasContent() {
      studio opens in its normal (manual) layout with the proposal card open.
      A saved proposal reopens with the project unless it was discarded. */
   const brikFeatures = useBrikFeatures();
-  const brikOn = brikFeatures.brik_ai_recommend;
-  const [brikOpen, setBrikOpen] = useState(false);
+  const { brikOn, brikOpen, setBrikOpen, showUnavailable, showComingSoon, showManual } = useBrikEntry(
+    masteringMode,
+    setMasteringMode,
+    brikFeatures,
+  );
   const [compareSignal, setCompareSignal] = useState(0);
-  if (brikOn && masteringMode === "ai") {
-    setMasteringMode("manual");
-    setBrikOpen(true);
-  }
   const brikProjectId = workflow.session?.project_id ?? null;
   const brik = useBrikRecommendation({
     projectId: brikProjectId,
@@ -112,6 +112,12 @@ function MezclasContent() {
     studio: workflow.studio,
     runBrikMaster: workflow.runBrikMaster,
     onMixSettled: workflow.handleMixSettled,
+    currentMaster: {
+      session: workflow.session,
+      presetId: workflow.activePresetId,
+      source: workflow.hasMix ? "mix" : "original",
+      processing: workflow.processing,
+    },
     onAdjust: (params, presetId) => {
       workflow.setParams(params);
       workflow.setActivePresetId(presetId);
@@ -383,9 +389,9 @@ function MezclasContent() {
                 {/* AI Mode Workspace */}
                 <div
                   className={`${
-                    masteringMode === "ai" && !isMezclaTab ? "flex" : "hidden"
+                    showComingSoon && !isMezclaTab ? "flex" : "hidden"
                   } flex-1 min-h-0 items-center justify-center overflow-y-auto px-4 py-5 md:px-6 md:py-8`}
-                  aria-hidden={masteringMode !== "ai" || isMezclaTab}
+                  aria-hidden={!showComingSoon || isMezclaTab}
                 >
                   <motion.div
                     className="flex h-full max-h-[min(42rem,100%)] min-h-[28rem] w-full max-w-2xl flex-col"
@@ -434,9 +440,9 @@ function MezclasContent() {
                 {/* Manual Mode Workspace */}
                 <div
                   className={`${
-                    masteringMode === "manual" || isMezclaTab ? "flex" : "hidden"
+                    showManual || isMezclaTab ? "flex" : "hidden"
                   } flex-1 w-full flex-col min-h-0 relative`}
-                  aria-hidden={masteringMode !== "manual" && !isMezclaTab}
+                  aria-hidden={!showManual && !isMezclaTab}
                 >
                   {isMobile === null ? (
                     /* Viewport not measured yet. Rendering either branch would
@@ -640,7 +646,7 @@ function MezclasContent() {
           </main>
 
           {/* Analysis Sidebar Column */}
-          {masteringMode === "manual" && isMobile === false && (
+          {showManual && isMobile === false && (
             <PanelErrorBoundary panel="analysis">
             <AnalysisSidebar
               open={rightPanelOpen}
@@ -745,6 +751,18 @@ function MezclasContent() {
           onClose={() => setWorkflowModalOpen(false)}
           canDismiss={true}
         />
+
+        {/* Brik IA could not be reached: manual mode, a quiet notice, and the
+            card opens by itself once the background retry gets through. */}
+        {showUnavailable && (
+          <p
+            role="status"
+            data-testid="brik-unavailable"
+            className="fixed right-4 top-20 z-40 max-w-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-glass-elevated)] px-3 py-2 text-[11px] text-[var(--text-secondary)] shadow-lg backdrop-blur-2xl"
+          >
+            {t("brik.unavailable")}
+          </p>
+        )}
 
         {/* Brik IA proposal card (Bloque 5): an overlay under the header. */}
         <AnimatePresence>

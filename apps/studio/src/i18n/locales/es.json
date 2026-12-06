@@ -90,7 +90,12 @@
     "brikAccountBadge": "Requiere cuenta",
     "brikAccountTitle": "Inicia sesión para usarlo:",
     "brikAccountMessage": "Brik IA guarda cada propuesta en tu proyecto. Crea una cuenta o inicia sesión y vuelve a subir tu pista.",
-    "brikAccountStatus": "Disponible con tu cuenta"
+    "brikAccountStatus": "Disponible con tu cuenta",
+    "brikLoadingBadge": "Cargando",
+    "brikUnavailableBadge": "No disponible ahora",
+    "brikPendingTitle": "Brik IA:",
+    "brikLoadingMessage": "Comprobando si Brik IA está disponible…",
+    "brikPendingStatus": "Puedes seguir en modo manual"
   },
   "auth": {
     "signIn": "Iniciar sesión",
@@ -1098,6 +1103,7 @@
       "approved": "Aprobada",
       "adjusted": "Ajustada: los valores propuestos están cargados en los controles.",
       "discarded": "Descartada"
-    }
+    },
+    "unavailable": "Brik IA no responde en este momento. Sigues en modo manual; lo reintentamos solo."
   }
 }

@@ -90,7 +90,12 @@
     "brikAccountBadge": "Account required",
     "brikAccountTitle": "Sign in to use it:",
     "brikAccountMessage": "Brik AI keeps every proposal in your project. Create an account or sign in, then upload your track again.",
-    "brikAccountStatus": "Available with your account"
+    "brikAccountStatus": "Available with your account",
+    "brikLoadingBadge": "Loading",
+    "brikUnavailableBadge": "Unavailable right now",
+    "brikPendingTitle": "Brik AI:",
+    "brikLoadingMessage": "Checking whether Brik AI is available…",
+    "brikPendingStatus": "You can keep going in manual mode"
   },
   "auth": {
     "signIn": "Sign In",
@@ -1098,6 +1103,7 @@
       "approved": "Approved",
       "adjusted": "Adjusted: the proposed values are loaded in the controls.",
       "discarded": "Discarded"
-    }
+    },
+    "unavailable": "Brik AI is not responding right now. You stay in manual mode; we keep retrying."
   }
 }
