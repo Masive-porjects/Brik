@@ -739,7 +739,11 @@
     "suggestPulido": "Sugerencia: prueba Pulido",
     "dynamicRangeShort": "Rango Din.",
     "tempo": "Tempo",
-    "genre": "Género"
+    "genre": "Género",
+    "metersOfOriginal": "Medidas del original",
+    "metersOfMaster": "Medidas del master",
+    "metersOfMasterPreset": "Medidas del master · {preset}",
+    "measuredOnMasterVsTarget": "Medido en el master vs objetivo de {preset}"
   },
   "report": {
     "title": "Reporte de Cumplimiento",
@@ -752,7 +756,10 @@
     "bitDepth": "Profundidad de Bits",
     "crestFactor": "Factor de Cresta",
     "statusOk": "Cumple los estándares de entrega",
-    "warnings": "Advertencias detectadas"
+    "warnings": "Advertencias detectadas",
+    "pillMaster": "Master",
+    "showFullReport": "Ver reporte completo",
+    "backToSummary": "Volver al resumen compacto"
   },
   "errors": {
     "fileTooLarge": "El archivo es demasiado grande (máximo {maxMb} MB). Prueba comprimirlo o exportar en WAV 16-bit / MP3 320 kbps.",
@@ -1043,5 +1050,9 @@
     "cancel": "Cancelar",
     "confirm": "Procesar de todas formas",
     "close": "Cerrar"
+  },
+  "dock": {
+    "lufsMaster": "LUFS master",
+    "lufsOriginal": "LUFS original"
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useTranslation } from "@/i18n/useTranslation";
 
 /* ── Dock telemetry tiles ───────────────────────────────
    Display-only compact readouts embedded between the dock's
@@ -54,10 +55,38 @@ export function ProgressTile({ progress }: { progress: number }) {
   );
 }
 
-/** LUFS — integrated loudness of the master result (fallback analysis). */
-export function LufsTile({ lufs }: { lufs: number | null }) {
+/** A loudness reading and the audio it was measured on. */
+export interface LufsReading {
+  value: number | null;
+  source: "master" | "original" | null;
+}
+
+interface LufsSessionLike {
+  master_result?: { integrated_lufs?: number | null } | null;
+  analysis?: { integrated_lufs?: number | null } | null;
+}
+
+/** The master's loudness when a master exists, the original's otherwise. */
+export function lufsReading(session: LufsSessionLike | null | undefined): LufsReading {
+  const master = session?.master_result?.integrated_lufs;
+  if (master !== null && master !== undefined) return { value: master, source: "master" };
+  const original = session?.analysis?.integrated_lufs;
+  if (original !== null && original !== undefined) return { value: original, source: "original" };
+  return { value: null, source: null };
+}
+
+/** LUFS — integrated loudness, labelled with the audio it was measured on (Bloque 4B U2). */
+export function LufsTile({ reading }: { reading: LufsReading }) {
+  const { t } = useTranslation();
+  const lufs = reading.value;
+  const label =
+    reading.source === "master"
+      ? t("dock.lufsMaster", "LUFS master")
+      : reading.source === "original"
+        ? t("dock.lufsOriginal", "LUFS original")
+        : "LUFS";
   return (
-    <TileShell label="LUFS">
+    <TileShell label={label}>
       {lufs === null ? (
         <span className="text-xs font-semibold leading-none text-[var(--text-muted)]">
           —

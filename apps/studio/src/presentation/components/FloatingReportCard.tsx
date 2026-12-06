@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { MasteringReport } from "@/lib/api";
 import MasteringReportCard from "@/components/MasteringReportCard";
 import { CheckCircle2, X } from "lucide-react";
+import { useTranslation } from "@/i18n/useTranslation";
 
 /* ── FloatingReportCard ───────────────────────────────────
    Reporte flotante colapsable: píldora compacta abajo a la izquierda
@@ -37,10 +38,13 @@ export default function FloatingReportCard({
   mode,
   platform,
 }: FloatingReportCardProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   const summary = [
-    `${fmt(report.target_lufs ?? report.lufs_i, 1)} LUFS`,
+    // Measured on the master, never the preset target (Bloque 4B U2).
+    t("report.pillMaster"),
+    `${fmt(report.lufs_i, 1)} LUFS`,
     `${fmt(report.true_peak_dbtp, 2)} dBTP`,
     formatSr(report.output_sr),
     report.output_bit_depth === null ? "—" : `${report.output_bit_depth}-bit`,
@@ -52,8 +56,8 @@ export default function FloatingReportCard({
       <button
         type="button"
         onClick={() => setExpanded(true)}
-        aria-label="Ver reporte completo"
-        title="Ver reporte completo"
+        aria-label={t("report.showFullReport")}
+        title={t("report.showFullReport")}
         className="fixed left-4 bottom-28 md:bottom-20 z-50 flex items-center gap-2 rounded-full px-3 py-2 transition-all duration-200 hover:brightness-110 active:scale-[0.98]"
         style={{
           background: "var(--surface-hover)",
@@ -90,7 +94,7 @@ export default function FloatingReportCard({
         headerAction={
           <button
             type="button"
-            aria-label="Volver al resumen compacto"
+            aria-label={t("report.backToSummary")}
             onClick={() => setExpanded(false)}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-all hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >

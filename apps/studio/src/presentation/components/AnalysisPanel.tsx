@@ -6,6 +6,7 @@ import gsap from "gsap";
 import type { AnalysisResult, MasterResultMetrics, ValidationReport } from "@/lib/api";
 import { DEFAULT_PRESET_COLOR, PRESET_INFO, type PresetInfo } from "@/core/presets";
 import { useTranslation } from "@/i18n";
+import { usePlaybackSourceStore } from "@/features/audio/store/playbackSourceStore";
 
 interface AnalysisPanelProps {
   analysis: AnalysisResult | null;
@@ -261,7 +262,11 @@ function MasterResultCard({
       </div>
       {presetInfo && (
         <p className="text-[var(--text-secondary)] text-[11px] mb-2">
-          {t("analysis.measuredVsTarget", "Medido vs objetivo de")} {presetInfo.title}
+          {t(
+            "analysis.measuredOnMasterVsTarget",
+            { preset: presetInfo.title },
+            "Medido en el master vs objetivo de {preset}",
+          )}
         </p>
       )}
       <div className="space-y-1">
@@ -360,6 +365,7 @@ export default function AnalysisPanel({
   validation,
 }: AnalysisPanelProps) {
   const { t } = useTranslation();
+  const playing = usePlaybackSourceStore((state) => state.source);
 
   if (!analysis) {
     return (
@@ -380,6 +386,16 @@ export default function AnalysisPanel({
   const presetInfo = presetId ? PRESET_INFO[presetId] : undefined;
   const lufsTarget = presetInfo?.targetLufs ?? -14;
   const peakTarget = presetInfo?.ceiling ?? -1;
+
+  // The bars measure what the user hears: the master while the Player is on
+  // it, the uploaded original otherwise (Bloque 4B U2).
+  const metersFromMaster =
+    playing === "mastered" && masterResult?.integrated_lufs !== null && masterResult?.integrated_lufs !== undefined;
+  const meterLufs = metersFromMaster ? masterResult!.integrated_lufs! : analysis.integrated_lufs;
+  const meterPeak = metersFromMaster ? (masterResult!.true_peak_db ?? analysis.true_peak_db) : analysis.true_peak_db;
+  const meterCrest = metersFromMaster
+    ? (masterResult!.crest_factor_db ?? analysis.crest_factor_db)
+    : analysis.crest_factor_db;
 
   // Hide weak-evidence genre guesses instead of showing a misleading label.
   const genreIdentified =
@@ -462,39 +478,50 @@ export default function AnalysisPanel({
       {/* Master result — measured vs target, only after processing */}
       <MasterResultCard masterResult={masterResult} presetInfo={presetInfo} />
 
-      {/* LED BAR METERS */}
-      <VUMeter
-        label="LUFS"
-        value={analysis.integrated_lufs}
-        unit="dB"
-        min={-40}
-        max={0}
-        target={lufsTarget}
-        lowOk
-      />
+      {/* LED BAR METERS — the audio being played: the master while the Player
+          is on it (and one exists), the uploaded original otherwise. */}
+      <div data-testid="analysis-meters" className="space-y-4">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+          {metersFromMaster
+            ? presetInfo
+              ? t("analysis.metersOfMasterPreset", { preset: presetInfo.title }, "Medidas del master · {preset}")
+              : t("analysis.metersOfMaster", "Medidas del master")
+            : t("analysis.metersOfOriginal", "Medidas del original")}
+        </p>
 
-      <VUMeter
-        label={t("analysis.truePeak", "True Peak")}
-        value={analysis.true_peak_db}
-        unit="dB"
-        min={-12}
-        max={3}
-        target={peakTarget}
-        lowOk
-      />
-
-      {/* Crest factor */}
-      {analysis.crest_factor_db !== undefined && (
         <VUMeter
-          label={t("report.crestFactor", "Crest Factor")}
-          value={analysis.crest_factor_db}
+          label="LUFS"
+          value={meterLufs}
           unit="dB"
-          min={0}
-          max={24}
-          target={12}
-          lowOk={false}
+          min={-40}
+          max={0}
+          target={lufsTarget}
+          lowOk
         />
-      )}
+
+        <VUMeter
+          label={t("analysis.truePeak", "True Peak")}
+          value={meterPeak}
+          unit="dB"
+          min={-12}
+          max={3}
+          target={peakTarget}
+          lowOk
+        />
+
+        {/* Crest factor */}
+        {meterCrest !== undefined && meterCrest !== null && (
+          <VUMeter
+            label={t("report.crestFactor", "Crest Factor")}
+            value={meterCrest}
+            unit="dB"
+            min={0}
+            max={24}
+            target={12}
+            lowOk={false}
+          />
+        )}
+      </div>
 
       {/* Metrics grid */}
       <div className="grid grid-cols-2 gap-x-4 border-t border-[var(--border-subtle)] pt-3">

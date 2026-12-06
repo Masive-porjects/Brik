@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { motion, useReducedMotion } from "framer-motion";
 import DockItem from "./DockItem";
-import { LufsTile, MotorTile, ProgressTile } from "./DockTelemetryTile";
+import { LufsTile, MotorTile, ProgressTile, type LufsReading } from "./DockTelemetryTile";
 import { DOCK_MODULES, type DockModuleDef, type MasteringTab } from "./types";
 import { useTranslation } from "@/i18n/useTranslation";
 import { useFeatures } from "@/shared/hooks/useFeatures";
@@ -22,7 +22,7 @@ interface ModuleDockProps {
   /** 0 when idle; live % while processing. */
   processingProgress: number;
   /** Integrated LUFS of the master result (fallback analysis), null if unknown. */
-  lufs: number | null;
+  lufs: LufsReading;
   /**
    * Horizontal space (px) reserved on the right by a side panel. The dock
    * stays centred inside the remaining area instead of sliding underneath
@@ -250,7 +250,7 @@ export default function ModuleDock({
         </div>
         <div className="mx-1 hidden items-center gap-1.5 sm:flex">
           <ProgressTile progress={processingProgress} />
-          <LufsTile lufs={lufs} />
+          <LufsTile reading={lufs} />
           <MotorTile />
         </div>
         <div className="flex items-end gap-2">

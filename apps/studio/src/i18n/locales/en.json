@@ -739,7 +739,11 @@
     "suggestPulido": "Suggestion: try Pulido",
     "dynamicRangeShort": "Dyn. Range",
     "tempo": "Tempo",
-    "genre": "Genre"
+    "genre": "Genre",
+    "metersOfOriginal": "Original measurements",
+    "metersOfMaster": "Master measurements",
+    "metersOfMasterPreset": "Master measurements · {preset}",
+    "measuredOnMasterVsTarget": "Measured on the master vs the {preset} target"
   },
   "report": {
     "title": "Compliance Report",
@@ -752,7 +756,10 @@
     "bitDepth": "Bit Depth",
     "crestFactor": "Crest Factor",
     "statusOk": "Meets delivery compliance standards",
-    "warnings": "Detected warnings"
+    "warnings": "Detected warnings",
+    "pillMaster": "Master",
+    "showFullReport": "Show the full report",
+    "backToSummary": "Back to the summary"
   },
   "errors": {
     "fileTooLarge": "The file is too large (maximum {maxMb} MB). Try compressing it or exporting as 16-bit WAV / 320 kbps MP3.",
@@ -1043,5 +1050,9 @@
     "cancel": "Cancel",
     "confirm": "Process anyway",
     "close": "Close"
+  },
+  "dock": {
+    "lufsMaster": "Master LUFS",
+    "lufsOriginal": "Original LUFS"
   }
 }

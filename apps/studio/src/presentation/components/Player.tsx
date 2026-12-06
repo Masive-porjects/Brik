@@ -12,6 +12,7 @@ import { useCrossfade } from "@/shared/useCrossfade";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
+import { usePublishPlaybackSource } from "@/features/audio/store/playbackSourceStore";
 
 /** Listening sources for the fair A/B (Original / Referencia / Master). */
 type SourceKind = "original" | "reference" | "mastered";
@@ -206,6 +207,8 @@ export default function Player({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [source, setSource] = useState<SourceKind>("original");
+  // The analysis panel measures the audio being played (Bloque 4B U2).
+  usePublishPlaybackSource(source);
   const [referenceUrl, setReferenceUrl] = useState<MediaLocator | null>(null);
   // Backend media needs the bearer header, which WaveSurfer cannot send:
   // each source is resolved first (a blob for a guest, a signed URL for a

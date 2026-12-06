@@ -7,6 +7,7 @@ import { VIEW_TRANSITION, fadeUp } from "@/shared/motion";
 import LicenseGuard from "@/components/LicenseGuard";
 import MobileDrawer from "@/components/MobileDrawer";
 import ModuleDock from "@/components/dock/ModuleDock";
+import { lufsReading } from "@/components/dock/DockTelemetryTile";
 import type { MasteringTab } from "@/components/dock/types";
 import ModuleSheet from "@/components/ModuleSheet";
 import PaintedModule from "@/components/PaintedModule";
@@ -448,11 +449,7 @@ function MezclasContent() {
                           onSelect={handleModuleClick}
                           rightOffset={0}
                           processingProgress={workflow.processing ? workflow.progress : 0}
-                          lufs={
-                            workflow.session?.master_result?.integrated_lufs ??
-                            workflow.session?.analysis?.integrated_lufs ??
-                            null
-                          }
+                          lufs={lufsReading(workflow.session)}
                         />
                       )}
                     </>
@@ -580,11 +577,7 @@ function MezclasContent() {
                           onSelect={handleModuleClick}
                           rightOffset={0}
                           processingProgress={workflow.processing ? workflow.progress : 0}
-                          lufs={
-                            workflow.session?.master_result?.integrated_lufs ??
-                            workflow.session?.analysis?.integrated_lufs ??
-                            null
-                          }
+                          lufs={lufsReading(workflow.session)}
                         />
                       )}
                     </motion.div>
