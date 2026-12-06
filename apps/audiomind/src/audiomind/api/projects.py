@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -54,6 +55,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.config import settings
+from audiomind.models.brik import BrikRecommendationRecord
 from audiomind.models.project_document import ProjectDocument, default_document
 from audiomind.services import object_keys, storage, supabase_client
 from audiomind.services.compile_project import (
@@ -239,6 +241,17 @@ class LibraryDraftOut(BaseModel):
     preset_id: str | None = None
 
 
+class LibraryBrikOut(BaseModel):
+    """The project's latest Brik IA proposal, as the library lists it (Bloque 5)."""
+
+    decision: str
+    preset_id: str
+    preset_name: str
+    target_lufs_db: float
+    created_at: str
+    result_lufs: float | None = None
+
+
 class LibraryEntryOut(BaseModel):
     """One project in the user's library (Bloque 4B U1).
 
@@ -250,6 +263,7 @@ class LibraryEntryOut(BaseModel):
     project: ProjectOut
     assets: list[AssetOut]
     draft: LibraryDraftOut | None = None
+    brik: LibraryBrikOut | None = None
 
 
 class AssetDownloadOut(BaseModel):
@@ -531,6 +545,30 @@ def _library_draft(row: dict[str, Any] | None) -> LibraryDraftOut | None:
     )
 
 
+def _library_brik(row: dict[str, Any] | None) -> LibraryBrikOut | None:
+    """The latest kept proposal, or ``None``. A record that no longer reads as
+    one is skipped rather than failing the whole library."""
+    if row is None:
+        return None
+    document = row.get("document_json")
+    records = document.get("brik_recommendations") if isinstance(document, dict) else None
+    if not isinstance(records, list) or not records:
+        return None
+    try:
+        record = BrikRecommendationRecord.model_validate(records[-1])
+    except ValidationError:
+        return None
+    master = record.recommendation.master
+    return LibraryBrikOut(
+        decision=record.decision,
+        preset_id=master.preset_id,
+        preset_name=master.preset_name,
+        target_lufs_db=master.target_lufs_db,
+        created_at=record.created_at.isoformat(),
+        result_lufs=record.result.integrated_lufs if record.result else None,
+    )
+
+
 @router.get("/library", response_model=list[LibraryEntryOut])
 async def list_library(
     ctx: Annotated[UserContext, Depends(get_user_context)],
@@ -570,6 +608,7 @@ async def list_library(
             project=_project_out(row),
             assets=assets[str(row.get("id"))],
             draft=_library_draft(documents.get(str(row.get("id")))),
+            brik=_library_brik(documents.get(str(row.get("id")))),
         )
         for row in projects
     ]
@@ -1019,13 +1058,13 @@ async def put_document(
     """
     client = _client_for(ctx)
     _get_owned_project(client, project_id, ctx.user_id)
+    return _write_document(
+        client, project_id, ctx.user_id, payload.document, payload.expected_version
+    )
 
-    document = payload.document
-    stamped = _now_iso()
-    document.updated_at = stamped
-    document_json = document.model_dump(mode="json")
 
-    conflict = HTTPException(
+def _document_conflict() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail=(
             "El documento fue modificado en otro lugar; recarga y vuelve a "
@@ -1033,10 +1072,29 @@ async def put_document(
         ),
     )
 
-    row = _get_document_row(client, project_id, ctx.user_id)
+
+def _write_document(
+    client: Any,
+    project_id: str,
+    user_id: str,
+    document: ProjectDocument,
+    expected_version: int,
+) -> DocumentOut:
+    """Write the document if its row is still at ``expected_version``, else 409.
+
+    The single write path of ``project_documents``: ``PUT /document`` and the
+    Brik IA routes (:func:`mutate_document`) both go through it, so the
+    optimistic-concurrency rules below hold for every writer.
+    """
+    stamped = _now_iso()
+    document.updated_at = stamped
+    document_json = document.model_dump(mode="json")
+    conflict = _document_conflict()
+
+    row = _get_document_row(client, project_id, user_id)
     if row is not None:
         current = int(row.get("version") or 0)
-        if current != payload.expected_version:
+        if current != expected_version:
             raise conflict
         new_version = current + 1
         resp = (
@@ -1049,7 +1107,7 @@ async def put_document(
                 }
             )
             .eq("project_id", project_id)
-            .eq("user_id", ctx.user_id)
+            .eq("user_id", user_id)
             # Conditional write: the WHERE repeats the version we read, so a
             # racing writer that bumped it in between makes this match 0 rows.
             .eq("version", current)
@@ -1059,12 +1117,12 @@ async def put_document(
             # Lost the race between the read above and this write.
             raise conflict
     else:
-        if payload.expected_version != 0:
+        if expected_version != 0:
             raise conflict
         new_version = 1
         insert_row = {
             "project_id": project_id,
-            "user_id": ctx.user_id,
+            "user_id": user_id,
             "version": new_version,
             "document_json": document_json,
             "updated_at": stamped,
@@ -1084,6 +1142,53 @@ async def put_document(
         document=document,
         updated_at=stamped,
     )
+
+
+def _read_versioned_document(
+    client: Any, project_id: str, user_id: str
+) -> tuple[ProjectDocument, int]:
+    """The stored document and its version, or the bootstrap one at version 0."""
+    row = _get_document_row(client, project_id, user_id)
+    if row is None:
+        return default_document(), 0
+    try:
+        document = ProjectDocument.model_validate(row.get("document_json"))
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="El documento almacenado no cumple el esquema V1.",
+        ) from exc
+    return document, int(row.get("version") or 0)
+
+
+def read_document(client: Any, project_id: str, user_id: str) -> ProjectDocument:
+    """The project's document (the bootstrap one when none was written yet)."""
+    return _read_versioned_document(client, project_id, user_id)[0]
+
+
+def mutate_document(
+    client: Any,
+    project_id: str,
+    user_id: str,
+    change: Callable[[ProjectDocument], ProjectDocument],
+) -> DocumentOut:
+    """Read, change and write the document; on a version conflict, retry once.
+
+    ``change`` must be safe to run twice: the retry applies it to the fresh
+    document a concurrent writer left, so their change is never overwritten.
+    """
+    for attempt in range(2):
+        document, version = _read_versioned_document(client, project_id, user_id)
+        # Outside the try: a 409 raised by ``change`` itself is the caller's
+        # answer, not a lost race, and must not be retried.
+        changed = change(document)
+        try:
+            return _write_document(client, project_id, user_id, changed, version)
+        except HTTPException as exc:
+            if attempt == 0 and exc.status_code == status.HTTP_409_CONFLICT:
+                continue
+            raise
+    raise _document_conflict()  # pragma: no cover -- the loop always returns or raises
 
 
 @router.delete(

@@ -1,0 +1,175 @@
+"""Brik IA routes (Bloque 5): "Brik IA recomienda, tú apruebas".
+
+* ``GET  /api/brik/features`` — the two feature flags, so the studio shows the
+  recommendation (``BRIK_AI_RECOMMEND``) and the chat (``BRIK_AI_LLM``) only
+  where they are on. No auth: the flags are not secrets.
+* ``POST /api/projects/{id}/brik/recommendation`` — measure the project's
+  open session and keep a new proposal in the project document (``pending``).
+  Nothing runs: the studio applies a proposal only after the user approves it,
+  through the existing mix and master endpoints.
+* ``GET  /api/projects/{id}/brik/recommendation`` — the latest kept proposal.
+* ``PATCH /api/projects/{id}/brik/recommendation/{rid}`` — the user's decision
+  (approved / adjusted / discarded) and, after the DSP ran, its result.
+
+While ``BRIK_AI_RECOMMEND`` is off the project routes answer 404.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict
+
+from audiomind.api.auth import UserContext, get_user_context
+from audiomind.api.project_dsp import _dsp_session
+from audiomind.api.projects import (
+    _client_for,
+    _get_owned_project,
+    mutate_document,
+    read_document,
+)
+from audiomind.models.audio import SessionData
+from audiomind.models.brik import BrikRecommendationRecord, RecommendationResult
+from audiomind.models.project_document import BRIK_RECOMMENDATIONS_KEPT, ProjectDocument
+from audiomind.services import brik_recommendation
+
+router = APIRouter(tags=["brik-ai"])
+
+FEATURE_OFF = "Brik IA no está activo en este entorno."
+NO_ANALYSIS = "El audio todavía no tiene análisis; espera a que termine y vuelve a intentarlo."
+NOT_FOUND = "No existe esa propuesta en este proyecto."
+
+
+class BrikFeaturesOut(BaseModel):
+    brik_ai_recommend: bool
+    brik_ai_llm: bool
+
+
+class LatestRecommendationOut(BaseModel):
+    record: BrikRecommendationRecord | None = None
+
+
+class DecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "adjusted", "discarded"] | None = None
+    result: RecommendationResult | None = None
+
+
+def _require_feature() -> None:
+    if not brik_recommendation.recommend_enabled():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, FEATURE_OFF)
+
+
+@router.get("/brik/features", response_model=BrikFeaturesOut)
+def brik_features() -> BrikFeaturesOut:
+    return BrikFeaturesOut(
+        brik_ai_recommend=brik_recommendation.recommend_enabled(),
+        brik_ai_llm=brik_recommendation.llm_enabled(),
+    )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@router.post(
+    "/projects/{project_id}/brik/recommendation",
+    response_model=BrikRecommendationRecord,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_recommendation(
+    project_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    session: Annotated[SessionData, Depends(_dsp_session)],
+) -> BrikRecommendationRecord:
+    """Measure the project's audio, build the proposal and keep it (pending)."""
+    _require_feature()
+    try:
+        recommendation = await asyncio.to_thread(
+            brik_recommendation.recommend_for_session, session
+        )
+    except brik_recommendation.AnalysisMissingError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, NO_ANALYSIS) from exc
+
+    record = BrikRecommendationRecord(
+        id=uuid.uuid4().hex,
+        created_at=_now(),
+        recommendation=recommendation,
+    )
+
+    def add(document: ProjectDocument) -> ProjectDocument:
+        kept = [*document.brik_recommendations, record][-BRIK_RECOMMENDATIONS_KEPT:]
+        document.brik_recommendations = kept
+        document.updated_by = "intelligence"
+        return document
+
+    mutate_document(_client_for(ctx), project_id, ctx.user_id, add)
+    return record
+
+
+@router.get(
+    "/projects/{project_id}/brik/recommendation",
+    response_model=LatestRecommendationOut,
+)
+async def latest_recommendation(
+    project_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> LatestRecommendationOut:
+    """The project's most recent proposal, or ``record: null``."""
+    _require_feature()
+    client = _client_for(ctx)
+    _get_owned_project(client, project_id, ctx.user_id)
+    document = read_document(client, project_id, ctx.user_id)
+    records = document.brik_recommendations
+    return LatestRecommendationOut(record=records[-1] if records else None)
+
+
+@router.patch(
+    "/projects/{project_id}/brik/recommendation/{record_id}",
+    response_model=BrikRecommendationRecord,
+)
+async def decide_recommendation(
+    project_id: str,
+    record_id: str,
+    payload: DecisionIn,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+) -> BrikRecommendationRecord:
+    """Keep the user's decision and, once the DSP finished, its result.
+
+    A result belongs to an approved or adjusted proposal only: a discarded or
+    still pending one never ran anything, so it cannot have a result.
+    """
+    _require_feature()
+    if payload.decision is None and payload.result is None:
+        raise HTTPException(422, "Nada que guardar.")
+    client = _client_for(ctx)
+    _get_owned_project(client, project_id, ctx.user_id)
+    updated: list[BrikRecommendationRecord] = []
+
+    def decide(document: ProjectDocument) -> ProjectDocument:
+        updated.clear()
+        for index, record in enumerate(document.brik_recommendations):
+            if record.id != record_id:
+                continue
+            changed = record.model_copy()
+            if payload.decision is not None and payload.decision != record.decision:
+                changed.decision = payload.decision
+                changed.decided_at = _now()
+            if payload.result is not None:
+                if changed.decision not in ("approved", "adjusted"):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "Solo una propuesta aprobada o ajustada tiene resultado.",
+                    )
+                changed.result = payload.result
+            document.brik_recommendations[index] = changed
+            updated.append(changed)
+            return document
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+
+    mutate_document(client, project_id, ctx.user_id, decide)
+    return updated[0]

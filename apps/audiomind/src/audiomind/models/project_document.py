@@ -25,6 +25,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from audiomind.models.audio import MasteringParameters
+from audiomind.models.brik import BrikRecommendationRecord
+
+#: How many Brik IA proposals a project keeps (oldest dropped first).
+BRIK_RECOMMENDATIONS_KEPT = 20
 
 #: The four Demucs stems, in the engine's order
 #: (``processing/splitter.py``: ``STEM_NAMES``).
@@ -210,6 +214,12 @@ class ProjectDocument(BaseModel):
     structure: Structure
     mix_intent: MixIntent
     master_intent: MasterIntent
+    #: Brik IA proposals (Bloque 5): input, values, explanations, the user's
+    #: decision and the result, oldest first. Documents written before this
+    #: field existed load with an empty list.
+    brik_recommendations: list[BrikRecommendationRecord] = Field(
+        default_factory=list, max_length=BRIK_RECOMMENDATIONS_KEPT
+    )
     updated_by: Literal["user", "intelligence", "system"] = "user"
     updated_at: str | None = None
 
