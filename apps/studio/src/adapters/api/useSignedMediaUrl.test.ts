@@ -9,7 +9,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 const { getMediaUrlMock } = vi.hoisted(() => ({ getMediaUrlMock: vi.fn() }));
 vi.mock('@/adapters/api/projects', () => ({ getMediaUrl: getMediaUrlMock }));
 
-import { useSignedMediaUrl } from '@/adapters/api/useSignedMediaUrl';
+import { RESIGN_BACKOFF_MS, useSignedMediaUrl } from '@/adapters/api/useSignedMediaUrl';
 
 const REQ = { projectId: 'p-1', kind: 'master' as const, presetId: 'fuego' };
 
@@ -26,7 +26,9 @@ function fakeAudio(currentTime: number, paused: boolean) {
 }
 
 describe('useSignedMediaUrl', () => {
-  beforeEach(() => getMediaUrlMock.mockReset());
+  beforeEach(() => {
+    getMediaUrlMock.mockReset();
+  });
   afterEach(() => vi.useRealTimers());
 
   it('is idle without a request', () => {
@@ -95,6 +97,58 @@ describe('useSignedMediaUrl', () => {
     });
 
     await waitFor(() => expect(result.current.src).toBe('https://r2/a?sig=2'));
+  });
+
+  it.each([404, 409])(
+    'treats a %i as final: one request, and element errors never re-sign it',
+    async (status) => {
+      getMediaUrlMock.mockRejectedValue(Object.assign(new Error('no media yet'), { status }));
+      const { result } = renderHook(() =>
+        useSignedMediaUrl({ projectId: 'p-1', kind: 'stem', stem: 'vocals' }),
+      );
+      await waitFor(() => expect(result.current.error).not.toBeNull());
+
+      act(() => result.current.onError());
+      act(() => result.current.onError());
+      await new Promise((resolve) => setTimeout(resolve, RESIGN_BACKOFF_MS + 50));
+
+      expect(getMediaUrlMock).toHaveBeenCalledTimes(1);
+      expect(result.current.src).toBeNull();
+    },
+  );
+
+  it('stops for good when a re-sign answers 409', async () => {
+    signedAs('https://r2/a?sig=1');
+    getMediaUrlMock.mockRejectedValue(Object.assign(new Error('gone'), { status: 409 }));
+    const { result } = renderHook(() => useSignedMediaUrl(REQ));
+    await waitFor(() => expect(result.current.src).toBe('https://r2/a?sig=1'));
+
+    act(() => result.current.onError());
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    act(() => result.current.onError());
+    await new Promise((resolve) => setTimeout(resolve, RESIGN_BACKOFF_MS + 50));
+
+    expect(getMediaUrlMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits before signing again after an element error', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    signedAs('https://r2/a?sig=1', 'https://r2/a?sig=2');
+    const { result } = renderHook(() => useSignedMediaUrl(REQ));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.src).toBe('https://r2/a?sig=1');
+
+    act(() => result.current.onError());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RESIGN_BACKOFF_MS - 1);
+    });
+    expect(getMediaUrlMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(getMediaUrlMock).toHaveBeenCalledTimes(2);
   });
 
   it('reports a failed signature as an error', async () => {

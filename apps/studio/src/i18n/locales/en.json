@@ -662,7 +662,9 @@
       "error": "Could not send message. Please try again.",
       "escalateError": "Could not start the process. Try again.",
       "escalateDescription": "The agent will run the job in the background. Keep chatting while it works."
-    }
+    },
+    "stemsNotSeparated": "This track hasn't been split into stems yet.",
+    "separateStems": "Split stems"
   },
   "songstarter": {
     "identityError": "We couldn't verify your session. Reload the page or sign in again to use Beats.",
@@ -1013,5 +1015,10 @@
   },
   "album": {
     "projectName": "Album"
+  },
+  "studio": {
+    "panelError": "This section ran into a problem and couldn't be shown. The rest of the studio still works.",
+    "panelRetry": "Retry",
+    "backToLibrary": "Go to my songs"
   }
 }

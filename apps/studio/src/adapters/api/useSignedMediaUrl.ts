@@ -28,6 +28,8 @@ export interface SignedMediaUrl {
 export const RESIGN_MARGIN_SECONDS = 60;
 /** Re-signs in a row after element errors before giving up. */
 export const MAX_RESIGNS = 2;
+/** Wait before a re-sign after an element error, so a failing URL never hammers the API. */
+export const RESIGN_BACKOFF_MS = 500;
 /** Floor for the proactive re-sign, so a short TTL never loops. */
 const MIN_REFRESH_SECONDS = 10;
 
@@ -37,7 +39,9 @@ type Fields = [string, string, string, string, string, string];
 /**
  * A project's media as a short-lived signed URL (Bloque 3B S2), signed again
  * on its own: {@link RESIGN_MARGIN_SECONDS} before it expires, and when the
- * element fails (at most {@link MAX_RESIGNS} times in a row). Each new
+ * element fails (an expired URL answers 403), at most {@link MAX_RESIGNS}
+ * times in a row and {@link RESIGN_BACKOFF_MS} apart. When the API refuses the
+ * media (404/409: e.g. stems not separated yet) that is final: no retry. Each new
  * signature resumes at the position the element had, playing if it was.
  *
  * The URL is played directly: the browser fetches it from storage with no
@@ -59,6 +63,9 @@ export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUr
   const failuresRef = useRef(0);
   const resignRef = useRef<(() => void) | null>(null);
   const giveUpRef = useRef<(() => void) | null>(null);
+  // Set once the media is known not to exist (404/409) or the re-signs ran
+  // out: a final state that no element error may reopen.
+  const finalRef = useRef(false);
 
   useEffect(() => {
     if (key === null) return;
@@ -102,15 +109,23 @@ export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUr
         .catch((err: unknown) => {
           if (!active || mine !== generation) return;
           const error = err instanceof Error ? err : new Error(String(err));
+          // The API answers for the media itself: 404/409 (not there yet) and
+          // any other refusal are final. Only an element error re-signs.
+          finalRef.current = true;
           setResolved({ forKey: key, src: null, loading: false, error });
         });
     };
 
     failuresRef.current = 0;
-    resignRef.current = () => sign(true);
+    finalRef.current = false;
+    resignRef.current = () => {
+      clearTimer();
+      timer = setTimeout(() => sign(true), RESIGN_BACKOFF_MS);
+    };
     giveUpRef.current = () => {
       generation++;
       clearTimer();
+      finalRef.current = true;
       setResolved({ forKey: key, src: null, loading: false, error: new Error("media_unavailable") });
     };
     sign(false);
@@ -123,6 +138,7 @@ export function useSignedMediaUrl(req: SignedMediaRequest | null): SignedMediaUr
   }, [key]);
 
   const onError = useCallback(() => {
+    if (finalRef.current) return;
     failuresRef.current += 1;
     if (failuresRef.current > MAX_RESIGNS) giveUpRef.current?.();
     else resignRef.current?.();

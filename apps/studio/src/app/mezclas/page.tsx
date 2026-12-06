@@ -30,6 +30,7 @@ import {
 } from "@/features/mastering";
 import { LibraryView } from "@/features/remastering-history";
 import AgentStemStack from "@/features/mastering/components/AgentStemStack";
+import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { fetchUserTracks, renameTrackDraft, getUserTracksCount } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
@@ -76,8 +77,6 @@ function MezclasContent() {
     workflow.studio && storeStemSessionId === workflow.studio.storeKey
       ? storeCompletedStems.filter((name) => storeStemPresence[name] !== false)
       : [];
-  const hasVisibleStems =
-    activeAgentStems.length > 0 || Boolean(workflow.stemState?.stems);
 
   const urlMode = parseModeParam(modeParam);
   const [masteringMode, setMasteringMode] = useState<MasteringMode>(() => urlMode ?? "manual");
@@ -484,26 +483,33 @@ function MezclasContent() {
                         {workflow.session && (
                           <div className="w-full origin-center">
                             <div className="flex w-full flex-col justify-center space-y-6">
-                              <Player
-                                originalUrl={playerSrc?.original ?? null}
-                                masteredUrl={playerSrc?.mastered ?? null}
-                                studio={playerSrc?.studio}
-                                disabled={workflow.processing}
-                                presetId={workflow.activePresetId ?? undefined}
-                                burstSignal={workflow.masterBurst}
-                              />
+                              <PanelErrorBoundary panel="player">
+                                <Player
+                                  originalUrl={playerSrc?.original ?? null}
+                                  masteredUrl={playerSrc?.mastered ?? null}
+                                  studio={playerSrc?.studio}
+                                  disabled={workflow.processing}
+                                  presetId={workflow.activePresetId ?? undefined}
+                                  burstSignal={workflow.masterBurst}
+                                />
+                              </PanelErrorBoundary>
                               {(currentTab === null || currentTab === "productor") &&
-                                hasVisibleStems &&
                                 workflow.studio && (
                                   <div className="w-full pt-2">
-                                    <AgentStemStack
-                                      studio={workflow.studio}
-                                      stemNames={
-                                        activeAgentStems.length > 0
-                                          ? activeAgentStems
-                                          : undefined
-                                      }
-                                    />
+                                    {/* The stack checks the stem manifest itself: a track
+                                        that was never separated shows the "not separated
+                                        yet" state and asks for no stem media. */}
+                                    <PanelErrorBoundary panel="stems">
+                                      <AgentStemStack
+                                        studio={workflow.studio}
+                                        stemNames={
+                                          activeAgentStems.length > 0
+                                            ? activeAgentStems
+                                            : undefined
+                                        }
+                                        onSeparate={() => handleModuleClick("splitter")}
+                                      />
+                                    </PanelErrorBoundary>
                                   </div>
                                 )}
                             </div>
@@ -600,6 +606,7 @@ function MezclasContent() {
 
           {/* Analysis Sidebar Column */}
           {masteringMode === "manual" && isMobile === false && (
+            <PanelErrorBoundary panel="analysis">
             <AnalysisSidebar
               open={rightPanelOpen}
               onClose={() => setRightPanelOpen(false)}
@@ -613,6 +620,7 @@ function MezclasContent() {
               loading={workflow.loading}
               isDownloading={workflow.isDownloading}
             />
+            </PanelErrorBoundary>
           )}
         </div>
 

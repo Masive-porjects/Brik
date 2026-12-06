@@ -17,6 +17,7 @@ import type { MasteringParameters, SessionData, StemSplitResult } from "@/lib/ap
 import { hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { playerSources, studioForSession } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n/useTranslation";
+import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 
 interface MasteringCanvasProps {
   tab: MasteringTab;
@@ -43,7 +44,7 @@ interface MasteringCanvasProps {
   onOpenProject?: (projectId: string, assetId?: string) => void;
 }
 
-export default function MasteringCanvas({
+function MasteringCanvasContent({
   tab,
   session,
   params,
@@ -261,4 +262,13 @@ export default function MasteringCanvas({
     default:
       return null;
   }
+}
+
+/** A tab panel of the studio; an error inside it stays inside it. */
+export default function MasteringCanvas(props: MasteringCanvasProps) {
+  return (
+    <PanelErrorBoundary key={props.tab} panel={`tab:${props.tab}`}>
+      <MasteringCanvasContent {...props} />
+    </PanelErrorBoundary>
+  );
 }

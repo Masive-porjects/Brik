@@ -662,7 +662,9 @@
       "error": "No se pudo enviar el mensaje. Prueba de nuevo.",
       "escalateError": "No se pudo iniciar el proceso. Intenta de nuevo.",
       "escalateDescription": "El agente va a ejecutar el trabajo en segundo plano. Sigue chateando mientras tanto."
-    }
+    },
+    "stemsNotSeparated": "Esta pista aún no está separada en stems.",
+    "separateStems": "Separar stems"
   },
   "songstarter": {
     "identityError": "No pudimos verificar tu sesión. Recarga la página o inicia sesión de nuevo para usar Beats.",
@@ -1013,5 +1015,10 @@
   },
   "album": {
     "projectName": "Álbum"
+  },
+  "studio": {
+    "panelError": "Esta sección tuvo un problema y no se pudo mostrar. El resto del estudio sigue funcionando.",
+    "panelRetry": "Reintentar",
+    "backToLibrary": "Ir a mis canciones"
   }
 }

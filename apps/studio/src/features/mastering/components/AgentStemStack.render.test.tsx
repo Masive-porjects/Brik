@@ -1,0 +1,86 @@
+/**
+ * P0 "Continuar al Estudio en Modo Manual me devuelve a /upload": opening the
+ * studio of a freshly uploaded project (no stems, no mix) threw React #185
+ * (maximum update depth) and asked for stem media that does not exist (409).
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { StudioBackend } from "@/features/mastering/studioBackend";
+
+const LABELS: Record<string, string> = {
+  "productor.stemsNotSeparated": "Esta pista aún no está separada en stems.",
+  "productor.separateStems": "Separar stems",
+};
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({ t: (key: string) => LABELS[key] ?? key }),
+}));
+
+const mediaRequests: unknown[] = [];
+vi.mock("@/adapters/api/useMediaSrc", () => ({
+  useMediaSrc: (locator: unknown) => {
+    if (locator) mediaRequests.push(locator);
+    return { src: null, loading: false, error: null, onError: () => undefined, audioRef: () => undefined };
+  },
+}));
+vi.mock("wavesurfer.js", () => ({ default: { create: vi.fn() } }));
+vi.mock("@/lib/api", () => ({ downloadStem: vi.fn() }));
+
+import AgentStemStack from "./AgentStemStack";
+
+function fakeStudio(stems: string[]): StudioBackend {
+  return {
+    target: { mode: "project", projectId: "p-1" },
+    storeKey: "project:p-1",
+    stems: vi.fn(async () => stems),
+    publishStems: vi.fn(async () => undefined),
+    stemMedia: vi.fn((stem: string) => ({ projectId: "p-1", kind: "stem", stem })),
+    media: vi.fn(),
+    playableUrl: vi.fn(),
+  } as unknown as StudioBackend;
+}
+
+afterEach(cleanup);
+beforeEach(() => {
+  mediaRequests.length = 0;
+});
+
+describe("AgentStemStack on a project without stems", () => {
+  it("renders without an update loop and asks for no stem media", async () => {
+    const studio = fakeStudio([]);
+    const onSeparate = vi.fn();
+
+    render(<AgentStemStack studio={studio} onSeparate={onSeparate} />);
+
+    await screen.findByText(LABELS["productor.stemsNotSeparated"]);
+    expect(studio.stemMedia).not.toHaveBeenCalled();
+    expect(mediaRequests).toEqual([]);
+    expect(screen.queryByLabelText("productor.playMix")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: LABELS["productor.separateStems"] }));
+    expect(onSeparate).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders nothing when the caller offers no way to separate", async () => {
+    const studio = fakeStudio([]);
+
+    const { container } = render(<AgentStemStack studio={studio} />);
+
+    await waitFor(() => expect(studio.stems).toHaveBeenCalled());
+    await waitFor(() => expect(container.textContent).toBe(""));
+    expect(mediaRequests).toEqual([]);
+  });
+});
+
+describe("AgentStemStack on a project with stems", () => {
+  it("only asks for the stems the manifest lists", async () => {
+    const studio = fakeStudio(["vocals", "drums"]);
+
+    render(<AgentStemStack studio={studio} />);
+
+    await waitFor(() => expect(mediaRequests.length).toBeGreaterThan(0));
+    const asked = new Set((mediaRequests as { stem: string }[]).map((m) => m.stem));
+    expect([...asked].every((stem) => ["vocals", "drums"].includes(stem))).toBe(true);
+    expect(screen.queryByText(LABELS["productor.stemsNotSeparated"])).toBeNull();
+  });
+});

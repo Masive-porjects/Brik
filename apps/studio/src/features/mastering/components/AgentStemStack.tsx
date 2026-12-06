@@ -12,6 +12,7 @@ import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { STEMS, type StemName } from "@/presentation/components/StemSplitter";
 import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
+import { useShallow } from "zustand/react/shallow";
 
 /**
  * Las pistas separadas, pintadas con su forma de onda REAL.
@@ -301,16 +302,23 @@ function StemLane({
 export default function AgentStemStack({
   studio,
   stemNames,
+  onSeparate,
 }: {
   /** What is open: a guest's demo session or a signed-in user's project. */
   studio: StudioBackend;
   stemNames?: readonly StemName[];
+  /**
+   * Opens the stem splitter. When given, a track without stems shows the
+   * "not separated yet" state with this action; otherwise nothing renders.
+   */
+  onSeparate?: () => void;
 }) {
   const { t } = useTranslation();
   const [active, setActive] = useState<StemName | null>(null);
   const [loadingIndex, setLoadingIndex] = useState(0);
   const [available, setAvailable] = useState<string[] | null>(null);
-  const [manifestLoading, setManifestLoading] = useState(false);
+  // True until the first manifest answer, so the "not separated" state never flashes.
+  const [manifestLoading, setManifestLoading] = useState(true);
   const storeCompletedStems = useAgentStudioStore((state) => state.completedStems);
   const storeSessionId = useAgentStudioStore((state) => state.activeStemSessionId);
   const storeStemPresence = useAgentStudioStore((state) => state.stemPresence);
@@ -355,7 +363,11 @@ export default function AgentStemStack({
             (name) => storeStemPresence[name] !== false && stemExists(name),
           )
         : undefined;
-  const visibleStems = selectVisibleStems(effectiveStemNames);
+  // Only stems the manifest confirms exist get a lane: a lane asks for its
+  // media, and a stem that was never separated answers 409.
+  const visibleStems = selectVisibleStems(
+    effectiveStemNames ?? ((available ?? []) as StemName[]),
+  );
 
   const handleToggle = useCallback((name: StemName) => {
     // Activar un stem detiene la mezcla/máster que estuviera sonando (lo hace
@@ -372,12 +384,16 @@ export default function AgentStemStack({
     togglePlay: toggleGlobalPlay,
     playing: isGlobalPlaying,
     src: globalSrc,
-  } = useAudioPlayerStore((state) => ({
-    load: state.load,
-    togglePlay: state.togglePlay,
-    playing: state.playing,
-    src: state.src,
-  }));
+  } = useAudioPlayerStore(
+    // useShallow: zustand 5 compares snapshots by reference, so a selector
+    // that builds a new object every call loops forever (React #185).
+    useShallow((state) => ({
+      load: state.load,
+      togglePlay: state.togglePlay,
+      playing: state.playing,
+      src: state.src,
+    })),
+  );
 
   /**
    * Reproduce un archivo completo (mezcla o máster del job) usando el
@@ -442,6 +458,36 @@ export default function AgentStemStack({
     },
     [studio, loadGlobalAudio],
   );
+
+  if (visibleStems.length === 0) {
+    // Not separated yet (or the manifest is still loading): mount no player.
+    if (manifestLoading || !onSeparate) return null;
+    return (
+      <div
+        className="w-full flex flex-col items-center gap-2 rounded-2xl p-3 text-center backdrop-blur-2xl"
+        style={{
+          background: "var(--bg-glass-elevated)",
+          border: "1px solid var(--border-subtle)",
+        }}
+      >
+        <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+          {t("productor.stemsNotSeparated")}
+        </p>
+        <button
+          type="button"
+          onClick={onSeparate}
+          className="rounded-md px-3 py-1.5 text-[10px] font-semibold transition-colors hover:bg-[var(--accent-primary)] hover:text-[var(--bg-base)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+          style={{
+            background: "var(--surface-elevated)",
+            border: "1px solid var(--accent-primary)",
+            color: "var(--accent-primary)",
+          }}
+        >
+          {t("productor.separateStems")}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">
