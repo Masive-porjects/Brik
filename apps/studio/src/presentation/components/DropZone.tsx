@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { fadeUp } from "@/shared/motion";
 import { useTranslation } from "@/i18n/useTranslation";
+import PrivacyPromise from "@/presentation/components/PrivacyPromise";
 import { MAX_UPLOAD_MB, isUploadTooLarge } from "@/shared/config/upload";
 
 interface DropZoneProps {
@@ -241,6 +242,7 @@ export default function DropZone({ onFileSelected, onError, disabled, compact }:
             <br />
             <span className="text-[var(--text-muted)]">{t("upload.supportedFormats", { maxMb: MAX_UPLOAD_MB })}</span>
           </p>
+          <PrivacyPromise className="mt-2" />
         </div>
       </div>
     </motion.div>

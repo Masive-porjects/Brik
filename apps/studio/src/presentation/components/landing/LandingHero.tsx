@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import BigGhostWithNotes from "@/presentation/components/BigGhostWithNotes";
+import PrivacyPromise from "@/presentation/components/PrivacyPromise";
 
 export default function LandingHero() {
   const { t } = useTranslation();
@@ -38,6 +39,8 @@ export default function LandingHero() {
           <span>{t("landing.hero.ctaEnter", "Ingresar a BrikMaster")}</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
+
+        <PrivacyPromise />
       </div>
     </section>
   );

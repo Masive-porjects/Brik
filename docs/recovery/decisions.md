@@ -101,3 +101,18 @@ RB-7 (token en `dsp_jobs`, escrituras condicionales).
 lo reenvía al Container.
 
 **Por qué:** el `.env` local apuntaba al bucket de producción, así que una máquina de desarrollo podía escribir en él.
+
+## D10 — El audio de los usuarios nunca entrena nada (Bloque 5C, 2026-12-06)
+
+**Decisión (definitiva, del owner):** BrikMaster NUNCA usa el audio de los usuarios para entrenar ningún modelo, propio
+ni de terceros. La landing y la zona de subida lo dicen con la misma frase: "Tu música es tuya. Nunca la usamos para
+entrenar ninguna IA." (`privacy.noTraining`, componente `PrivacyPromise`).
+
+**Gemini, si se activa, solo recibe métricas.** El LLM (`apps/agent`, `audiomind.processing.gemini_transport`) recibe
+cifras medidas por el DSP (LUFS, picos, bandas, reportes de QC y balance de las herramientas del bucle agéntico) y el
+texto que el usuario escribe en el chat. Nunca recibe audio: ningún transporte sube archivos ni partes binarias
+(verificado el 2026-12-06: no hay `files.upload`, `inline_data` ni `Part.from_bytes` en el código). Mezcla, master,
+Demucs y la propuesta de Brik IA son deterministas y no lo usan.
+
+**Por qué:** la música es del artista. La promesa tiene que ser verdad en el código, no solo en el texto: cualquier
+cambio que envíe audio a un proveedor externo o lo guarde para entrenar contradice esta decisión y necesita una nueva.

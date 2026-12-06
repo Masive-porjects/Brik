@@ -1143,5 +1143,8 @@
     "sheetExpand": "Expandir la propuesta",
     "sheetCollapse": "Reducir la propuesta",
     "genreAuto": "Automático: {genre}"
+  },
+  "privacy": {
+    "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA."
   }
 }

@@ -1143,5 +1143,8 @@
     "sheetExpand": "Expand the proposal",
     "sheetCollapse": "Shrink the proposal",
     "genreAuto": "Automatic: {genre}"
+  },
+  "privacy": {
+    "noTraining": "Your music is yours. We never use it to train any AI."
   }
 }
