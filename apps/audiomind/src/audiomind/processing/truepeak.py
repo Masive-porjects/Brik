@@ -301,8 +301,9 @@ def compute_codec_safe_ceiling(
     Returns:
         Adjusted ceiling in dBTP (e.g., -1.0, -1.5, -2.0).
     """
-    # Only adjust for loud targets (<= -12 LUFS is "aggressively loud")
-    if target_lufs > aggressive_threshold_lufs:
+    # Only adjust for loud targets: at or above -12 LUFS (a HIGHER LUFS value
+    # is louder; -9 is louder than -12). Bloque 5C A1: this was inverted.
+    if target_lufs < aggressive_threshold_lufs:
         return default_ceiling_db
 
     # Only adjust for heavily compressed content
@@ -311,7 +312,7 @@ def compute_codec_safe_ceiling(
 
     # Scale ceiling reduction based on how compressed AND how loud
     # More compression + louder target = more ceiling reduction
-    lufs_excess = aggressive_threshold_lufs - target_lufs  # e.g., -8 - (-10) = 2 dB
+    lufs_excess = target_lufs - aggressive_threshold_lufs  # e.g., -9 - (-12) = 3 LU
     crest_deficit = crest_threshold_db - crest_factor_db   # e.g., 6 - 4 = 2 dB
 
     # Combined reduction: at most -1.0 dB extra (ceiling goes to -2.0 dBTP)
