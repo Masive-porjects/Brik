@@ -339,6 +339,15 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices("BRIK_AI_LLM", "AUDIOMIND_BRIK_AI_LLM"),
     )
+    # MATCH_EQ_RELEASED_BASELINE (Bloque 5C B): the master's Match EQ reads the
+    # song against typical released music instead of flat, which stops the
+    # systematic treble boost. OFF until the owner's blind A/B decides.
+    match_eq_released_baseline: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "MATCH_EQ_RELEASED_BASELINE", "AUDIOMIND_MATCH_EQ_RELEASED_BASELINE"
+        ),
+    )
 
     model_config = {
         "env_prefix": "AUDIOMIND_",

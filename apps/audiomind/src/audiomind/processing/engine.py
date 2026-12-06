@@ -29,6 +29,7 @@ from audiomind.analysis.analyzer import (
     analyze_band_energies,
     get_genre_target_profile,
 )
+from audiomind.analysis.tonal_balance import TYPICAL_SHAPE_DB
 from audiomind.models.audio import AnalysisResult, MasteringParameters
 from audiomind.processing.adaptive_comp import (
     AdaptiveCompParams,
@@ -464,6 +465,7 @@ def build_match_eq(
     analysis_result: AnalysisResult | None = None,
     intensity_multiplier: float = 1.8,
     hf_texture_offset_db: float = 0.0,
+    released_baseline: bool = False,
 ) -> list[PeakFilter]:
     """Build EQ chain using genre target profiles (Match EQ).
 
@@ -495,6 +497,15 @@ def build_match_eq(
                   authority (``MATCH_EQ_HF_OFFSET_LIMIT_DB``); the neutral
                   default (0.0) leaves every existing caller and test
                   byte-for-byte unchanged.
+        released_baseline: Bloque 5C B, behind ``MATCH_EQ_RELEASED_BASELINE``
+                  (off). The band meter reports a spectral density, which
+                  falls with frequency for any real music, while the profiles
+                  sit near flat, so the flat-referenced matcher reads every
+                  song as lacking treble and boosts it. On, the shape is read
+                  against ``tonal_balance.TYPICAL_SHAPE_DB`` (median of
+                  finished songs): a song shaped like released music gets
+                  only its genre profile's flavour. Off (default) is
+                  bit-identical to the matcher before 5C.
 
     Returns:
         List of Pedalboard PeakFilter plugins.
@@ -539,6 +550,12 @@ def build_match_eq(
     # This gives us the SHAPE of the spectrum, not the absolute level
     avg_energy = np.mean(current_energies) if current_energies else -40.0
     current_shape = [e - avg_energy for e in current_energies]
+    if released_baseline and len(current_shape) == len(TYPICAL_SHAPE_DB):
+        typical_mean = float(np.mean(TYPICAL_SHAPE_DB))
+        current_shape = [
+            shape - (typical - typical_mean)
+            for shape, typical in zip(current_shape, TYPICAL_SHAPE_DB, strict=True)
+        ]
 
     # Compute per-band delta: what gain to apply to reach the target shape
     #   delta > 0 → boost (band is quieter than target)
@@ -1173,9 +1190,14 @@ def process_audio(
     intensity_multiplier: float = 1.8,
     progress_cb: Callable[[float], None] | None = None,
     mix_metadata: dict | None = None,
+    released_baseline: bool | None = None,
 ) -> dict[str, Any]:
     """
     Module-based mastering pipeline.
+
+    ``released_baseline``: Match EQ reference (Bloque 5C B). ``None`` follows
+    ``settings.match_eq_released_baseline`` (off unless the owner turns it
+    on); ``True``/``False`` force a side (the blind A/B renders).
 
     Processes audio using MasteringParameters fields instead of fixed presets.
     Each module (Clarity, Fire/Push, Tape/Saturation, Spatial/Cinematic)
@@ -1186,6 +1208,10 @@ def process_audio(
     """
     input_path = Path(input_path)
     output_path = Path(output_path)
+    if released_baseline is None:
+        from audiomind.config import settings  # lazy: the engine runs without the app
+
+        released_baseline = bool(settings.match_eq_released_baseline)
 
     def report(pct: float) -> None:
         if progress_cb is None:
@@ -1438,6 +1464,7 @@ def process_audio(
             audio, sr, [], effective_analysis,
             intensity_multiplier=intensity_multiplier * match_eq_intensity,
             hf_texture_offset_db=hf_texture_offset_db,
+            released_baseline=released_baseline,
         )
         if texture_adaptation is not None and hf_texture_offset_db > 0.0:
             texture_adaptation["match_eq_hf"] = {
@@ -1945,6 +1972,7 @@ def process_audio(
         "limiter_ceiling_db": round(safe_ceiling, 2),
         "output_bit_depth": params.output_bit_depth,
         "codec_pre_matching": safe_ceiling < user_ceiling,
+        "match_eq_baseline": "released" if released_baseline else "flat",
         "input_sr": input_sr,
         "output_sr": sr,
         "target_lufs": target_lufs_val,
