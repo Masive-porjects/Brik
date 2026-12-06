@@ -79,7 +79,14 @@
     "modeTooltip": "Click to view workflow details",
     "manualModeLabel": "Manual Mode",
     "fullControlShort": "Full Control",
-    "aiStatusPremium": "AVAILABLE (PREMIUM / ADMIN)"
+    "aiStatusPremium": "AVAILABLE (PREMIUM / ADMIN)",
+    "brikBadge": "Available",
+    "brikTitle": "Brik AI recommends",
+    "brikDescription": "Brik AI analyzes your song and proposes how to mix and master it, explaining every adjustment. You decide: approve, adjust or discard. Nothing is applied without your approval.",
+    "brikBenefit1": "Preset, loudness and balance proposal",
+    "brikBenefit2": "Every adjustment explained in plain language",
+    "brikBenefit3": "Loudness-matched A/B comparison",
+    "continueBrik": "See Brik AI recommendation"
   },
   "auth": {
     "signIn": "Sign In",
@@ -234,7 +241,10 @@
     "referenceError": "Could not generate reference. Try again.",
     "restart": "Back to start",
     "expand": "Expand",
-    "collapse": "Minimize"
+    "collapse": "Minimize",
+    "matchLoudnessOn": "Loudness matched",
+    "matchLoudnessOff": "Actual loudness",
+    "matchLoudnessHint": "We offset {db} dB so you compare the sound, not the volume."
   },
   "trackChip": {
     "yourTrack": "Your track",
@@ -836,7 +846,12 @@
     "versionMasterFromMix": "Master of the mix",
     "versionMasterFromOriginal": "Master of the original",
     "draftSaved": "Draft saved",
-    "openProject": "Open project"
+    "openProject": "Open project",
+    "brikProposal": "Brik AI: {preset} · {decision}",
+    "brikDecisionPending": "undecided",
+    "brikDecisionApproved": "approved",
+    "brikDecisionAdjusted": "adjusted",
+    "brikDecisionDiscarded": "discarded"
   },
   "resume": {
     "title": "Welcome back, {name}!",
@@ -1054,5 +1069,31 @@
   "dock": {
     "lufsMaster": "Master LUFS",
     "lufsOriginal": "Original LUFS"
+  },
+  "brik": {
+    "title": "Brik AI recommends",
+    "loading": "Brik AI is analyzing your song…",
+    "empty": "There is no recommendation for this song yet.",
+    "warnings": "Warnings",
+    "mixTitle": "Mix",
+    "masterTitle": "Master: {preset} · {lufs} LUFS",
+    "measured": "Measured in your audio: {lufs} LUFS · peak {peak} dBFS · crest {crest} dB · {bpm} BPM",
+    "resultLine": "Done: {preset} delivered {lufs} LUFS and {peak} dBTP.",
+    "approve": "Approve",
+    "adjust": "Adjust",
+    "discard": "Discard",
+    "compare": "Compare at matched loudness",
+    "refresh": "Get a new recommendation",
+    "phaseSplitting": "Splitting the song into stems…",
+    "phaseMixing": "Mixing… {progress} %",
+    "phaseMastering": "Mastering…",
+    "error": "It could not finish. Try again in a moment.",
+    "neverWithoutApproval": "Brik AI never applies anything without your approval.",
+    "open": "Brik AI",
+    "decision": {
+      "approved": "Approved",
+      "adjusted": "Adjusted: the proposed values are loaded in the controls.",
+      "discarded": "Discarded"
+    }
   }
 }

@@ -79,7 +79,14 @@
     "modeTooltip": "Clic para ver detalles del flujo actual",
     "manualModeLabel": "Modo Manual",
     "fullControlShort": "Control Total",
-    "aiStatusPremium": "DISPONIBLE (PREMIUM / ADMIN)"
+    "aiStatusPremium": "DISPONIBLE (PREMIUM / ADMIN)",
+    "brikBadge": "Disponible",
+    "brikTitle": "Brik IA te recomienda",
+    "brikDescription": "Brik IA analiza tu canción y te propone cómo mezclarla y masterizarla, explicando cada ajuste. Tú decides: apruebas, ajustas o descartas. Nada se aplica sin tu aprobación.",
+    "brikBenefit1": "Propuesta de preset, loudness y balance",
+    "brikBenefit2": "Cada ajuste explicado en lenguaje claro",
+    "brikBenefit3": "Comparación A/B con volumen igualado",
+    "continueBrik": "Ver la recomendación de Brik IA"
   },
   "auth": {
     "signIn": "Iniciar sesión",
@@ -234,7 +241,10 @@
     "referenceError": "No se pudo generar la referencia. Prueba de nuevo.",
     "restart": "Volver al inicio",
     "expand": "Expandir",
-    "collapse": "Minimizar"
+    "collapse": "Minimizar",
+    "matchLoudnessOn": "Volumen igualado",
+    "matchLoudnessOff": "Volumen real",
+    "matchLoudnessHint": "Compensamos {db} dB para que compares el sonido, no el volumen."
   },
   "trackChip": {
     "yourTrack": "Tu track",
@@ -836,7 +846,12 @@
     "versionMasterFromMix": "Master de la mezcla",
     "versionMasterFromOriginal": "Master del original",
     "draftSaved": "Borrador guardado",
-    "openProject": "Abrir proyecto"
+    "openProject": "Abrir proyecto",
+    "brikProposal": "Brik IA: {preset} · {decision}",
+    "brikDecisionPending": "sin decidir",
+    "brikDecisionApproved": "aprobada",
+    "brikDecisionAdjusted": "ajustada",
+    "brikDecisionDiscarded": "descartada"
   },
   "resume": {
     "title": "¡Hola, {name}!",
@@ -1054,5 +1069,31 @@
   "dock": {
     "lufsMaster": "LUFS master",
     "lufsOriginal": "LUFS original"
+  },
+  "brik": {
+    "title": "Brik IA recomienda",
+    "loading": "Brik IA está analizando tu canción…",
+    "empty": "Todavía no hay una recomendación para esta canción.",
+    "warnings": "Avisos",
+    "mixTitle": "Mezcla",
+    "masterTitle": "Master: {preset} · {lufs} LUFS",
+    "measured": "Medido en tu audio: {lufs} LUFS · pico {peak} dBFS · cresta {crest} dB · {bpm} BPM",
+    "resultLine": "Listo: {preset} entregó {lufs} LUFS y {peak} dBTP.",
+    "approve": "Aprobar",
+    "adjust": "Ajustar",
+    "discard": "Descartar",
+    "compare": "Comparar con volumen igualado",
+    "refresh": "Pedir otra recomendación",
+    "phaseSplitting": "Separando la canción en stems…",
+    "phaseMixing": "Mezclando… {progress} %",
+    "phaseMastering": "Masterizando…",
+    "error": "No se pudo completar. Prueba de nuevo en un momento.",
+    "neverWithoutApproval": "Brik IA nunca aplica nada sin tu aprobación.",
+    "open": "Brik IA",
+    "decision": {
+      "approved": "Aprobada",
+      "adjusted": "Ajustada: los valores propuestos están cargados en los controles.",
+      "discarded": "Descartada"
+    }
   }
 }

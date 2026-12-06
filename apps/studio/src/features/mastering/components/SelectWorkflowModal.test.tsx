@@ -1,0 +1,60 @@
+/**
+ * The "¿Cómo deseas trabajar esta pista?" window (Bloque 5, R3): its second
+ * option is "Brik IA te recomienda" wherever BRIK_AI_RECOMMEND is on, for every
+ * user, and the locked "Próximamente" card everywhere else. Manual stays the
+ * same.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, loaded: true }));
+vi.mock("@/features/brik-ai/useBrikFeatures", () => ({ useBrikFeatures: () => flags }));
+vi.mock("@/i18n/useTranslation", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+import SelectWorkflowModal from "./SelectWorkflowModal";
+
+describe("SelectWorkflowModal", () => {
+  beforeEach(() => {
+    flags.brik_ai_recommend = false;
+  });
+  afterEach(() => cleanup());
+
+  it("offers Brik IA te recomienda and confirms it as the ai mode when the flag is on", () => {
+    flags.brik_ai_recommend = true;
+    const onConfirm = vi.fn();
+    render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
+
+    expect(screen.getByText("workflow.brikTitle")).toBeTruthy();
+    expect(screen.getByText("workflow.brikBadge")).toBeTruthy();
+    expect(screen.queryByText("workflow.lockedBadge")).toBeNull();
+
+    fireEvent.click(screen.getByText("workflow.brikTitle"));
+    fireEvent.click(screen.getByText("workflow.continueBrik"));
+
+    expect(onConfirm).toHaveBeenCalledWith("ai");
+  });
+
+  it("keeps the locked card and confirms manual when the flag is off", () => {
+    const onConfirm = vi.fn();
+    render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
+
+    expect(screen.getByText("workflow.lockedBadge")).toBeTruthy();
+    expect(screen.queryByText("workflow.brikTitle")).toBeNull();
+
+    fireEvent.click(screen.getByText("workflow.continueManual"));
+
+    expect(onConfirm).toHaveBeenCalledWith("manual");
+  });
+
+  it("keeps Manual as the default choice", () => {
+    flags.brik_ai_recommend = true;
+    const onConfirm = vi.fn();
+    render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
+
+    fireEvent.click(screen.getByText("workflow.continueManual"));
+
+    expect(onConfirm).toHaveBeenCalledWith("manual");
+  });
+});

@@ -621,6 +621,50 @@ export function useMasteringWorkflow(
     [session, studio, params, completeProgress, t, isMixGateBlocked, blockMasterRun],
   );
 
+  /* ── Brik IA approved master (Bloque 5) ───────────── */
+  /** Master with the parameters of an approved Brik IA proposal. Unlike
+   *  `handlePresetSelect` it never answers from the preset cache (the
+   *  proposal moves knobs the cached master did not have) and it names the
+   *  source, so a proposal that mixed first masters that mix. Returns the
+   *  new session, or null when it could not run. */
+  const runBrikMaster = useCallback(
+    async (
+      brikParams: MasteringParameters,
+      presetId: string,
+      source: "original" | "mix",
+    ): Promise<SessionData | null> => {
+      if (!studio) return null;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setParams(brikParams);
+      setActivePresetId(presetId);
+      setProcessing(true);
+      setError(null);
+      const watchdog = setTimeout(() => controller.abort(), PROCESS_TIMEOUT_MS);
+      try {
+        const result = await studio.process(brikParams, {
+          signal: controller.signal,
+          presetId,
+          source,
+        });
+        completeProgress();
+        presetCacheRef.current.set(presetId, result);
+        setSession(result);
+        return result;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("common.error", "Processing failed"));
+        return null;
+      } finally {
+        clearTimeout(watchdog);
+        setProcessing(false);
+        if (abortRef.current === controller) abortRef.current = null;
+      }
+    },
+    [studio, completeProgress, t],
+  );
+
   /* ── Reset to Original ─────────────────────────────── */
   const handleReset = useCallback(async () => {
     if (!studio) return;
@@ -925,6 +969,7 @@ export function useMasteringWorkflow(
     handleFileSelected,
     handleProcess,
     handlePresetSelect,
+    runBrikMaster,
     handleReset,
     handleBackToUpload,
     handleStemSplit,

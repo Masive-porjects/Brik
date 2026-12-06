@@ -1,0 +1,220 @@
+"use client";
+
+/**
+ * Brik IA proposal lifecycle in the studio (Bloque 5, R3/R4).
+ *
+ * Load the project's latest proposal (or ask for one), then let the user
+ * approve, adjust or discard it. Nothing runs before approval. Approving runs
+ * the existing DSP endpoints in order — stems (only when the proposal mixes
+ * first and the project has none), the mix job, then the master — and keeps
+ * the decision and the result on the project.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MasteringParameters, SessionData } from "@/adapters/api/client";
+import type { StudioBackend } from "@/features/mastering/studioBackend";
+import {
+  createBrikRecommendation,
+  decideBrikRecommendation,
+  latestBrikRecommendation,
+  type BrikRecommendationRecord,
+  type BrikRecommendationResult,
+} from "./api";
+import { brikMasterParams, brikMixOptions } from "./applyRecommendation";
+
+export type BrikPhase =
+  | "idle"
+  | "loading"
+  | "ready"
+  | "splitting"
+  | "mixing"
+  | "mastering"
+  | "done"
+  | "error";
+
+export const MIX_POLL_MS = 2000;
+export const MIX_TIMEOUT_MS = 15 * 60 * 1000;
+
+export interface BrikRecommendationDeps {
+  projectId: string | null;
+  enabled: boolean;
+  /** Ask for a proposal when the project has none yet. */
+  autoCreate: boolean;
+  /** The analysis is there: a proposal can be measured. */
+  analysisReady: boolean;
+  studio: StudioBackend | null;
+  runBrikMaster: (
+    params: MasteringParameters,
+    presetId: string,
+    source: "original" | "mix",
+  ) => Promise<SessionData | null>;
+  onMixSettled: () => Promise<void> | void;
+  /** Load the proposal into the controls without running anything. */
+  onAdjust: (params: MasteringParameters, presetId: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The master's measured loudness, from the session the master returned. */
+export function resultFromSession(
+  session: SessionData,
+  presetId: BrikRecommendationResult["preset_id"],
+  source: "original" | "mix",
+): BrikRecommendationResult {
+  const metrics = session.master_result ?? null;
+  const report = session.mastering_report ?? null;
+  return {
+    preset_id: presetId,
+    source,
+    integrated_lufs: metrics?.integrated_lufs ?? report?.lufs_i ?? null,
+    true_peak_db: metrics?.true_peak_db ?? report?.true_peak_dbtp ?? null,
+    completed_at: new Date().toISOString(),
+  };
+}
+
+export function useBrikRecommendation(deps: BrikRecommendationDeps) {
+  const [record, setRecord] = useState<BrikRecommendationRecord | null>(null);
+  const [phase, setPhase] = useState<BrikPhase>("idle");
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const depsRef = useRef(deps);
+  depsRef.current = deps;
+  const requested = useRef<string | null>(null);
+
+  const { projectId, enabled, autoCreate, analysisReady } = deps;
+
+  // Load once per project: the latest proposal, or a new one when asked.
+  useEffect(() => {
+    if (!enabled || !projectId) return;
+    const key = `${projectId}:${autoCreate && analysisReady}`;
+    if (requested.current === key) return;
+    requested.current = key;
+    let alive = true;
+    setPhase("loading");
+    setError(null);
+    (async () => {
+      try {
+        let latest = await latestBrikRecommendation(projectId);
+        if (!latest && autoCreate && analysisReady) {
+          latest = await createBrikRecommendation(projectId);
+        }
+        if (!alive) return;
+        setRecord(latest);
+        setPhase(latest ? (latest.result ? "done" : "ready") : "idle");
+      } catch (err) {
+        if (!alive) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setPhase("error");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [enabled, projectId, autoCreate, analysisReady]);
+
+  const decide = useCallback(
+    async (
+      body: Parameters<typeof decideBrikRecommendation>[2],
+    ): Promise<BrikRecommendationRecord | null> => {
+      const { projectId: pid } = depsRef.current;
+      const current = record;
+      if (!pid || !current) return null;
+      const saved = await decideBrikRecommendation(pid, current.id, body);
+      setRecord(saved);
+      return saved;
+    },
+    [record],
+  );
+
+  const runMix = useCallback(async (): Promise<boolean> => {
+    const { studio, onMixSettled, sleep = defaultSleep } = depsRef.current;
+    const rec = record?.recommendation;
+    const options = rec ? brikMixOptions(rec) : null;
+    if (!studio || !options) return true;
+
+    const stems = await studio.stems().catch(() => [] as string[]);
+    if (stems.length === 0) {
+      setPhase("splitting");
+      await studio.splitStems();
+    }
+    setPhase("mixing");
+    setProgress(0);
+    const accepted = await studio.submitMix(options);
+    const started = Date.now();
+    for (;;) {
+      await sleep(MIX_POLL_MS);
+      const state = await studio.mixJobState(accepted.job_id);
+      setProgress(state.progress ?? 0);
+      if (state.status === "completed") break;
+      if (state.status === "error") throw new Error(state.error || "mix failed");
+      if (Date.now() - started > MIX_TIMEOUT_MS) throw new Error("mix timed out");
+    }
+    await onMixSettled();
+    return true;
+  }, [record]);
+
+  /** Approve: run what the proposal says, then keep the result. */
+  const approve = useCallback(async () => {
+    const rec = record?.recommendation;
+    if (!rec) return;
+    setError(null);
+    try {
+      await decide({ decision: "approved" });
+      const mixed = rec.route === "mix_then_master" && rec.mix !== null;
+      if (mixed) await runMix();
+      setPhase("mastering");
+      const source = mixed ? "mix" : "original";
+      const session = await depsRef.current.runBrikMaster(
+        brikMasterParams(rec),
+        rec.master.preset_id,
+        source,
+      );
+      if (!session) throw new Error("master failed");
+      await decide({ result: resultFromSession(session, rec.master.preset_id, source) });
+      setPhase("done");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setPhase("error");
+    }
+  }, [record, decide, runMix]);
+
+  /** Adjust: load the proposed values into the controls; nothing runs. */
+  const adjust = useCallback(async () => {
+    const rec = record?.recommendation;
+    if (!rec) return;
+    depsRef.current.onAdjust(brikMasterParams(rec), rec.master.preset_id);
+    try {
+      await decide({ decision: "adjusted" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [record, decide]);
+
+  /** Discard: keep the decision; nothing runs. */
+  const discard = useCallback(async () => {
+    try {
+      await decide({ decision: "discarded" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [decide]);
+
+  /** Ask for a fresh proposal (e.g. after a discard or a new mix). */
+  const refresh = useCallback(async () => {
+    const { projectId: pid } = depsRef.current;
+    if (!pid) return;
+    setPhase("loading");
+    setError(null);
+    try {
+      const created = await createBrikRecommendation(pid);
+      setRecord(created);
+      setPhase("ready");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setPhase("error");
+    }
+  }, []);
+
+  return { record, phase, progress, error, approve, adjust, discard, refresh };
+}

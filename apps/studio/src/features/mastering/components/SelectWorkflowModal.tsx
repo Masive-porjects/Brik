@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useAuth } from "@/features/auth";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   SlidersHorizontal,
@@ -15,6 +14,7 @@ import {
 import { useTranslation } from "@/i18n/useTranslation";
 import { GhostIcon } from "@/presentation/components/ThemeToggle";
 import { MusicNote } from "@/presentation/components/Player";
+import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 
 interface SelectWorkflowModalProps {
   isOpen: boolean;
@@ -34,19 +34,12 @@ export default function SelectWorkflowModal({
   isLoading = false,
 }: SelectWorkflowModalProps) {
   const { t } = useTranslation();
-  const { user, profile, isAdmin } = useAuth();
   const [selectedMode, setSelectedMode] = useState<"manual" | "ai">("manual");
 
-  // Determinar si el usuario puede acceder al modo IA Autónomo (Fase 6)
-  // Lógica: admin role OU user has is_premium/admin metadata
-  const isAIEnabled =
-    isAdmin ||
-    (profile?.role === "admin" && profile) ||
-    (user?.user_metadata?.role === "admin" && user);
-
-  // Modo: si el usuario es admin/premium, la IA está disponible;
-  // de lo contrario, permanece bloqueado con mensaje de Fase 6.
-  const aiModeDisabled = !isAIEnabled;
+  // Bloque 5: the second option is "Brik IA te recomienda", available to every
+  // user wherever BRIK_AI_RECOMMEND is on; elsewhere the locked card stays.
+  const { brik_ai_recommend: brikEnabled } = useBrikFeatures();
+  const aiModeDisabled = !brikEnabled;
 
   // Título para el botón de confirmación según el estado del usuario
   const buttonTitle = aiModeDisabled
@@ -222,33 +215,30 @@ export default function SelectWorkflowModal({
 
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 border border-emerald-500/30 text-emerald-400">
                         <CheckCircle2 size={11} />
-                        <span>{t("workflow.aiStatusPremium", "DISPONIBLE (PREMIUM / ADMIN)")}</span>
+                        <span>{t("workflow.brikBadge", "Disponible")}</span>
                       </span>
                     </div>
 
                     <h3 className="text-base font-bold text-[var(--text-primary)] mb-1 flex items-center gap-2">
-                      <span>{t("workflow.aiTitle", "Asistente IA Autónomo")}</span>
+                      <span>{t("workflow.brikTitle", "Brik IA te recomienda")}</span>
                     </h3>
 
-                    <p className="text-xs text-[var(--text-muted)] leading-relaxed mb-3">
-                      {t(
-                        "workflow.aiDescription",
-                        "Un agente neural analiza el espectro sonoro, densidad armónica y rango dinámico para aplicar sugerencias de ecualización y loudness LUFS de forma automatizada."
-                      )}
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-3">
+                      {t("workflow.brikDescription")}
                     </p>
 
                     <ul className="space-y-1.5 text-[11px] text-[var(--text-muted)] border-t border-white/5 pt-3">
                       <li className="flex items-center gap-1.5 text-emerald-400/90 font-medium">
                         <span className="size-1 rounded-full bg-emerald-400" />
-                        <span>{t("workflow.manualBenefit1", "Control quirúrgico y presets de género")}</span>
+                        <span>{t("workflow.brikBenefit1")}</span>
                       </li>
                       <li className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                         <span className="size-1 rounded-full bg-[var(--accent-primary)]" />
-                        <span>{t("workflow.manualBenefit2", "Monitoreo A/B en tiempo real")}</span>
+                        <span>{t("workflow.brikBenefit2")}</span>
                       </li>
                       <li className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                         <span className="size-1 rounded-full bg-[var(--accent-primary)]" />
-                        <span>{t("workflow.manualBenefit3", "Historial de borradores automáticos")}</span>
+                        <span>{t("workflow.brikBenefit3")}</span>
                       </li>
                     </ul>
                   </div>
@@ -333,7 +323,7 @@ export default function SelectWorkflowModal({
                     </>
                   ) : (
                     <>
-                      <span>{t(selectedMode === "ai" && !aiModeDisabled ? "workflow.continueAI" : "workflow.continueManual")}</span>
+                      <span>{t(selectedMode === "ai" && !aiModeDisabled ? "workflow.continueBrik" : "workflow.continueManual")}</span>
                       <ArrowRight size={15} />
                     </>
                   )}

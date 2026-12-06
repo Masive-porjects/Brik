@@ -35,6 +35,9 @@ import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { fetchUserTracks, renameTrackDraft } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
+import BrikRecommendationCard from "@/features/brik-ai/BrikRecommendationCard";
+import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
+import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
@@ -87,6 +90,41 @@ function MezclasContent() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [consolidateModalOpen, setConsolidateModalOpen] = useState(false);
   const [workflowModalOpen, setWorkflowModalOpen] = useState(false);
+
+  /* ── Brik IA recomienda (Bloque 5) ──────────────────────
+     "Brik IA te recomienda" in the mode window lands here with ?mode=ai: the
+     studio opens in its normal (manual) layout with the proposal card open.
+     A saved proposal reopens with the project unless it was discarded. */
+  const brikFeatures = useBrikFeatures();
+  const brikOn = brikFeatures.brik_ai_recommend;
+  const [brikOpen, setBrikOpen] = useState(false);
+  const [compareSignal, setCompareSignal] = useState(0);
+  if (brikOn && masteringMode === "ai") {
+    setMasteringMode("manual");
+    setBrikOpen(true);
+  }
+  const brikProjectId = workflow.session?.project_id ?? null;
+  const brik = useBrikRecommendation({
+    projectId: brikProjectId,
+    enabled: brikOn,
+    autoCreate: brikOpen,
+    analysisReady: Boolean(workflow.session?.analysis),
+    studio: workflow.studio,
+    runBrikMaster: workflow.runBrikMaster,
+    onMixSettled: workflow.handleMixSettled,
+    onAdjust: (params, presetId) => {
+      workflow.setParams(params);
+      workflow.setActivePresetId(presetId);
+      setBrikOpen(false);
+      setSheetTab(null);
+      setCurrentTab("modules");
+    },
+  });
+  const [brikSeenRecord, setBrikSeenRecord] = useState<string | null>(null);
+  if (brik.record && brik.record.id !== brikSeenRecord) {
+    setBrikSeenRecord(brik.record.id);
+    if (brik.record.decision !== "discarded") setBrikOpen(true);
+  }
 
   /* `?mode=` only seeds the mode for the visit that /upload redirects into. Remember
      which param value has already been applied so an explicit user choice (workflow
@@ -480,6 +518,13 @@ function MezclasContent() {
                                   disabled={workflow.processing}
                                   presetId={workflow.activePresetId ?? undefined}
                                   burstSignal={workflow.masterBurst}
+                                  originalLufs={workflow.session?.analysis?.integrated_lufs ?? null}
+                                  masteredLufs={
+                                    workflow.session?.master_result?.integrated_lufs ??
+                                    workflow.session?.mastering_report?.lufs_i ??
+                                    null
+                                  }
+                                  compareSignal={compareSignal}
                                 />
                               </PanelErrorBoundary>
                               {(currentTab === null || currentTab === "productor") &&
@@ -689,19 +734,62 @@ function MezclasContent() {
           isOpen={workflowModalOpen}
           trackTitle={workflow.currentTrack?.title}
           onConfirm={(mode) => {
-            setMasteringMode(mode);
+            if (mode === "ai" && brikOn) {
+              setMasteringMode("manual");
+              setBrikOpen(true);
+            } else {
+              setMasteringMode(mode);
+            }
             setWorkflowModalOpen(false);
           }}
           onClose={() => setWorkflowModalOpen(false)}
           canDismiss={true}
         />
 
+        {/* Brik IA proposal card (Bloque 5): an overlay under the header. */}
+        <AnimatePresence>
+          {brikOn && brikOpen && brikProjectId && (
+            <div key="brik-card" className="pointer-events-none fixed left-4 right-4 top-20 z-40 flex justify-end sm:left-auto sm:w-[24rem]">
+              <BrikRecommendationCard
+                record={brik.record}
+                phase={brik.phase}
+                progress={brik.progress}
+                error={brik.error}
+                onApprove={brik.approve}
+                onAdjust={brik.adjust}
+                onDiscard={brik.discard}
+                onRefresh={brik.refresh}
+                onCompare={() => setCompareSignal((n) => n + 1)}
+                onClose={() => setBrikOpen(false)}
+              />
+            </div>
+          )}
+          {brikOn && !brikOpen && brikProjectId && (
+            <motion.button
+              key="brik-open"
+              type="button"
+              data-testid="brik-open"
+              onClick={() => setBrikOpen(true)}
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="fixed right-4 top-20 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
+            >
+              {t("brik.open")}
+            </motion.button>
+          )}
+        </AnimatePresence>
+
         {/* Brik chat widget — overlay independiente, fuera del flex-1.
-             No afecta el canvas de la forma de onda ni el dock. */}
-        <AgentSidebar
-          studio={workflow.studio}
-          disabled={workflow.processing}
-        />
+             No afecta el canvas de la forma de onda ni el dock. Bloque 5 (R5):
+             without an LLM the chat is a keyword router, so it only shows
+             where BRIK_AI_LLM is on. */}
+        {brikFeatures.brik_ai_llm && (
+          <AgentSidebar
+            studio={workflow.studio}
+            disabled={workflow.processing}
+          />
+        )}
       </main>
     </LicenseGuard>
   );

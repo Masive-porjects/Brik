@@ -1,0 +1,194 @@
+/**
+ * The proposal lifecycle (Bloque 5, R3/R4): nothing runs before approval;
+ * approving runs the existing DSP endpoints in order and keeps the decision
+ * and the result on the project.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+
+const api = vi.hoisted(() => ({
+  latestBrikRecommendation: vi.fn(),
+  createBrikRecommendation: vi.fn(),
+  decideBrikRecommendation: vi.fn(),
+}));
+vi.mock("./api", () => api);
+
+import { useBrikRecommendation, type BrikRecommendationDeps } from "./useBrikRecommendation";
+import { brikRecord, brikRecommendation, MIX_ROUTE } from "./testFixtures";
+import type { BrikRecommendationRecord } from "./api";
+
+function studioMock(stems: string[] = []) {
+  return {
+    stems: vi.fn().mockResolvedValue(stems),
+    splitStems: vi.fn().mockResolvedValue(undefined),
+    submitMix: vi.fn().mockResolvedValue({ job_id: "mix-1" }),
+    mixJobState: vi
+      .fn()
+      .mockResolvedValueOnce({ status: "processing", progress: 40 })
+      .mockResolvedValueOnce({ status: "completed", progress: 100 }),
+  };
+}
+
+function deps(overrides: Partial<BrikRecommendationDeps> = {}): BrikRecommendationDeps {
+  return {
+    projectId: "p-1",
+    enabled: true,
+    autoCreate: true,
+    analysisReady: true,
+    studio: studioMock() as never,
+    runBrikMaster: vi.fn().mockResolvedValue({
+      master_result: { integrated_lufs: -12.2, true_peak_db: -1.1 },
+    }),
+    onMixSettled: vi.fn(),
+    onAdjust: vi.fn(),
+    sleep: () => Promise.resolve(),
+    ...overrides,
+  };
+}
+
+/** The PATCH answers with the record changed as asked. */
+function echoDecisions() {
+  api.decideBrikRecommendation.mockImplementation(
+    async (_pid: string, _id: string, body: Partial<BrikRecommendationRecord>) => ({
+      ...brikRecord(),
+      ...(body.decision ? { decision: body.decision } : {}),
+      ...(body.result ? { decision: "approved", result: body.result } : {}),
+    }),
+  );
+}
+
+describe("useBrikRecommendation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    echoDecisions();
+  });
+
+  it("reopens the latest proposal without asking for a new one", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    const { result } = renderHook(() => useBrikRecommendation(deps()));
+
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    expect(result.current.record?.id).toBe("rec-1");
+    expect(api.createBrikRecommendation).not.toHaveBeenCalled();
+  });
+
+  it("asks for a proposal when there is none and the card is open", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(null);
+    api.createBrikRecommendation.mockResolvedValue(brikRecord());
+    const { result } = renderHook(() => useBrikRecommendation(deps()));
+
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    expect(api.createBrikRecommendation).toHaveBeenCalledWith("p-1");
+  });
+
+  it("does not ask for a proposal while the card is closed", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(null);
+    const { result } = renderHook(() => useBrikRecommendation(deps({ autoCreate: false })));
+
+    await waitFor(() => expect(result.current.phase).toBe("idle"));
+    expect(api.createBrikRecommendation).not.toHaveBeenCalled();
+  });
+
+  it("does nothing while the flag is off", async () => {
+    renderHook(() => useBrikRecommendation(deps({ enabled: false })));
+    await Promise.resolve();
+    expect(api.latestBrikRecommendation).not.toHaveBeenCalled();
+  });
+
+  it("approve on a master-only proposal: masters the original, then keeps the result", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    const d = deps();
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.approve());
+
+    expect(result.current.phase).toBe("done");
+    const calls = api.decideBrikRecommendation.mock.calls.map((c) => c[2]);
+    expect(calls[0]).toEqual({ decision: "approved" });
+    expect(calls[1].result).toMatchObject({
+      preset_id: "cinematico",
+      source: "original",
+      integrated_lufs: -12.2,
+      true_peak_db: -1.1,
+    });
+    expect(d.runBrikMaster).toHaveBeenCalledWith(
+      expect.objectContaining({ clarity_brightness_db: 4, target_lufs_db: -12 }),
+      "cinematico",
+      "original",
+    );
+    expect((d.studio as unknown as ReturnType<typeof studioMock>).submitMix).not.toHaveBeenCalled();
+    expect(result.current.record?.result?.integrated_lufs).toBe(-12.2);
+  });
+
+  it("approve on a mix proposal: splits when needed, mixes, then masters the mix", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(
+      brikRecord({ recommendation: brikRecommendation(MIX_ROUTE) }),
+    );
+    const studio = studioMock([]);
+    const d = deps({ studio: studio as never });
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.approve());
+
+    expect(studio.splitStems).toHaveBeenCalledTimes(1);
+    expect(studio.submitMix).toHaveBeenCalledWith({
+      dimensionEnabled: false,
+      autoBalance: true,
+      stemTrims: { bass_db: 1.5 },
+    });
+    expect(studio.mixJobState).toHaveBeenCalledTimes(2);
+    expect(d.onMixSettled).toHaveBeenCalledTimes(1);
+    expect(d.runBrikMaster).toHaveBeenCalledWith(expect.anything(), "cinematico", "mix");
+    expect(result.current.phase).toBe("done");
+  });
+
+  it("a failed mix stops before the master and shows the error", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(
+      brikRecord({ recommendation: brikRecommendation(MIX_ROUTE) }),
+    );
+    const studio = studioMock(["drums"]);
+    studio.mixJobState.mockReset().mockResolvedValue({ status: "error", error: "boom" });
+    const d = deps({ studio: studio as never });
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.approve());
+
+    expect(studio.splitStems).not.toHaveBeenCalled();
+    expect(d.runBrikMaster).not.toHaveBeenCalled();
+    expect(result.current.phase).toBe("error");
+    expect(result.current.error).toBe("boom");
+  });
+
+  it("adjust loads the values into the controls and runs nothing", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    const d = deps();
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.adjust());
+
+    expect(d.onAdjust).toHaveBeenCalledWith(
+      expect.objectContaining({ clarity_brightness_db: 4 }),
+      "cinematico",
+    );
+    expect(d.runBrikMaster).not.toHaveBeenCalled();
+    expect(api.decideBrikRecommendation.mock.calls[0][2]).toEqual({ decision: "adjusted" });
+    expect(result.current.record?.decision).toBe("adjusted");
+  });
+
+  it("discard keeps the decision and runs nothing", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    const d = deps();
+    const { result } = renderHook(() => useBrikRecommendation(d));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.discard());
+
+    expect(d.runBrikMaster).not.toHaveBeenCalled();
+    expect(d.onAdjust).not.toHaveBeenCalled();
+    expect(result.current.record?.decision).toBe("discarded");
+  });
+});

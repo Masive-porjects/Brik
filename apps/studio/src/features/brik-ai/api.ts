@@ -1,0 +1,182 @@
+/**
+ * Brik IA API (Bloque 5): "Brik IA recomienda, tú apruebas".
+ *
+ * The backend writes every value of a proposal (deterministic rules); the
+ * studio only shows it, applies it after the user approves, and records the
+ * decision and the result back on the project.
+ */
+
+import { apiRequest } from "@/adapters/api/client";
+import { API_BASE } from "@/adapters/api/config";
+
+export type BrikPresetId =
+  | "universal"
+  | "fuego"
+  | "claridad"
+  | "cinta"
+  | "natural"
+  | "espacial"
+  | "cinematico"
+  | "empuje";
+
+export type BrikAdjustableParam =
+  | "clarity_brightness_db"
+  | "compression_ratio"
+  | "transient_boost_db";
+
+export type BrikStemTrimKey = "drums_db" | "bass_db" | "other_db" | "vocals_db";
+
+export type BrikDecision = "pending" | "approved" | "adjusted" | "discarded";
+
+export interface BrikFeatures {
+  brik_ai_recommend: boolean;
+  brik_ai_llm: boolean;
+}
+
+export interface BrikDeficiency {
+  band_hz: number;
+  delta_db: number;
+  direction: "lacks" | "excess";
+}
+
+export interface BrikRecommendationInput {
+  genre: string;
+  genre_confidence: number;
+  tempo_bpm: number;
+  integrated_lufs: number;
+  true_peak_db: number;
+  crest_factor_db: number;
+  dynamic_range_db: number;
+  already_mastered: boolean;
+  duration_seconds: number;
+  stems_ready: boolean;
+  spectrum_measured: boolean;
+  deficiencies: BrikDeficiency[];
+}
+
+export interface BrikParameterAdjustment {
+  param: BrikAdjustableParam;
+  delta: number;
+  explanation: string;
+}
+
+export interface BrikStemTrim {
+  stem: BrikStemTrimKey;
+  db: number;
+  explanation: string;
+}
+
+export interface BrikNote {
+  code: string;
+  explanation: string;
+}
+
+export interface BrikWarning {
+  code: string;
+  message: string;
+}
+
+export interface BrikMasterRecommendation {
+  preset_id: BrikPresetId;
+  preset_name: string;
+  destination: "streaming";
+  target_lufs_db: number;
+  limiter_ceiling_db: number;
+  preset_explanation: string;
+  target_explanation: string;
+  adjustments: BrikParameterAdjustment[];
+  notes: BrikNote[];
+}
+
+export interface BrikMixRecommendation {
+  stems_ready: boolean;
+  auto_balance: boolean;
+  auto_balance_explanation: string;
+  stem_trims: BrikStemTrim[];
+}
+
+export interface BrikRecommendation {
+  rules_version: string;
+  route: "mix_then_master" | "master_only";
+  summary: string;
+  input: BrikRecommendationInput;
+  master: BrikMasterRecommendation;
+  mix: BrikMixRecommendation | null;
+  warnings: BrikWarning[];
+  text_source: "rules" | "llm";
+}
+
+export interface BrikRecommendationResult {
+  preset_id: BrikPresetId;
+  source: "original" | "mix";
+  integrated_lufs: number | null;
+  true_peak_db: number | null;
+  completed_at: string;
+}
+
+export interface BrikRecommendationRecord {
+  id: string;
+  created_at: string;
+  recommendation: BrikRecommendation;
+  decision: BrikDecision;
+  decided_at: string | null;
+  result: BrikRecommendationResult | null;
+}
+
+const brikUrl = (projectId: string, path = ""): string =>
+  `${API_BASE}/projects/${encodeURIComponent(projectId)}/brik/recommendation${path}`;
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+/** The two flags; both off when the backend cannot be reached. */
+export async function fetchBrikFeatures(): Promise<BrikFeatures> {
+  try {
+    const res = await apiRequest(`${API_BASE}/brik/features`);
+    const body = (await res.json()) as Partial<BrikFeatures>;
+    return {
+      brik_ai_recommend: body.brik_ai_recommend === true,
+      brik_ai_llm: body.brik_ai_llm === true,
+    };
+  } catch {
+    return { brik_ai_recommend: false, brik_ai_llm: false };
+  }
+}
+
+/** Measure the project's audio and keep a new (pending) proposal. */
+export async function createBrikRecommendation(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<BrikRecommendationRecord> {
+  const res = await apiRequest(brikUrl(projectId), { method: "POST", signal });
+  return res.json();
+}
+
+/** The project's latest proposal, or null. */
+export async function latestBrikRecommendation(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<BrikRecommendationRecord | null> {
+  const res = await apiRequest(brikUrl(projectId), { signal });
+  const body = (await res.json()) as { record: BrikRecommendationRecord | null };
+  return body.record ?? null;
+}
+
+/** Keep the user's decision and, once the DSP finished, its result. */
+export async function decideBrikRecommendation(
+  projectId: string,
+  recordId: string,
+  body: {
+    decision?: Exclude<BrikDecision, "pending">;
+    result?: BrikRecommendationResult;
+  },
+): Promise<BrikRecommendationRecord> {
+  const res = await apiRequest(
+    brikUrl(projectId, `/${encodeURIComponent(recordId)}`),
+    json("PATCH", body),
+  );
+  return res.json();
+}
