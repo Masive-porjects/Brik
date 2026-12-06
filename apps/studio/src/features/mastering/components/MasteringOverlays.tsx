@@ -3,7 +3,6 @@
 import ErrorModal from "@/presentation/components/ErrorModal";
 import OverMasterWarning from "@/presentation/components/OverMasterWarning";
 import FloatingDeliveryPanel from "@/presentation/components/FloatingDeliveryPanel";
-import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 import AmbientLayer from "@/presentation/components/AmbientLayer";
 import ProcessingOverlay from "@/presentation/components/ProcessingOverlay";
 import type { MasteringParameters, SessionData } from "@/lib/api";
@@ -72,13 +71,6 @@ export default function MasteringOverlays({
       {/* Overlays flotantes: entrega y reporte en modo mastering */}
       {currentView === "mastering" && (
         <FloatingDeliveryPanel params={params} onChange={setParams} />
-      )}
-      {currentView === "mastering" && session?.mastering_report && (
-        <FloatingReportCard
-          report={session.mastering_report}
-          mode={session.parameters?.processing_mode ?? "master"}
-          platform={session.parameters?.platform_target ?? null}
-        />
       )}
 
       {/* Capa ambiental */}

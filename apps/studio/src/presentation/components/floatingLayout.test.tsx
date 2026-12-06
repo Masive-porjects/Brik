@@ -23,13 +23,15 @@ afterEach(cleanup);
 const classes = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
 
 describe("floating studio controls clear the dock", () => {
-  it("report pill: above the dock on phones, narrower than the screen", () => {
+  it("report pill (Bloque 5B R2): in the page flow, never a fixed overlay", () => {
     render(<FloatingReportCard report={{ lufs_i: -11, true_peak_dbtp: -1, output_sr: 44100, output_bit_depth: 24 } as never} mode="master" platform={null} />);
     const pill = classes(screen.getByRole("button", { name: "report.showFullReport" }));
-    expect(pill).toEqual(expect.arrayContaining(["bottom-48", "md:bottom-28", "max-w-[calc(100vw-6rem)]"]));
+    expect(pill).not.toContain("fixed");
+    expect(pill).not.toContain("absolute");
+    expect(pill).toContain("max-w-full");
   });
 
-  it("delivery button: same row as the pill", () => {
+  it("delivery button: above the dock", () => {
     render(<FloatingDeliveryPanel params={{} as never} onChange={vi.fn()} />);
     const fab = screen.getByRole("button", { name: "Entrega" }).closest("div.fixed");
     expect(classes(fab)).toEqual(expect.arrayContaining(["bottom-48", "md:bottom-28"]));
