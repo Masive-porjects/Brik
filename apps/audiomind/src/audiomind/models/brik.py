@@ -1,0 +1,163 @@
+"""Brik IA recommendation models (Bloque 5, "Brik IA recomienda, tú apruebas").
+
+A recommendation is a PROPOSAL: it names a mastering preset, a few bounded
+adjustments on top of it, an optional stem balance and the warnings the user
+should read first. Every number in it comes from the deterministic rules in
+``audiomind.analysis.recommendation``; an optional LLM may only rewrite the
+``explanation`` / ``message`` strings (see ``services.brik_recommendation``).
+
+Nothing here runs DSP. The studio applies a proposal only after the user
+approves it, through the existing mix and master endpoints.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from audiomind.models.audio import Deficiency, RouteId
+
+#: Version of the rule set that produced a proposal, stored with it so a saved
+#: proposal can always be traced to the rules that wrote it.
+RULES_VERSION = "brik-rules/1"
+
+PresetId = Literal[
+    "universal",
+    "fuego",
+    "claridad",
+    "cinta",
+    "natural",
+    "espacial",
+    "cinematico",
+    "empuje",
+]
+
+#: Mastering knobs a proposal may move, as a DELTA on the preset's own value.
+#: The studio adds the delta to its preset and clamps to the knob's range.
+AdjustableParam = Literal[
+    "clarity_brightness_db",
+    "compression_ratio",
+    "transient_boost_db",
+]
+
+StemTrimKey = Literal["drums_db", "bass_db", "other_db", "vocals_db"]
+
+WarningCode = Literal[
+    "already_mastered",
+    "peaks_over_zero",
+    "louder_than_target",
+    "low_genre_confidence",
+    "short_audio",
+    "unmeasurable",
+    "mix_needs_stems",
+]
+
+Destination = Literal["streaming"]
+
+TextSource = Literal["rules", "llm"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RecommendationInput(_Strict):
+    """What the rules read: the measured analysis, as the user can verify it."""
+
+    genre: str
+    genre_confidence: float
+    tempo_bpm: float
+    integrated_lufs: float
+    true_peak_db: float
+    crest_factor_db: float
+    dynamic_range_db: float
+    already_mastered: bool
+    duration_seconds: float
+    stems_ready: bool
+    spectrum_measured: bool
+    deficiencies: list[Deficiency] = Field(default_factory=list)
+
+
+class ParameterAdjustment(_Strict):
+    """One knob moved by ``delta`` from the preset's value, and why."""
+
+    param: AdjustableParam
+    delta: float
+    explanation: str = Field(..., max_length=400)
+
+
+class StemTrim(_Strict):
+    """One stem fader moved by ``db``, and why."""
+
+    stem: StemTrimKey
+    db: float = Field(..., ge=-6.0, le=6.0)
+    explanation: str = Field(..., max_length=400)
+
+
+class RecommendationNote(_Strict):
+    """A point the rules explain without moving any knob."""
+
+    code: str
+    explanation: str = Field(..., max_length=400)
+
+
+class RecommendationWarning(_Strict):
+    code: WarningCode
+    message: str = Field(..., max_length=400)
+
+
+class MasterRecommendation(_Strict):
+    preset_id: PresetId
+    preset_name: str
+    destination: Destination = "streaming"
+    target_lufs_db: float
+    limiter_ceiling_db: float
+    preset_explanation: str = Field(..., max_length=400)
+    target_explanation: str = Field(..., max_length=400)
+    adjustments: list[ParameterAdjustment] = Field(default_factory=list)
+    notes: list[RecommendationNote] = Field(default_factory=list)
+
+
+class MixRecommendation(_Strict):
+    stems_ready: bool
+    auto_balance: bool
+    auto_balance_explanation: str = Field(..., max_length=400)
+    stem_trims: list[StemTrim] = Field(default_factory=list)
+
+
+class BrikRecommendation(_Strict):
+    """The full proposal. ``mix`` is present only when the route mixes first."""
+
+    rules_version: str = RULES_VERSION
+    route: RouteId
+    summary: str = Field(..., max_length=600)
+    input: RecommendationInput
+    master: MasterRecommendation
+    mix: MixRecommendation | None = None
+    warnings: list[RecommendationWarning] = Field(default_factory=list)
+    text_source: TextSource = "rules"
+
+
+Decision = Literal["pending", "approved", "adjusted", "discarded"]
+
+
+class RecommendationResult(_Strict):
+    """What the DSP delivered after an approved or adjusted proposal."""
+
+    preset_id: PresetId
+    source: Literal["original", "mix"]
+    integrated_lufs: float | None = None
+    true_peak_db: float | None = None
+    completed_at: datetime
+
+
+class BrikRecommendationRecord(_Strict):
+    """A proposal as the project keeps it: input, values, text, decision, result."""
+
+    id: str = Field(..., min_length=1, max_length=64)
+    created_at: datetime
+    recommendation: BrikRecommendation
+    decision: Decision = "pending"
+    decided_at: datetime | None = None
+    result: RecommendationResult | None = None
