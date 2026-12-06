@@ -51,10 +51,31 @@ export interface BrikRecommendationDeps {
   onMixSettled: () => Promise<void> | void;
   /** Load the proposal into the controls without running anything. */
   onAdjust: (params: MasteringParameters, presetId: string) => void;
+  /** The studio's current master: after Adjust, the next one the user
+   *  renders is kept as the proposal's result. */
+  currentMaster?: {
+    session: SessionData | null;
+    presetId: string | null;
+    source: "original" | "mix";
+    processing: boolean;
+  };
   sleep?: (ms: number) => Promise<void>;
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+const BRIK_PRESETS: readonly string[] = [
+  "universal", "fuego", "claridad", "cinta", "natural", "espacial", "cinematico", "empuje",
+];
+
+/** What tells one rendered master from another (null: no master yet). */
+function masterKey(session: SessionData | null, presetId: string | null): string | null {
+  const metrics = session?.master_result ?? null;
+  const report = session?.mastering_report ?? null;
+  const lufs = metrics?.integrated_lufs ?? report?.lufs_i;
+  if (lufs === undefined || lufs === null) return null;
+  return JSON.stringify([presetId, lufs, metrics?.true_peak_db ?? report?.true_peak_dbtp ?? null]);
+}
 
 /** The master's measured loudness, from the session the master returned. */
 export function resultFromSession(
@@ -244,6 +265,29 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
       setPhase("error");
     }
   }, []);
+
+  // Adjusted proposal: keep the first master the user renders afterwards
+  // (the one on screen when the proposal became "adjusted" does not count).
+  const adjustedBaseline = useRef<{ id: string; key: string | null } | null>(null);
+  const current = deps.currentMaster;
+  const currentKey = current ? masterKey(current.session, current.presetId) : null;
+  useEffect(() => {
+    if (!record || record.decision !== "adjusted" || record.result || !current) {
+      adjustedBaseline.current = null;
+      return;
+    }
+    if (adjustedBaseline.current?.id !== record.id) {
+      adjustedBaseline.current = { id: record.id, key: currentKey };
+      return;
+    }
+    if (current.processing || !currentKey || currentKey === adjustedBaseline.current.key) return;
+    const { session, presetId, source } = current;
+    if (!session || !presetId || !BRIK_PRESETS.includes(presetId)) return;
+    adjustedBaseline.current = { id: record.id, key: currentKey };
+    decide({
+      result: resultFromSession(session, presetId as BrikRecommendationResult["preset_id"], source),
+    }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+  }, [record, current, currentKey, decide]);
 
   return { record, phase, progress, error, approve, adjust, discard, refresh };
 }

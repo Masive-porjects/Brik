@@ -235,4 +235,56 @@ describe("useBrikRecommendation", () => {
     expect(result.current.record?.result?.integrated_lufs).toBe(-12);
     expect(api.latestBrikRecommendation).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps the master the user runs after Adjust as the proposal's result", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+    const before = { master_result: { integrated_lufs: -9, true_peak_db: -0.5 } };
+    const base = deps({
+      currentMaster: { session: before as never, presetId: "cinematico", source: "original", processing: false },
+    });
+    const { result, rerender } = renderHook((d: BrikRecommendationDeps) => useBrikRecommendation(d), {
+      initialProps: base,
+    });
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.adjust());
+    // While the user tweaks and renders, nothing is kept yet.
+    rerender({ ...base, currentMaster: { ...base.currentMaster!, processing: true } });
+    expect(api.decideBrikRecommendation).toHaveBeenCalledTimes(1);
+
+    const after = { master_result: { integrated_lufs: -11.4, true_peak_db: -1 } };
+    rerender({
+      ...base,
+      currentMaster: { session: after as never, presetId: "cinta", source: "mix", processing: false },
+    });
+
+    await waitFor(() => expect(api.decideBrikRecommendation).toHaveBeenCalledTimes(2));
+    expect(api.decideBrikRecommendation.mock.calls[1][2].result).toMatchObject({
+      preset_id: "cinta",
+      source: "mix",
+      integrated_lufs: -11.4,
+    });
+    // Once kept, a later master does not overwrite it.
+    rerender({
+      ...base,
+      currentMaster: { session: { master_result: { integrated_lufs: -8 } } as never, presetId: "cinta", source: "mix", processing: false },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.decideBrikRecommendation).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps nothing for an adjusted proposal while no new master was rendered", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord({ decision: "adjusted" }));
+    const session = { master_result: { integrated_lufs: -9 } };
+    const base = deps({
+      currentMaster: { session: session as never, presetId: "cinematico", source: "original", processing: false },
+    });
+    const { result, rerender } = renderHook((d: BrikRecommendationDeps) => useBrikRecommendation(d), {
+      initialProps: base,
+    });
+    await waitFor(() => expect(result.current.record?.decision).toBe("adjusted"));
+    rerender({ ...base, currentMaster: { ...base.currentMaster!, session: { ...session } as never } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.decideBrikRecommendation).not.toHaveBeenCalled();
+  });
 });
