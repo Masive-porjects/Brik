@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { RotateCcw } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -19,10 +19,23 @@ interface Props {
 export function DiscardMastersButton({ onConfirm, disabled = false }: Props) {
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // Focus goes to the safe choice when the dialog opens (Bloque 5C A4).
+  useEffect(() => {
+    if (asking) cancelRef.current?.focus();
+  }, [asking]);
+
+  const close = () => {
+    setAsking(false);
+    triggerRef.current?.focus();
+  };
 
   return (
     <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setAsking(true)}
         disabled={disabled}
@@ -40,6 +53,13 @@ export function DiscardMastersButton({ onConfirm, disabled = false }: Props) {
             role="alertdialog"
             aria-labelledby="discard-masters-title"
             aria-describedby="discard-masters-body"
+            aria-modal="false"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                close();
+              }
+            }}
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
@@ -54,8 +74,9 @@ export function DiscardMastersButton({ onConfirm, disabled = false }: Props) {
             </p>
             <div className="flex justify-end gap-2 pt-1">
               <button
+                ref={cancelRef}
                 type="button"
-                onClick={() => setAsking(false)}
+                onClick={close}
                 className="rounded-lg px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]"
               >
                 {t("mastering.discardCancel")}

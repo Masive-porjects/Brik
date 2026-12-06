@@ -113,9 +113,11 @@ def test_a_finished_beat_with_hard_drum_peaks_is_mastered_directly():
 def test_a_raw_take_is_mixed_first_with_the_measured_reason(bands, crest, dr):
     rec = _recommend(_analysis(crest_factor_db=crest, dynamic_range_db=dr), bands)
     assert rec.route == "mix_then_master"
-    assert rec.summary.startswith("Esta pista necesita mezcla antes del master")
+    # Bloque 5C A4: the card title says it once; neither text repeats it.
+    assert rec.summary.startswith("El plan: separar los stems")
     assert rec.mix_reason is not None
-    assert rec.mix_reason.startswith("Esta pista necesita mezcla antes del master:")
+    assert rec.mix_reason.startswith("Lo que medimos: ")
+    assert "necesita mezcla" not in rec.summary + rec.mix_reason
     assert "dB" in rec.mix_reason
 
 

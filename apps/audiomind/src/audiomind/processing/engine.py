@@ -728,13 +728,16 @@ def loudness_shortfall(
     only push the limiter and flatten the dynamics). ``limiter``: the gain was
     applied, and the limiter took the rest back.
     """
-    if not np.isfinite(reached) or reached > target + loudness_delta_lu - LOUDNESS_SHORTFALL_LU:
+    # The engine aims at the preset target moved by the texture adjustment;
+    # that effective target is what the user is told (Bloque 5C A4).
+    effective = target + loudness_delta_lu
+    if not np.isfinite(reached) or reached > effective - LOUDNESS_SHORTFALL_LU:
         return None
     needed = gain.get("gain_needed_db")
     applied = gain.get("gain_applied_db")
     capped = needed is not None and applied is not None and needed > applied + 0.05
     return {
-        "target_lufs": round(float(target), 1),
+        "target_lufs": round(float(effective), 1),
         "reached_lufs": round(float(reached), 1),
         "gain_needed_db": needed,
         "gain_applied_db": applied,
@@ -745,6 +748,11 @@ def loudness_shortfall(
 def shortfall_warning(shortfall: dict[str, Any]) -> str:
     reached = f"{shortfall['reached_lufs']:.1f}".replace(".", ",").replace("-", "−")
     target = f"{shortfall['target_lufs']:.1f}".replace(".", ",").replace("-", "−")
+    if shortfall.get("reason") == "limiter":
+        return (
+            f"El master quedó en {reached} LUFS: el limitador recortó el resto para "
+            f"cuidar los picos; el objetivo era {target} LUFS."
+        )
     return (
         f"El master quedó en {reached} LUFS para no aplastar la dinámica; "
         f"el objetivo era {target} LUFS."

@@ -63,3 +63,27 @@ def test_a_master_on_target_reports_no_shortfall(tmp_path):
     result = process_audio(src, tmp_path / "out.wav", MasteringParameters(target_lufs_db=-14.0))
 
     assert result.get("loudness_shortfall") is None
+
+
+def test_the_reported_target_includes_the_texture_adjustment():
+    """Bloque 5C A4: the engine aims at target + loudness_delta_lu; the note
+    must show that effective target, not the preset's."""
+    from audiomind.processing.engine import loudness_shortfall
+
+    shortfall = loudness_shortfall(
+        -14.0, -17.0, {"gain_needed_db": 4.0, "gain_applied_db": 4.0}, loudness_delta_lu=-1.0
+    )
+
+    assert shortfall is not None
+    assert shortfall["target_lufs"] == -15.0
+
+
+def test_the_warning_names_the_real_reason():
+    from audiomind.processing.engine import shortfall_warning
+
+    capped = shortfall_warning({"target_lufs": -14.0, "reached_lufs": -16.6, "reason": "gain_capped"})
+    limiter = shortfall_warning({"target_lufs": -14.0, "reached_lufs": -16.6, "reason": "limiter"})
+
+    assert "dinámica" in capped
+    assert "limitador" in limiter
+    assert "aplastar" not in limiter

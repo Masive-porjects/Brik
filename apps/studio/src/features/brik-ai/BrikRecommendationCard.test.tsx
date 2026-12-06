@@ -123,7 +123,7 @@ describe("BrikRecommendationCard", () => {
       brikRecord({
         recommendation: brikRecommendation({
           ...MIX_ROUTE,
-          mix_reason: "Esta pista necesita mezcla antes del master: tiene la dinámica de una toma sin mezclar.",
+          mix_reason: "Lo que medimos: tiene la dinámica de una toma sin mezclar.",
         }),
       });
 

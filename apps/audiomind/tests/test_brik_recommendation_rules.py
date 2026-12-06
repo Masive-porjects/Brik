@@ -275,7 +275,7 @@ def test_raw_mix_proposes_mixing_first_with_proportional_stem_trims():
     assert trims["vocals_db"].db == 2.0
     assert all(abs(t.db) <= MAX_STEM_TRIM_DB for t in rec.mix.stem_trims)
     assert trims["bass_db"].explanation.startswith("Subimos 2,5 dB el bajo")
-    assert rec.summary.startswith("Esta pista necesita mezcla antes del master")
+    assert rec.summary.startswith("El plan: separar los stems")
     assert rec.mix_reason is not None
     assert "19 dB" in rec.mix_reason
     assert "mix_needs_stems" not in [w.code for w in rec.warnings]

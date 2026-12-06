@@ -207,7 +207,7 @@ export default function BrikRecommendationCard({
                         }`}
                       >
                         {state === "done" ? (
-                          <CheckCircle2 size={13} className="shrink-0 text-emerald-300" />
+                          <CheckCircle2 size={13} className="shrink-0 text-[var(--accent-success)]" />
                         ) : state === "active" ? (
                           <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent-primary)]" />
                         ) : (
@@ -256,9 +256,9 @@ export default function BrikRecommendationCard({
                 {rec.warnings.map((w) => (
                   <li
                     key={w.code}
-                    className="flex gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-amber-200"
+                    className="flex gap-2 rounded-xl border border-[var(--accent-warning)]/25 bg-[var(--accent-warning)]/10 px-3 py-2 text-[var(--text-primary)]"
                   >
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--accent-warning)]" />
                     <span>{w.message}</span>
                   </li>
                 ))}
@@ -317,7 +317,7 @@ export default function BrikRecommendationCard({
 
             {record?.result && (
               <div
-                className="flex items-start gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-3 py-2 text-emerald-200"
+                className="flex items-start gap-2 rounded-xl border border-[var(--accent-success)]/25 bg-[var(--accent-success)]/10 px-3 py-2 text-[var(--text-primary)]"
                 data-testid="brik-result"
               >
                 <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
@@ -347,7 +347,7 @@ export default function BrikRecommendationCard({
         )}
 
         {error && (
-          <p role="alert" className="rounded-xl border border-red-400/25 bg-red-400/10 px-3 py-2 text-red-200">
+          <p role="alert" className="rounded-xl border border-[var(--accent-error)]/25 bg-[var(--accent-error)]/10 px-3 py-2 text-[var(--text-primary)]">
             {t("brik.error")}
           </p>
         )}
@@ -392,7 +392,7 @@ export default function BrikRecommendationCard({
             >
               {t("brik.masterAnyway")}
             </button>
-            <p className="flex gap-1.5 text-[10px] text-amber-200/90">
+            <p className="flex gap-1.5 text-[10px] text-[var(--accent-warning)]">
               <AlertTriangle size={11} className="mt-0.5 shrink-0" />
               <span>{t("brik.masterAnywayWarning")}</span>
             </p>

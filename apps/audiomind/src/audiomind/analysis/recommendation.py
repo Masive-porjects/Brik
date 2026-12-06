@@ -601,15 +601,16 @@ def _mix_reason(
             )
     if not reasons:
         reasons.append("el balance entre instrumentos todavía no está resuelto")
-    return ("Esta pista necesita mezcla antes del master: " + "; ".join(reasons) + ".")[:400]
+    # The card's title already says the track needs a mix first (Bloque 5C
+    # A4): the reason gives only what was measured.
+    return ("Lo que medimos: " + "; ".join(reasons) + ".")[:400]
 
 
 def _summary(route: str, preset_name: str, target: float, mixing: bool) -> str:
     if mixing:
         return (
-            "Esta pista necesita mezcla antes del master. El plan: separar los "
-            "stems, ajustar la mezcla stem por stem y masterizar con "
-            f"{preset_name} a {fmt(target)} LUFS."
+            "El plan: separar los stems, ajustar la mezcla stem por stem y "
+            f"masterizar con {preset_name} a {fmt(target)} LUFS."
         )
     if route == "master_only":
         return (
