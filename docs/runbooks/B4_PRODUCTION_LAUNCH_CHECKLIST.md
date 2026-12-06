@@ -46,6 +46,9 @@
 - [ ] Supabase producción (`cugltenppujxjuesrqim`) → Authentication → URL Configuration → Redirect URLs:
       `https://www.brikmusic.online/**`, `https://brikmusic.online/**` y `https://wave-ia-studio.vercel.app/**`.
       Comprobar con un login real en cada dominio que el callback vuelve al Studio y no a `localhost`.
+- [ ] Plantillas "Confirm signup" y "Reset Password" con `{{ .TokenHash }}` / `{{ .RedirectTo }}`: texto exacto en
+      `docs/runbooks/AUTH_EMAIL_TEMPLATES.md` (las mismas que develop). Sin ellas el enlace usa PKCE y falla si se abre en otro navegador.
+- [ ] Vercel Production tiene `NEXT_PUBLIC_SITE_URL` (verificado por nombre el 2026-12-06); el navegador ya no la usa para los redirects de auth, el servidor sí.
 
 ## CORS del bucket de producción (decisión del owner, Bloque 4A)
 

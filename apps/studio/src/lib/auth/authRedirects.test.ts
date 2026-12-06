@@ -20,6 +20,8 @@ describe("safeNextPath", () => {
     ["//evil.example.com", "/"],
     ["https://evil.example.com", "/"],
     ["projects", "/"],
+    ["/\\evil.example.com", "/"],
+    ["/ok\\path", "/"],
   ])("maps %s to %s", (raw, expected) => {
     expect(safeNextPath(raw)).toBe(expected);
   });

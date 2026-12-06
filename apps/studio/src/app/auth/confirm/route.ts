@@ -25,7 +25,7 @@ const EMAIL_LINK_TYPES: ReadonlySet<string> = new Set<EmailOtpType>([
  * stored by the browser that started the flow, so the link works when it is
  * opened in another browser or device. The session cookie is set on success.
  *
- * Link shape (see the Supabase email templates in the runbook):
+ * Link shape (templates: docs/runbooks/AUTH_EMAIL_TEMPLATES.md):
  *   {{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email|recovery
  * where RedirectTo is `<origin>/auth/confirm?next=<path>`.
  */

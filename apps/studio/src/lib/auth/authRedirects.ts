@@ -10,14 +10,17 @@ export const LINK_INVALID_ERROR = "link_invalid";
 
 export const PASSWORD_RESET_PATH = "/reset-password";
 
-/** Only same-site relative paths: never protocol-relative or absolute URLs. */
+/**
+ * Only same-site relative paths: never protocol-relative or absolute URLs,
+ * and no backslash (browsers read `/\host` as `//host`).
+ */
 export function safeNextPath(raw: string | null | undefined): string {
-  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
+  return raw && raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\") ? raw : "/";
 }
 
 /**
  * Where a signup confirmation email sends the user. The email template
- * appends `&token_hash=...&type=email` to it (see the runbook), so the URL
+ * appends `&token_hash=...&type=email` to it (docs/runbooks/AUTH_EMAIL_TEMPLATES.md), so the URL
  * must already carry a query string.
  */
 export function emailConfirmRedirect(next: string): string {
