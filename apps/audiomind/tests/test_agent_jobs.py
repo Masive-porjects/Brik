@@ -118,7 +118,11 @@ def _verdict(*, needs_mix: bool):
     del veredicto cambia de forma, esto rompe en vez de pasar en silencio un
     objeto duck-typed que el job nunca fue diseñado para leer.
     """
-    analysis = _analysis(crest_factor_db=20.0 if needs_mix else 14.0)
+    # A raw take: wide crest AND loud-vs-quiet dynamics (Bloque 5B rule).
+    analysis = _analysis(
+        crest_factor_db=20.0 if needs_mix else 14.0,
+        dynamic_range_db=14.0 if needs_mix else 9.0,
+    )
     return build_verdict(analysis)
 
 

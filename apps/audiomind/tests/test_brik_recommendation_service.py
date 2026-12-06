@@ -170,7 +170,9 @@ def test_recommend_for_session_without_the_file_skips_the_spectrum(monkeypatch):
         session_id="s",
         owner_id="u",
         original_path="/no/such/file.wav",
-        analysis=_analysis(is_already_mastered=False, crest_factor_db=19.0),
+        analysis=_analysis(
+            is_already_mastered=False, crest_factor_db=19.0, dynamic_range_db=14.0
+        ),
         stem_r2_keys={"vocals": "k"},
     )
 

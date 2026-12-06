@@ -19,6 +19,7 @@ from audiomind.analysis.recommendation import (
     build_recommendation,
     fmt,
 )
+from audiomind.analysis.tonal_balance import TYPICAL_SHAPE_DB
 from audiomind.analysis.verdict import build_verdict
 from audiomind.models.audio import AnalysisResult
 from audiomind.models.brik import BrikRecommendation
@@ -54,21 +55,26 @@ def _analysis(
 
 
 def _bands(genre: str, offsets: dict[int, float] | None = None) -> list[float]:
-    """Band energies that sit exactly on the genre profile, moved by ``offsets``.
+    """Band energies shaped like typical released music, moved by ``offsets``.
 
-    ``offsets`` is in dB per band: negative = the band lacks energy.
+    Bloque 5B: the tonal rules read the deviation from released music
+    (``tonal_balance.TYPICAL_SHAPE_DB``), not the genre profile, so ``genre``
+    no longer shapes the bands. ``offsets`` in dB: negative = the band lacks.
+    The 60 Hz band (no rule reads it) absorbs the offsets' sum, so the shape's
+    mean stays put and every other band deviates exactly as given.
     """
-    profile = get_genre_target_profile(genre)
-    offsets = offsets or {}
+    del genre
+    offsets = dict(offsets or {})
+    offsets[60] = offsets.get(60, 0.0) - sum(v for k, v in offsets.items() if k != 60)
     return [
-        -30.0 + target + offsets.get(band, 0.0)
-        for band, target in zip(TARGET_BANDS_HZ, profile, strict=True)
+        60.0 + typical + offsets.get(band, 0.0)
+        for band, typical in zip(TARGET_BANDS_HZ, TYPICAL_SHAPE_DB, strict=True)
     ]
 
 
 def _recommend(analysis: AnalysisResult, bands: list[float] | None = None, **kw):
     verdict = build_verdict(analysis, bands)
-    return build_recommendation(analysis, verdict, **kw)
+    return build_recommendation(analysis, verdict, band_energies_db=bands, **kw)
 
 
 # ── Preset by genre ──────────────────────────────────────────────────────
@@ -178,26 +184,42 @@ def test_peaks_below_full_scale_do_not_warn():
 # ── Spectral adjustments on the master ──────────────────────────────────
 
 
-def test_missing_highs_raise_brightness_by_the_full_step():
-    analysis = _analysis(genre="pop")
-    rec = _recommend(analysis, _bands("pop", {10000: -4.0}))
+def test_missing_highs_raise_brightness_in_proportion():
+    """IA4: half the measured gap, not a fixed step."""
+    rec = _recommend(_analysis(genre="pop"), _bands("pop", {6000: -4.0, 10000: -4.0}))
     adj = next(a for a in rec.master.adjustments if a.param == "clarity_brightness_db")
-    assert adj.delta == MAX_DELTA["clarity_brightness_db"] == 1.5
-    assert adj.explanation.startswith("Subimos 1,5 dB el brillo (8 kHz)")
-    assert "referencia de pop" in adj.explanation
+    assert adj.delta == 2.0
+    assert adj.capped is False
+    assert adj.explanation.startswith("Subimos 2 dB el brillo (8 kHz)")
+    assert "frente a la música publicada" in adj.explanation
+    assert "máximo seguro" not in adj.explanation
+
+
+def test_a_bigger_gap_hits_the_safe_cap_and_says_so():
+    rec = _recommend(_analysis(genre="pop"), _bands("pop", {6000: -9.0, 10000: -9.0}))
+    adj = next(a for a in rec.master.adjustments if a.param == "clarity_brightness_db")
+    assert adj.delta == MAX_DELTA["clarity_brightness_db"] == 3.0
+    assert adj.capped is True
+    assert "máximo seguro (3 dB)" in adj.explanation
+    assert "la diferencia es mayor" in adj.explanation
 
 
 def test_a_small_high_gap_moves_brightness_less():
-    rec = _recommend(_analysis(genre="pop"), _bands("pop", {10000: -2.0}))  # gap ≈ 2.6 dB
+    rec = _recommend(_analysis(genre="pop"), _bands("pop", {6000: -3.0, 10000: -3.0}))
     adj = next(a for a in rec.master.adjustments if a.param == "clarity_brightness_db")
-    assert adj.delta == 1.0
+    assert adj.delta == 1.5
+
+
+def test_a_gap_inside_the_spread_of_released_music_moves_nothing():
+    rec = _recommend(_analysis(genre="pop"), _bands("pop", {6000: -2.0, 10000: -2.0}))
+    assert all(a.param != "clarity_brightness_db" for a in rec.master.adjustments)
 
 
 def test_harsh_highs_lower_brightness():
-    rec = _recommend(_analysis(genre="rock"), _bands("rock", {6000: +4.0}))
+    rec = _recommend(_analysis(genre="rock"), _bands("rock", {6000: +4.0, 10000: +4.0}))
     adj = next(a for a in rec.master.adjustments if a.param == "clarity_brightness_db")
-    assert adj.delta == -1.5
-    assert adj.explanation.startswith("Bajamos 1,5 dB el brillo")
+    assert adj.delta == -2.0
+    assert adj.explanation.startswith("Bajamos 2 dB el brillo")
 
 
 def test_flat_spectrum_moves_nothing():
@@ -207,7 +229,7 @@ def test_flat_spectrum_moves_nothing():
 
 
 def test_low_gap_on_master_only_route_is_a_note_not_a_knob():
-    rec = _recommend(_analysis(genre="hip_hop", crest=14.0), _bands("hip_hop", {60: -4.0}))
+    rec = _recommend(_analysis(genre="hip_hop", crest=14.0), _bands("hip_hop", {150: -4.0}))
     assert rec.route == "master_only"
     assert rec.mix is None
     assert all(a.param != "clarity_brightness_db" for a in rec.master.adjustments)
@@ -221,34 +243,50 @@ def test_low_gap_on_master_only_route_is_a_note_not_a_knob():
 def test_squashed_mix_gets_less_compression():
     rec = _recommend(_analysis(crest=8.5))
     adj = next(a for a in rec.master.adjustments if a.param == "compression_ratio")
-    assert adj.delta == -0.5
+    assert adj.delta == -0.6
     assert "8,5 dB" in adj.explanation
 
 
-def test_wide_dynamics_get_more_compression():
-    rec = _recommend(_analysis(crest=18.0))
-    adj = next(a for a in rec.master.adjustments if a.param == "compression_ratio")
-    assert adj.delta == 0.5
+def test_wide_dynamics_get_more_compression_in_proportion():
+    def ratio(crest):
+        rec = _recommend(_analysis(crest=crest))
+        return next(a for a in rec.master.adjustments if a.param == "compression_ratio")
+
+    assert ratio(16.0).delta == 0.5
+    assert ratio(18.0).delta == 1.0 and ratio(18.0).capped is False
+    assert ratio(21.0).delta == MAX_DELTA["compression_ratio"] == 1.0
+    assert ratio(21.0).capped is True
+    assert "máximo seguro" in ratio(21.0).explanation
 
 
 # ── Mix route ───────────────────────────────────────────────────────────
 
 
-def test_raw_mix_proposes_mixing_first_with_bounded_stem_trims():
+def test_raw_mix_proposes_mixing_first_with_proportional_stem_trims():
     analysis = _analysis(genre="pop", crest=19.0)
-    bands = _bands("pop", {60: -5.0, 400: +4.0, 2500: -3.0})
+    bands = _bands("pop", {150: -5.0, 400: +4.0, 2500: -4.0})
     rec = _recommend(analysis, bands, stems_ready=True)
     assert rec.route == "mix_then_master"
     assert rec.mix is not None
     assert rec.mix.auto_balance is True
     trims = {t.stem: t for t in rec.mix.stem_trims}
-    assert trims["bass_db"].db == 1.5
-    assert trims["other_db"].db == -1.5
-    assert trims["vocals_db"].db == 1.5
+    assert trims["bass_db"].db == 2.5
+    assert trims["other_db"].db == -2.0
+    assert trims["vocals_db"].db == 2.0
     assert all(abs(t.db) <= MAX_STEM_TRIM_DB for t in rec.mix.stem_trims)
-    assert trims["bass_db"].explanation.startswith("Subimos 1,5 dB el bajo")
-    assert rec.summary.startswith("La canción viene sin mezclar")
+    assert trims["bass_db"].explanation.startswith("Subimos 2,5 dB el bajo")
+    assert rec.summary.startswith("Esta pista necesita mezcla antes del master")
+    assert rec.mix_reason is not None
+    assert "19 dB" in rec.mix_reason
     assert "mix_needs_stems" not in [w.code for w in rec.warnings]
+
+
+def test_a_stem_trim_past_the_cap_says_so():
+    rec = _recommend(_analysis(genre="pop", crest=19.0), _bands("pop", {150: +9.0}))
+    bass = next(t for t in rec.mix.stem_trims if t.stem == "bass_db")
+    assert bass.db == -MAX_STEM_TRIM_DB
+    assert bass.capped is True
+    assert "en la mezcla suele sonar forzado" in bass.explanation
 
 
 def test_raw_mix_without_stems_warns_that_approval_separates_them():
@@ -315,11 +353,11 @@ def test_fmt_writes_numbers_as_the_spanish_copy_does(value, kwargs, expected):
     assert fmt(value, **kwargs) == expected
 
 
-def test_without_a_clear_genre_the_reference_reads_as_the_general_one() -> None:
+def test_without_a_clear_genre_the_reference_is_released_music() -> None:
     """Found on the 210 s test audio: "la referencia de referencia"."""
     rec = _recommend(
         _analysis(genre="other", confidence=0.3),
-        _bands("other", {6000: -6.0, 10000: -6.0, 15000: -6.0, 60: 6.0, 150: 6.0}),
+        _bands("other", {6000: -6.0, 10000: -6.0, 150: 6.0}),
     )
 
     texts = [a.explanation for a in rec.master.adjustments] + [
@@ -327,4 +365,4 @@ def test_without_a_clear_genre_the_reference_reads_as_the_general_one() -> None:
     ]
     assert texts
     assert all("referencia de referencia" not in t for t in texts)
-    assert any("referencia general" in t for t in texts)
+    assert any("música publicada" in t for t in texts)

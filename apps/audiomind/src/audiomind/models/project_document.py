@@ -220,6 +220,9 @@ class ProjectDocument(BaseModel):
     brik_recommendations: list[BrikRecommendationRecord] = Field(
         default_factory=list, max_length=BRIK_RECOMMENDATIONS_KEPT
     )
+    #: The genre the user picked in the Brik IA card (Bloque 5B, IA3); later
+    #: proposals for this project use it instead of the analyzer's guess.
+    brik_genre: str | None = Field(None, max_length=32)
     updated_by: Literal["user", "intelligence", "system"] = "user"
     updated_at: str | None = None
 

@@ -35,7 +35,14 @@ from __future__ import annotations
 
 from typing import Final
 
-from audiomind.models.audio import AnalysisResult, AudioVerdict, Deficiency
+from audiomind.analysis.tonal_balance import (
+    TONE_THRESHOLD_DB,
+    ToneDeviation,
+    clear_imbalance,
+    deviation_at,
+    tonal_deviations,
+)
+from audiomind.models.audio import AnalysisResult, AudioVerdict
 from audiomind.models.brik import (
     AdjustableParam,
     BrikRecommendation,
@@ -48,6 +55,7 @@ from audiomind.models.brik import (
     RecommendationWarning,
     StemTrim,
     StemTrimKey,
+    ToneReading,
 )
 from audiomind.processing.presets import PRESET_CHAINS
 
@@ -79,25 +87,39 @@ GENRE_LABEL: Final[dict[str, str]] = {
     "classical": "clásica",
 }
 
-#: Under this genre confidence the genre is not followed: Pulido, the neutral
-#: preset, is safer than a character preset built for the wrong style. Same
-#: threshold the mix emphasis uses (``emphasis.CONFIDENCE_THRESHOLD``).
-LOW_GENRE_CONFIDENCE: Final = 0.5
+#: Bloque 5B (IA3): under this genre confidence the genre is not asserted:
+#: Pulido and neutral references, and the card offers a genre picker. The
+#: analyzer's rule-based guesses sit at 0.6-0.85; jazz/acoustic/pop (0.6-0.7)
+#: were the ones caught wrong on real songs (a phone-recorded trap vocal read
+#: as jazz 70 %).
+GENRE_CONFIDENT: Final = 0.75
 
-#: Largest move any single proposal makes on a mastering knob.
+#: Largest SAFE move a proposal makes on a mastering knob (Bloque 5B, IA4).
+#: Moves are proportional to the measured deviation up to this cap, and the
+#: explanation says when the cap held the move back.
 MAX_DELTA: Final[dict[AdjustableParam, float]] = {
-    "clarity_brightness_db": 1.5,
-    "compression_ratio": 0.5,
+    "clarity_brightness_db": 3.0,
+    "compression_ratio": 1.0,
     "transient_boost_db": 0.5,
 }
 
 #: Largest stem trim a proposal makes (the faders themselves allow ±6 dB).
-MAX_STEM_TRIM_DB: Final = 1.5
+MAX_STEM_TRIM_DB: Final = 3.0
 
-#: A band gap at or above this many dB moves the knob by the full step; a
-#: smaller (but reported) gap moves it by :data:`SMALL_STEP_RATIO` of it.
-FULL_STEP_GAP_DB: Final = 3.0
-SMALL_STEP_RATIO: Final = 2.0 / 3.0
+#: A tonal move is this fraction of the measured deviation: half the gap is
+#: audible and leaves the rest to the user's ear and the reference EQ.
+TONE_STEP_RATIO: Final = 0.5
+
+#: Compression ratio moved per dB of crest past the anchors below (16 dB → 0.5).
+COMPRESSION_PER_CREST_DB: Final = 0.25
+WIDE_CREST_ANCHOR_DB: Final = 14.0
+SQUASHED_CREST_ANCHOR_DB: Final = 11.0
+
+#: Recording-quality signals (IA2), in dB of deviation from released music.
+BAND_LIMITED_AIR_DB: Final = -8.0
+BAND_LIMITED_TOP_DB: Final = -12.0
+EXTREME_BAND_DB: Final = 10.0
+VERY_QUIET_LUFS: Final = -30.0
 
 #: Crest (dB) at or above which the master gets a little more compression, and
 #: at or below which (without the mastered flag) it gets a little less.
@@ -113,10 +135,20 @@ LOUDER_MARGIN_LU: Final = 1.0
 #: Under this duration the measurement is less reliable.
 SHORT_AUDIO_SECONDS: Final = 15.0
 
-HIGH_BANDS_HZ: Final = (6000, 10000, 15000)
-LOW_BANDS_HZ: Final = (60, 150)
+BRIGHTNESS_BANDS_HZ: Final = (6000, 10000)
+LOW_BAND_HZ: Final = 150
 MUD_BAND_HZ: Final = 400
 PRESENCE_BAND_HZ: Final = 2500
+
+#: How each band is named in the copy.
+BAND_LABEL: Final[dict[int, str]] = {
+    150: "los graves (150 Hz)",
+    400: "los medios graves (400 Hz)",
+    1000: "los medios (1 kHz)",
+    2500: "la presencia (2,5 kHz)",
+    6000: "los agudos (6 kHz)",
+    10000: "el aire (10 kHz)",
+}
 
 
 # ── Formatting ──────────────────────────────────────────────────────────
@@ -150,44 +182,42 @@ def _genre_phrase(genre: str) -> str:
 # ── Rules ───────────────────────────────────────────────────────────────
 
 
-def _largest_gap(deficiencies: list[Deficiency], bands: tuple[int, ...]) -> Deficiency | None:
-    """The biggest reported gap among ``bands`` (``deficiencies`` is pre-sorted)."""
-    for item in deficiencies:
-        if item.band_hz in bands:
-            return item
-    return None
+def _proportional(deviation_db: float, cap: float) -> tuple[float, bool]:
+    """The move for a deviation, and whether the safe cap held it back."""
+    raw = abs(deviation_db) * TONE_STEP_RATIO
+    return round(min(raw, cap), 1), raw > cap + 1e-9
 
 
-def _gap(deficiencies: list[Deficiency], band: int) -> Deficiency | None:
-    return _largest_gap(deficiencies, (band,))
 
 
-def _step(gap_db: float, full_step: float) -> float:
-    """The move for a gap: the full step from :data:`FULL_STEP_GAP_DB` on."""
-    if abs(gap_db) >= FULL_STEP_GAP_DB:
-        return full_step
-    return round(full_step * SMALL_STEP_RATIO, 1)
 
 
-def choose_preset(analysis: AnalysisResult) -> tuple[PresetId, str]:
+
+
+def choose_preset(
+    analysis: AnalysisResult, genre: str, *, confident: bool, chosen: bool = False
+) -> tuple[PresetId, str]:
     """The preset and the sentence that explains it."""
-    genre = analysis.detected_genre or "other"
     if analysis.is_already_mastered:
         return (
             "natural",
             "Proponemos Crudo porque el audio ya parece masterizado: es la cadena "
             "más suave y conserva la dinámica que ya tiene.",
         )
-    if genre not in GENRE_PRESET or genre == "other" or (
-        analysis.genre_confidence < LOW_GENRE_CONFIDENCE
-    ):
+    if genre not in GENRE_PRESET or genre == "other" or not confident:
         return (
             "universal",
-            "Proponemos Pulido, la cadena más equilibrada, porque no hay un género "
-            "claro que pida otro carácter.",
+            "Proponemos Pulido, la cadena más equilibrada, porque no estamos seguros "
+            "del género y no conviene darle un carácter que la canción no pide.",
         )
     preset_id = GENRE_PRESET[genre]
     name = PRESET_CHAINS[preset_id]["display_name"]
+    if chosen:
+        return (
+            preset_id,
+            f"Proponemos {name} porque es el preset pensado para "
+            f"{GENRE_LABEL[genre]}, el género que elegiste.",
+        )
     return (
         preset_id,
         f"Proponemos {name} porque es el preset pensado para {GENRE_LABEL[genre]} "
@@ -208,29 +238,40 @@ def _target_explanation(target: float) -> str:
     )
 
 
-def _brightness(deficiencies: list[Deficiency], genre: str) -> ParameterAdjustment | None:
-    gap = _largest_gap(deficiencies, HIGH_BANDS_HZ)
-    if gap is None:
+def _cap_sentence(capped: bool, cap: float, unit: str = "dB", where: str = "el master") -> str:
+    if not capped:
+        return ""
+    return (
+        f" Es el máximo seguro ({fmt(cap)} {unit}): la diferencia es mayor, y "
+        f"corregirla entera en {where} suele sonar forzado."
+    )
+
+
+def _brightness(deviations: list[ToneDeviation]) -> ParameterAdjustment | None:
+    deviation = deviation_at(deviations, *BRIGHTNESS_BANDS_HZ)
+    if deviation is None or abs(deviation) < TONE_THRESHOLD_DB:
         return None
-    step = _step(gap.delta_db, MAX_DELTA["clarity_brightness_db"])
-    reference = _genre_phrase(genre)
-    if gap.direction == "lacks":
+    cap = MAX_DELTA["clarity_brightness_db"]
+    step, capped = _proportional(deviation, cap)
+    if deviation < 0:
         return ParameterAdjustment(
             param="clarity_brightness_db",
             delta=step,
+            capped=capped,
             explanation=(
-                f"Subimos {fmt(step)} dB el brillo (8 kHz) porque a la mezcla le "
-                f"faltan {fmt(abs(gap.delta_db))} dB de agudos frente a la "
-                f"referencia {reference}."
+                f"Subimos {fmt(step)} dB el brillo (8 kHz) porque a los agudos "
+                f"(6-10 kHz) les faltan {fmt(abs(deviation))} dB frente a la música "
+                f"publicada.{_cap_sentence(capped, cap)}"
             ),
         )
     return ParameterAdjustment(
         param="clarity_brightness_db",
         delta=-step,
+        capped=capped,
         explanation=(
-            f"Bajamos {fmt(step)} dB el brillo (8 kHz) porque los agudos están "
-            f"{fmt(abs(gap.delta_db))} dB por encima de la referencia {reference} "
-            "y pueden sonar ásperos."
+            f"Bajamos {fmt(step)} dB el brillo (8 kHz) porque los agudos (6-10 kHz) "
+            f"están {fmt(deviation)} dB por encima de la música publicada y pueden "
+            f"sonar ásperos.{_cap_sentence(capped, cap)}"
         ),
     )
 
@@ -239,108 +280,158 @@ def _compression(analysis: AnalysisResult) -> ParameterAdjustment | None:
     crest = analysis.crest_factor_db or 0.0
     if crest <= 0.0 or analysis.is_already_mastered:
         return None
-    step = MAX_DELTA["compression_ratio"]
+    cap = MAX_DELTA["compression_ratio"]
     if crest >= WIDE_CREST_DB:
+        raw = (crest - WIDE_CREST_ANCHOR_DB) * COMPRESSION_PER_CREST_DB
+        step, capped = round(min(raw, cap), 1), raw > cap + 1e-9
         return ParameterAdjustment(
             param="compression_ratio",
             delta=step,
+            capped=capped,
             explanation=(
                 f"Subimos {fmt(step)} la relación de compresión porque la dinámica "
                 f"es muy amplia (factor de cresta de {fmt(crest)} dB): así el "
                 "limitador trabaja menos y el resultado suena más estable."
+                f"{_cap_sentence(capped, cap, 'de relación')}"
             ),
         )
     if crest <= SQUASHED_CREST_DB:
+        raw = (SQUASHED_CREST_ANCHOR_DB - crest) * COMPRESSION_PER_CREST_DB
+        step, capped = round(min(raw, cap), 1), raw > cap + 1e-9
         return ParameterAdjustment(
             param="compression_ratio",
             delta=-step,
+            capped=capped,
             explanation=(
                 f"Bajamos {fmt(step)} la relación de compresión porque la mezcla "
                 f"ya llega muy comprimida (factor de cresta de {fmt(crest)} dB)."
+                f"{_cap_sentence(capped, cap, 'de relación')}"
             ),
         )
     return None
 
 
-def _master_notes(
-    deficiencies: list[Deficiency], genre: str, mixing: bool
-) -> list[RecommendationNote]:
+def _master_notes(deviations: list[ToneDeviation], mixing: bool) -> list[RecommendationNote]:
     """Gaps the master does not move: the chain's reference EQ handles them."""
     if mixing:
         return []
     notes: list[RecommendationNote] = []
-    low = _largest_gap(deficiencies, LOW_BANDS_HZ)
-    if low is not None:
-        where = "por debajo" if low.direction == "lacks" else "por encima"
+    low = deviation_at(deviations, LOW_BAND_HZ)
+    if low is not None and abs(low) >= TONE_THRESHOLD_DB:
+        where = "por encima" if low > 0 else "por debajo"
         notes.append(
             RecommendationNote(
                 code="low_end_reference_eq",
                 explanation=(
-                    f"Los graves están {fmt(abs(low.delta_db))} dB {where} de la "
-                    f"referencia {_genre_phrase(genre)}; el EQ de referencia de la "
-                    "cadena ya los corrige, sin un ajuste extra."
+                    f"Los graves están {fmt(abs(low))} dB {where} de la música "
+                    "publicada; el EQ de referencia de la cadena los acerca, sin un "
+                    "ajuste extra."
                 ),
             )
         )
-    mud = _gap(deficiencies, MUD_BAND_HZ)
-    if mud is not None and mud.direction == "excess":
+    mud = deviation_at(deviations, MUD_BAND_HZ)
+    if mud is not None and mud >= TONE_THRESHOLD_DB:
         notes.append(
             RecommendationNote(
                 code="mud_reference_eq",
                 explanation=(
-                    f"Hay {fmt(abs(mud.delta_db))} dB de más en los medios graves "
-                    "(400 Hz); el EQ de referencia de la cadena lo limpia."
+                    f"Hay {fmt(mud)} dB de más en los medios graves (400 Hz); el EQ "
+                    "de referencia de la cadena lo limpia."
                 ),
             )
         )
     return notes
 
 
-def _stem_trims(deficiencies: list[Deficiency]) -> list[StemTrim]:
+def _stem_trims(deviations: list[ToneDeviation]) -> list[StemTrim]:
     trims: list[StemTrim] = []
 
-    def add(stem: StemTrimKey, db: float, text: str) -> None:
-        trims.append(StemTrim(stem=stem, db=round(db, 1), explanation=text))
+    def add(stem: StemTrimKey, db: float, capped: bool, text: str) -> None:
+        trims.append(
+            StemTrim(
+                stem=stem,
+                db=round(db, 1),
+                capped=capped,
+                explanation=text + _cap_sentence(capped, MAX_STEM_TRIM_DB, where="la mezcla"),
+            )
+        )
 
-    low = _largest_gap(deficiencies, LOW_BANDS_HZ)
-    if low is not None:
-        step = _step(low.delta_db, MAX_STEM_TRIM_DB)
-        if low.direction == "lacks":
+    low = deviation_at(deviations, LOW_BAND_HZ)
+    if low is not None and abs(low) >= TONE_THRESHOLD_DB:
+        step, capped = _proportional(low, MAX_STEM_TRIM_DB)
+        if low < 0:
             add(
                 "bass_db",
                 step,
+                capped,
                 f"Subimos {fmt(step)} dB el bajo porque a la mezcla le faltan "
-                f"{fmt(abs(low.delta_db))} dB de graves.",
+                f"{fmt(abs(low))} dB de graves frente a la música publicada.",
             )
         else:
             add(
                 "bass_db",
                 -step,
+                capped,
                 f"Bajamos {fmt(step)} dB el bajo porque los graves sobran "
-                f"{fmt(abs(low.delta_db))} dB y tapan el resto.",
+                f"{fmt(low)} dB frente a la música publicada y tapan el resto.",
             )
 
-    mud = _gap(deficiencies, MUD_BAND_HZ)
-    if mud is not None and mud.direction == "excess":
-        step = _step(mud.delta_db, MAX_STEM_TRIM_DB)
+    mud = deviation_at(deviations, MUD_BAND_HZ)
+    if mud is not None and mud >= TONE_THRESHOLD_DB:
+        step, capped = _proportional(mud, MAX_STEM_TRIM_DB)
         add(
             "other_db",
             -step,
-            f"Bajamos {fmt(step)} dB los instrumentos porque hay "
-            f"{fmt(abs(mud.delta_db))} dB de más en los medios graves (400 Hz), "
-            "lo que suele sonar embarrado.",
+            capped,
+            f"Bajamos {fmt(step)} dB los instrumentos porque hay {fmt(mud)} dB de "
+            "más en los medios graves (400 Hz), lo que suele sonar embarrado.",
         )
 
-    presence = _gap(deficiencies, PRESENCE_BAND_HZ)
-    if presence is not None and presence.direction == "lacks":
-        step = _step(presence.delta_db, MAX_STEM_TRIM_DB)
+    presence = deviation_at(deviations, PRESENCE_BAND_HZ)
+    if presence is not None and presence <= -TONE_THRESHOLD_DB:
+        step, capped = _proportional(presence, MAX_STEM_TRIM_DB)
         add(
             "vocals_db",
             step,
+            capped,
             f"Subimos {fmt(step)} dB la voz porque falta presencia (2,5 kHz): "
-            f"{fmt(abs(presence.delta_db))} dB bajo la referencia.",
+            f"{fmt(abs(presence))} dB bajo la música publicada.",
         )
     return trims
+
+
+def _quality_reasons(
+    analysis: AnalysisResult, deviations: list[ToneDeviation]
+) -> list[str]:
+    """Signals that the RECORDING, not the mix, limits the result (IA2)."""
+    reasons: list[str] = []
+    air = deviation_at(deviations, 10000)
+    top = deviation_at(deviations, 15000)
+    if air is not None and top is not None and air <= BAND_LIMITED_AIR_DB and (
+        top <= BAND_LIMITED_TOP_DB
+    ):
+        reasons.append(
+            f"faltan los agudos desde unos 8 kHz ({fmt(abs(air))} dB a 10 kHz), "
+            "como en grabaciones de celular o archivos muy comprimidos"
+        )
+    extreme = [
+        d
+        for d in deviations
+        if d.band_hz in (150, 400, 1000, 2500) and abs(d.deviation_db) >= EXTREME_BAND_DB
+    ]
+    if extreme:
+        worst = max(extreme, key=lambda d: abs(d.deviation_db))
+        side = "de más" if worst.deviation_db > 0 else "de menos"
+        reasons.append(
+            f"en {BAND_LABEL[worst.band_hz]} hay {fmt(abs(worst.deviation_db))} dB "
+            f"{side}, un desequilibrio que suele venir de la toma"
+        )
+    if -70.0 < analysis.integrated_lufs < VERY_QUIET_LUFS:
+        reasons.append(
+            f"el nivel es muy bajo ({fmt(analysis.integrated_lufs)} LUFS) y al "
+            "subirlo sube también el ruido de fondo"
+        )
+    return reasons
 
 
 def _warnings(
@@ -349,6 +440,11 @@ def _warnings(
     target: float,
     ceiling: float,
     stems_ready: bool,
+    *,
+    genre: str,
+    confident: bool,
+    chosen: bool,
+    deviations: list[ToneDeviation],
 ) -> list[RecommendationWarning]:
     warnings: list[RecommendationWarning] = []
     if analysis.is_already_mastered:
@@ -386,21 +482,31 @@ def _warnings(
                 ),
             )
         )
-    genre = analysis.detected_genre or "other"
-    if (
-        not analysis.is_already_mastered
-        and genre in GENRE_LABEL
-        and analysis.genre_confidence < LOW_GENRE_CONFIDENCE
-    ):
+    if not chosen and not confident:
+        guess = (
+            f" (parece {GENRE_LABEL[genre]}, con {_percent(analysis.genre_confidence)} "
+            "de confianza)"
+            if genre in GENRE_LABEL
+            else ""
+        )
         warnings.append(
             RecommendationWarning(
                 code="low_genre_confidence",
                 message=(
-                    f"El género parece {GENRE_LABEL[genre]}, pero solo con "
-                    f"{_percent(analysis.genre_confidence)} de confianza; por eso "
-                    "proponemos Pulido, el preset más neutro."
+                    f"No estamos seguros del género{guess}: usamos Pulido y "
+                    "referencias neutrales. Si lo sabes, elígelo y recalculamos la "
+                    "propuesta."
                 ),
             )
+        )
+    quality = _quality_reasons(analysis, deviations)
+    if quality:
+        message = (
+            "La grabación limita el resultado: el master no puede recuperar lo que "
+            "no se grabó. Medimos que " + "; ".join(quality) + "."
+        )
+        warnings.append(
+            RecommendationWarning(code="recording_quality", message=message[:400])
         )
     if 0.0 < analysis.duration_seconds < SHORT_AUDIO_SECONDS:
         warnings.append(
@@ -435,12 +541,45 @@ def _warnings(
     return warnings
 
 
+def _mix_reason(
+    analysis: AnalysisResult, verdict: AudioVerdict, deviations: list[ToneDeviation]
+) -> str:
+    """Why this track needs a mix before the master, with the measured numbers (IA1)."""
+    reasons: list[str] = []
+    crest = analysis.crest_factor_db or 0.0
+    if verdict.reasoning_key == "unmeasurable":
+        reasons.append("no pudimos medir su dinámica, y es más seguro mezclar primero")
+    elif crest >= WIDE_CREST_DB and (analysis.dynamic_range_db or 0.0) >= 10.0:
+        reasons.append(
+            f"tiene la dinámica de una toma sin mezclar (picos {fmt(crest)} dB sobre "
+            f"el promedio y {fmt(analysis.dynamic_range_db)} dB entre las partes "
+            "fuertes y las suaves)"
+        )
+    far = clear_imbalance(deviations) or [
+        d
+        for d in sorted(deviations, key=lambda d: abs(d.deviation_db), reverse=True)
+        if d.band_hz in BAND_LABEL and abs(d.deviation_db) >= TONE_THRESHOLD_DB
+    ]
+    for item in far[:2]:
+        if item.deviation_db < 0:
+            reasons.append(
+                f"en {BAND_LABEL[item.band_hz]} faltan {fmt(abs(item.deviation_db))} dB"
+            )
+        else:
+            reasons.append(
+                f"en {BAND_LABEL[item.band_hz]} sobran {fmt(item.deviation_db)} dB"
+            )
+    if not reasons:
+        reasons.append("el balance entre instrumentos todavía no está resuelto")
+    return ("Esta pista necesita mezcla antes del master: " + "; ".join(reasons) + ".")[:400]
+
+
 def _summary(route: str, preset_name: str, target: float, mixing: bool) -> str:
     if mixing:
         return (
-            "La canción viene sin mezclar: proponemos separarla en stems, "
-            f"balancearla y después masterizarla con {preset_name} a "
-            f"{fmt(target)} LUFS."
+            "Esta pista necesita mezcla antes del master. El plan: separar los "
+            "stems, ajustar la mezcla stem por stem y masterizar con "
+            f"{preset_name} a {fmt(target)} LUFS."
         )
     if route == "master_only":
         return (
@@ -456,30 +595,41 @@ def build_recommendation(
     *,
     stems_ready: bool = False,
     spectrum_measured: bool | None = None,
+    band_energies_db: list[float] | None = None,
+    genre_override: str | None = None,
 ) -> BrikRecommendation:
     """The proposal for one measured track. Pure; see the module docstring.
 
     Args:
         analysis: The track's measured analysis.
-        verdict: ``build_verdict(analysis, bands)``; its ``deficiencies`` drive
-            the spectral rules (empty when the spectrum was not measured).
+        verdict: ``build_verdict(analysis, bands)``: the route. Its
+            genre-relative ``deficiencies`` are shown, not used for the moves.
         stems_ready: Whether the project already has its stems separated.
-        spectrum_measured: Whether ``verdict.deficiencies`` comes from a real
-            spectrum measurement. Defaults to "there is at least one gap".
+        spectrum_measured: Whether the spectrum was measured. Defaults to
+            "``band_energies_db`` was given".
+        band_energies_db: ``analyze_band_energies`` of the original; drives the
+            tonal moves through ``tonal_balance`` (Bloque 5B, IA4).
+        genre_override: A genre the user picked in the card (IA3). It is
+            trusted as confident, and the analysis' guess is kept beside it.
     """
-    genre = analysis.detected_genre or "other"
-    deficiencies = list(verdict.deficiencies)
+    detected = analysis.detected_genre or "other"
+    chosen = genre_override is not None
+    genre: str = genre_override if genre_override is not None else detected
+    confident = chosen or analysis.genre_confidence >= GENRE_CONFIDENT
     mixing = verdict.recommended_path == "mix_then_master"
     measurable = verdict.reasoning_key != "unmeasurable"
+    deviations = tonal_deviations(band_energies_db) if measurable else []
 
-    preset_id, preset_explanation = choose_preset(analysis)
+    preset_id, preset_explanation = choose_preset(
+        analysis, genre, confident=confident, chosen=chosen
+    )
     chain = PRESET_CHAINS[preset_id]
     target = float(chain["target_lufs"])
     ceiling = float(chain.get("limiter_ceiling_db", -1.0))
 
     adjustments: list[ParameterAdjustment] = []
     if measurable:
-        for rule in (_brightness(deficiencies, genre), _compression(analysis)):
+        for rule in (_brightness(deviations), _compression(analysis)):
             if rule is not None:
                 adjustments.append(rule)
 
@@ -492,15 +642,19 @@ def build_recommendation(
                 "Activamos el balance automático: Brik mide la voz frente a la base "
                 "rítmica y la ajusta como máximo 6 dB."
             ),
-            stem_trims=_stem_trims(deficiencies) if measurable else [],
+            stem_trims=_stem_trims(deviations),
         )
 
     return BrikRecommendation(
         route=verdict.recommended_path,
         summary=_summary(verdict.recommended_path, chain["display_name"], target, mixing),
+        mix_reason=_mix_reason(analysis, verdict, deviations) if mixing else None,
         input=RecommendationInput(
             genre=genre,
             genre_confidence=round(float(analysis.genre_confidence), 2),
+            genre_confident=confident,
+            genre_source="user" if chosen else "detected",
+            detected_genre=detected,
             tempo_bpm=round(float(analysis.tempo_bpm), 1),
             integrated_lufs=round(float(analysis.integrated_lufs), 1),
             true_peak_db=round(float(analysis.true_peak_db), 1),
@@ -510,9 +664,13 @@ def build_recommendation(
             duration_seconds=round(float(analysis.duration_seconds), 1),
             stems_ready=stems_ready,
             spectrum_measured=(
-                bool(deficiencies) if spectrum_measured is None else spectrum_measured
+                bool(deviations) if spectrum_measured is None else spectrum_measured
             ),
-            deficiencies=deficiencies,
+            deficiencies=list(verdict.deficiencies),
+            tone=[
+                ToneReading(band_hz=d.band_hz, deviation_db=d.deviation_db)
+                for d in deviations
+            ],
         ),
         master=MasterRecommendation(
             preset_id=preset_id,
@@ -522,8 +680,18 @@ def build_recommendation(
             preset_explanation=preset_explanation,
             target_explanation=_target_explanation(target),
             adjustments=adjustments,
-            notes=_master_notes(deficiencies, genre, mixing) if measurable else [],
+            notes=_master_notes(deviations, mixing) if measurable else [],
         ),
         mix=mix,
-        warnings=_warnings(analysis, verdict, target, ceiling, stems_ready),
+        warnings=_warnings(
+            analysis,
+            verdict,
+            target,
+            ceiling,
+            stems_ready,
+            genre=genre,
+            confident=confident,
+            chosen=chosen,
+            deviations=deviations,
+        ),
     )

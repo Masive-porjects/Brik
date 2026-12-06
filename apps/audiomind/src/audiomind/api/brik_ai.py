@@ -32,7 +32,11 @@ from audiomind.api.projects import (
     read_document,
 )
 from audiomind.models.audio import SessionData
-from audiomind.models.brik import BrikRecommendationRecord, RecommendationResult
+from audiomind.models.brik import (
+    BrikRecommendationRecord,
+    GenreId,
+    RecommendationResult,
+)
 from audiomind.models.project_document import BRIK_RECOMMENDATIONS_KEPT, ProjectDocument
 from audiomind.services import brik_recommendation
 
@@ -50,6 +54,14 @@ class BrikFeaturesOut(BaseModel):
 
 class LatestRecommendationOut(BaseModel):
     record: BrikRecommendationRecord | None = None
+
+
+class CreateIn(BaseModel):
+    """Optional body of the create route: the genre the user picked (IA3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    genre: GenreId | None = None
 
 
 class DecisionIn(BaseModel):
@@ -86,11 +98,20 @@ async def create_recommendation(
     project_id: str,
     ctx: Annotated[UserContext, Depends(get_user_context)],
     session: Annotated[SessionData, Depends(_dsp_session)],
+    payload: CreateIn | None = None,
 ) -> BrikRecommendationRecord:
-    """Measure the project's audio, build the proposal and keep it (pending)."""
+    """Measure the project's audio, build the proposal and keep it (pending).
+
+    With ``{"genre": ...}`` (the card's genre picker, IA3) the proposal is
+    recalculated for that genre and the choice is kept on the project; without
+    a body a genre picked before is reused.
+    """
+    picked: str | None = payload.genre if payload is not None else None
+    if picked is None:
+        picked = read_document(_client_for(ctx), project_id, ctx.user_id).brik_genre
     try:
         recommendation = await asyncio.to_thread(
-            brik_recommendation.recommend_for_session, session
+            brik_recommendation.recommend_for_session, session, genre=picked
         )
     except brik_recommendation.AnalysisMissingError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, NO_ANALYSIS) from exc
@@ -104,6 +125,8 @@ async def create_recommendation(
     def add(document: ProjectDocument) -> ProjectDocument:
         kept = [*document.brik_recommendations, record][-BRIK_RECOMMENDATIONS_KEPT:]
         document.brik_recommendations = kept
+        if picked is not None:
+            document.brik_genre = picked
         document.updated_by = "intelligence"
         return document
 

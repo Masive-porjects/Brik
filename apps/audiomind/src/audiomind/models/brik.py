@@ -20,7 +20,7 @@ from audiomind.models.audio import Deficiency, RouteId
 
 #: Version of the rule set that produced a proposal, stored with it so a saved
 #: proposal can always be traced to the rules that wrote it.
-RULES_VERSION = "brik-rules/1"
+RULES_VERSION = "brik-rules/2"
 
 PresetId = Literal[
     "universal",
@@ -43,6 +43,20 @@ AdjustableParam = Literal[
 
 StemTrimKey = Literal["drums_db", "bass_db", "other_db", "vocals_db"]
 
+#: Genres the card's picker offers (Bloque 5B, IA3): the analyzer's ids.
+GenreId = Literal[
+    "hip_hop",
+    "reggaeton",
+    "electronic",
+    "metal",
+    "pop",
+    "rock",
+    "jazz",
+    "acoustic",
+    "classical",
+    "other",
+]
+
 WarningCode = Literal[
     "already_mastered",
     "peaks_over_zero",
@@ -51,6 +65,7 @@ WarningCode = Literal[
     "short_audio",
     "unmeasurable",
     "mix_needs_stems",
+    "recording_quality",
 ]
 
 Destination = Literal["streaming"]
@@ -62,11 +77,22 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ToneReading(_Strict):
+    """One band's deviation from typical released music (Bloque 5B, IA4)."""
+
+    band_hz: int
+    deviation_db: float
+
+
 class RecommendationInput(_Strict):
     """What the rules read: the measured analysis, as the user can verify it."""
 
     genre: str
     genre_confidence: float
+    #: Bloque 5B (IA3). Defaults keep records saved by brik-rules/1 loading.
+    genre_confident: bool = True
+    genre_source: Literal["detected", "user"] = "detected"
+    detected_genre: str | None = None
     tempo_bpm: float
     integrated_lufs: float
     true_peak_db: float
@@ -77,6 +103,7 @@ class RecommendationInput(_Strict):
     stems_ready: bool
     spectrum_measured: bool
     deficiencies: list[Deficiency] = Field(default_factory=list)
+    tone: list[ToneReading] = Field(default_factory=list)
 
 
 class ParameterAdjustment(_Strict):
@@ -84,6 +111,8 @@ class ParameterAdjustment(_Strict):
 
     param: AdjustableParam
     delta: float
+    #: The safe cap held the move back (the explanation says so).
+    capped: bool = False
     explanation: str = Field(..., max_length=400)
 
 
@@ -92,6 +121,7 @@ class StemTrim(_Strict):
 
     stem: StemTrimKey
     db: float = Field(..., ge=-6.0, le=6.0)
+    capped: bool = False
     explanation: str = Field(..., max_length=400)
 
 
@@ -132,6 +162,8 @@ class BrikRecommendation(_Strict):
     rules_version: str = RULES_VERSION
     route: RouteId
     summary: str = Field(..., max_length=600)
+    #: Route ``mix_then_master`` only: the measured reason (Bloque 5B, IA1).
+    mix_reason: str | None = Field(None, max_length=400)
     input: RecommendationInput
     master: MasterRecommendation
     mix: MixRecommendation | None = None

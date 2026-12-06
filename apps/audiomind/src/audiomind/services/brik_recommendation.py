@@ -165,6 +165,8 @@ def recommendation_for(
     stems_ready: bool,
     spectrum_measured: bool,
     transport: Any | None = None,
+    band_energies_db: list[float] | None = None,
+    genre_override: str | None = None,
 ) -> BrikRecommendation:
     """The rules' proposal, reworded by the LLM only when ``BRIK_AI_LLM`` is on."""
     rec = build_recommendation(
@@ -172,6 +174,8 @@ def recommendation_for(
         verdict,
         stems_ready=stems_ready,
         spectrum_measured=spectrum_measured,
+        band_energies_db=band_energies_db,
+        genre_override=genre_override,
     )
     if llm_enabled():
         rec = polish(rec, transport)
@@ -183,7 +187,7 @@ class AnalysisMissingError(LookupError):
 
 
 def recommend_for_session(
-    session: SessionData, *, transport: Any | None = None
+    session: SessionData, *, transport: Any | None = None, genre: str | None = None
 ) -> BrikRecommendation:
     """Build (and keep on the session) the verdict, then the proposal.
 
@@ -211,4 +215,6 @@ def recommend_for_session(
         stems_ready=bool(session.stem_r2_keys),
         spectrum_measured=bands is not None,
         transport=transport,
+        band_energies_db=bands,
+        genre_override=genre,
     )

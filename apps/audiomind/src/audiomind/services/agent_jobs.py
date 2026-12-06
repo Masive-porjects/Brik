@@ -275,6 +275,7 @@ def _execute_analyze(
                 stems_ready=bool(session.stem_r2_keys) if session else False,
                 spectrum_measured=band_energies is not None,
                 transport=transport,
+                band_energies_db=band_energies,
             )
         state.diagnosis = (
             _diagnose(state, transport) if brik_recommendation.llm_enabled() else None

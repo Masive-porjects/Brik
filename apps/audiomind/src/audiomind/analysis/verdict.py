@@ -66,6 +66,12 @@ __all__ = [
 #: Anchor from ``_detect_already_mastered``: raw mixes sit at 16-24 dB.
 RAW_MIX_CREST_DB = 16.0
 
+#: Bloque 5B (IA1): a high crest alone also describes a finished beat whose
+#: drums peak far above the bed (owner's mixed beats: crest 16-18 dB). A raw
+#: take is told apart by its dynamics between sections (``dynamic_range_db``,
+#: loud-vs-quiet parts) or by a clear tonal imbalance (``tonal_balance``).
+RAW_DYNAMICS_DB = 10.0
+
 #: Crest factor (dB) at or below which a track is treated as already mastered.
 #: Anchor: mastered material sits at 8-12 dB.
 MASTERED_CREST_DB = 12.0
@@ -222,9 +228,11 @@ def build_verdict(
     ``analyze_band_energies`` (order of ``TARGET_BANDS_HZ``) to also get the
     ``deficiencies`` list; omit it and the list stays empty.
 
-    The routing decision NEVER depends on the spectral measurement. A track is
-    routed by loudness dynamics, and the deficiencies are the explanation shown
-    alongside — never a tie-breaker that could silently reroute the job.
+    Bloque 5B (IA1): the route now reads the spectrum too, but never the
+    genre-relative ``deficiencies``: only ``tonal_balance``'s deviation from
+    typical released music, and only a CLEAR imbalance (two or more bands
+    6 dB or more away) asks for a mix. A wide crest asks for one only when the
+    loud-vs-quiet dynamics back it (``RAW_DYNAMICS_DB``).
     """
     deficiencies = (
         compute_deficiencies(band_energies_db, analysis.detected_genre)
@@ -256,8 +264,25 @@ def build_verdict(
             routes=_routes_for("master_only"),
         )
 
-    # 3. Crest regimes.
-    if crest >= RAW_MIX_CREST_DB:
+    # 3. A clear tonal imbalance (two or more bands 6 dB or more away from
+    #    typical released music) asks for a mix whatever the crest (IA1).
+    from audiomind.analysis.tonal_balance import clear_imbalance, tonal_deviations
+
+    imbalance = clear_imbalance(tonal_deviations(band_energies_db))
+    raw_dynamics = (analysis.dynamic_range_db or 0.0) >= RAW_DYNAMICS_DB
+    if imbalance:
+        return AudioVerdict(
+            needs_mix=True,
+            confidence=0.6,
+            recommended_path="mix_then_master",
+            reasoning_key="raw_mix_detected",
+            deficiencies=deficiencies,
+            routes=_routes_for("mix_then_master"),
+        )
+
+    # 4. Crest regimes: a wide crest is a raw take only when the dynamics or
+    #    the balance back it; otherwise it is a finished mix with hard peaks.
+    if crest >= RAW_MIX_CREST_DB and raw_dynamics:
         # The further past the anchor, the more certain the verdict.
         confidence_mix = min(1.0, 0.5 + (crest - RAW_MIX_CREST_DB) / 16.0)
         return AudioVerdict(
