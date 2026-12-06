@@ -17,7 +17,7 @@ import {
   Headphones,
 } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
-import { BRIK_GENRES, type BrikGenre, type BrikRecommendationRecord } from "./api";
+import { BRIK_GENRES, type BrikGenreChoice, type BrikRecommendationRecord } from "./api";
 import type { BrikPhase } from "./useBrikRecommendation";
 
 export interface BrikRecommendationCardProps {
@@ -33,7 +33,7 @@ export interface BrikRecommendationCardProps {
   /** "Masterizar igual": master a mix-first proposal without the mix (IA1). */
   onMasterAnyway?: () => void;
   /** The genre picker (IA3): recalculates the proposal for that genre. */
-  onGenreChange?: (genre: BrikGenre) => void;
+  onGenreChange?: (genre: BrikGenreChoice) => void;
   /** The user chose "Masterizar igual" for this run. */
   mixSkipped?: boolean;
   onClose: () => void;
@@ -124,7 +124,7 @@ export default function BrikRecommendationCard({
       aria-labelledby="brik-card-title"
       data-testid="brik-card"
       data-expanded={expanded}
-      className={`pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-2xl border backdrop-blur-2xl lg:h-full lg:max-h-none lg:rounded-2xl ${
+      className={`pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-2xl border backdrop-blur-2xl md:h-full md:max-h-none md:rounded-2xl ${
         expanded ? "max-h-[88dvh]" : "max-h-[55dvh]"
       }`}
       style={{
@@ -133,8 +133,8 @@ export default function BrikRecommendationCard({
         boxShadow: "var(--shadow-card)",
       }}
     >
-      <header className="relative flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-subtle)] px-4 pb-3 pt-4 lg:pt-3">
-        <span aria-hidden className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-[var(--border-strong)] lg:hidden" />
+      <header className="relative flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-subtle)] px-4 pb-3 pt-4 md:pt-3">
+        <span aria-hidden className="absolute left-1/2 top-1.5 h-1 w-10 -translate-x-1/2 rounded-full bg-[var(--border-strong)] md:hidden" />
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex size-7 items-center justify-center rounded-lg bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]">
             <Sparkles size={15} />
@@ -149,7 +149,7 @@ export default function BrikRecommendationCard({
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
           aria-label={expanded ? t("brik.sheetCollapse") : t("brik.sheetExpand")}
-          className="rounded-full p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] lg:hidden"
+          className="rounded-full p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] md:hidden"
         >
           {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
         </button>
@@ -232,18 +232,17 @@ export default function BrikRecommendationCard({
               <span>{t("brik.genreLabel")}</span>
               <select
                 aria-label={t("brik.genreLabel")}
-                value={
-                  rec.input.genre_confident === false && rec.input.genre_source !== "user"
-                    ? ""
-                    : rec.input.genre
-                }
-                disabled={running || !onGenreChange}
-                onChange={(e) => {
-                  if (e.target.value) onGenreChange?.(e.target.value as BrikGenre);
-                }}
+                value={rec.input.genre_source === "user" ? rec.input.genre : "auto"}
+                // Not while a proposal is loading: two recalculations would race.
+                disabled={running || phase === "loading" || !onGenreChange}
+                onChange={(e) => onGenreChange?.(e.target.value as BrikGenreChoice)}
                 className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-50"
               >
-                <option value="">{t("brik.genreUnsure")}</option>
+                <option value="auto">
+                  {rec.input.genre_confident === false
+                    ? t("brik.genreUnsure")
+                    : t("brik.genreAuto", { genre: t(`brik.genres.${rec.input.detected_genre ?? rec.input.genre}`) })}
+                </option>
                 {BRIK_GENRES.map((g) => (
                   <option key={g} value={g}>
                     {t(`brik.genres.${g}`)}

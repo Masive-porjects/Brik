@@ -11,6 +11,8 @@ import type { MasteringParameters, SessionData } from "@/lib/api";
 import { playerSources } from "@/features/mastering/studioBackend";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
+import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
+import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 
 interface MobileMasteringViewProps {
   session: SessionData | null;
@@ -69,6 +71,19 @@ export default function MobileMasteringView({
           <div data-testid="player-placeholder" aria-hidden="true" className="h-41" />
         )}
       </div>
+
+      {/* The master's report and why it may sit under its target (Bloque 5B
+          review H1): in the flow under the player, as on desktop. */}
+      {session?.mastering_report && (
+        <div className="relative z-[1] w-full shrink-0 space-y-1.5 px-3 pb-1 sm:px-4">
+          <LoudnessShortfallNote report={session.mastering_report} />
+          <FloatingReportCard
+            report={session.mastering_report}
+            mode={session.parameters?.processing_mode ?? "master"}
+            platform={session.parameters?.platform_target ?? null}
+          />
+        </div>
+      )}
 
       {/* Contenido móvil según pestaña activa o flujo predeterminado */}
       {currentTab !== null && currentTab !== "modules" ? (

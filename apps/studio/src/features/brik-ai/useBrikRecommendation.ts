@@ -19,7 +19,7 @@ import {
   latestBrikRecommendation,
   type BrikRecommendationRecord,
   type BrikRecommendationResult,
-  type BrikGenre,
+  type BrikGenreChoice,
 } from "./api";
 import { brikMasterParams, brikMixOptions } from "./applyRecommendation";
 
@@ -99,8 +99,9 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
   const [record, setRecord] = useState<BrikRecommendationRecord | null>(null);
   const [phase, setPhase] = useState<BrikPhase>("idle");
   const [progress, setProgress] = useState(0);
-  // "Masterizar igual" ran: the mix-first plan was skipped on purpose.
-  const [mixSkipped, setMixSkipped] = useState(false);
+  // "Masterizar igual" is running or ran in this visit; a kept result from
+  // the original on a mix-first proposal says the same after a reload.
+  const [skipRun, setMixSkipped] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const depsRef = useRef(deps);
   depsRef.current = deps;
@@ -121,7 +122,11 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     setRecord(null);
     setPhase(loadKey ? "loading" : "idle");
     setError(null);
+    setMixSkipped(false);
   }
+  const mixSkipped =
+    skipRun ||
+    (record?.recommendation.route === "mix_then_master" && record.result?.source === "original");
 
   // Read the latest proposal once per project. Opening or closing the card
   // never reloads it, so a run in progress is never overwritten.
@@ -258,11 +263,12 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
 
   /** Ask for a fresh proposal (after a discard or a new mix), or one for the
    *  genre the user picked (Bloque 5B, IA3; the project keeps the choice). */
-  const refresh = useCallback(async (genre?: BrikGenre) => {
+  const refresh = useCallback(async (genre?: BrikGenreChoice) => {
     const { projectId: pid } = depsRef.current;
     if (!pid) return;
     setPhase("loading");
     setError(null);
+    setMixSkipped(false);
     try {
       const created = genre
         ? await createBrikRecommendation(pid, undefined, genre)

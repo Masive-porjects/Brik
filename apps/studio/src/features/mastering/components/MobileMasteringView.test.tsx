@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 vi.mock("@/i18n/useTranslation", () => ({
-  useTranslation: () => ({ locale: "es", t: (key: string, fallback?: string) => fallback ?? key }),
+  useTranslation: () => ({
+    locale: "es",
+    t: (key: string, fallback?: unknown) => (typeof fallback === "string" ? fallback : key),
+  }),
 }));
 vi.mock("@/presentation/components/Player", () => ({ default: () => <div data-testid="player" /> }));
 vi.mock("@/presentation/components/MobilePresetStrip", () => ({ default: () => null }));
@@ -49,5 +52,23 @@ describe("MobileMasteringView player slot", () => {
     view({ session_id: "s-1" });
     expect(screen.getByTestId("player")).toBeTruthy();
     expect(screen.queryByTestId("player-placeholder")).toBeNull();
+  });
+});
+
+describe("MobileMasteringView master report (Bloque 5B review H1)", () => {
+  it("shows the metrics pill and why the master is under its target", () => {
+    view({
+      session_id: "s-1",
+      mastering_report: {
+        lufs_i: -16.6,
+        true_peak_dbtp: -1,
+        output_sr: 44100,
+        output_bit_depth: 24,
+        loudness_shortfall: { target_lufs: -14, reached_lufs: -16.6, gain_needed_db: 9, gain_applied_db: 6, reason: "gain_capped" },
+      },
+    });
+
+    expect(screen.getByTestId("loudness-shortfall")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "report.showFullReport" })).toBeTruthy();
   });
 });

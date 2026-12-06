@@ -171,7 +171,26 @@ describe("BrikRecommendationCard", () => {
       const rec = brikRecommendation();
       renderCard(brikRecord({ recommendation: { ...rec, input: { ...rec.input, genre: "jazz", genre_confident: false } } }));
 
-      expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).value).toBe("");
+      expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).value).toBe("auto");
+    });
+
+    it("review M1: a picked genre can go back to automatic", () => {
+      const rec = brikRecommendation();
+      const h = renderCard(
+        brikRecord({ recommendation: { ...rec, input: { ...rec.input, genre: "jazz", genre_source: "user" } } }),
+      );
+      const select = screen.getByLabelText("brik.genreLabel") as HTMLSelectElement;
+      expect(select.value).toBe("jazz");
+
+      fireEvent.change(select, { target: { value: "auto" } });
+
+      expect(h.onGenreChange).toHaveBeenCalledWith("auto");
+    });
+
+    it("review M3: no second genre while a proposal is being recalculated", () => {
+      renderCard(brikRecord(), "loading");
+
+      expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).disabled).toBe(true);
     });
   });
 });

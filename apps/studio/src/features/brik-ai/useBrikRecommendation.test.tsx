@@ -316,4 +316,35 @@ describe("useBrikRecommendation", () => {
     expect(api.createBrikRecommendation).toHaveBeenCalledWith("p-1", undefined, "jazz");
     expect(result.current.record?.id).toBe("rec-2");
   });
+
+  it("5B review M2: a reload keeps showing that the mix was skipped", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(
+      brikRecord({
+        recommendation: brikRecommendation(MIX_ROUTE),
+        decision: "approved",
+        result: { preset_id: "cinematico", source: "original", integrated_lufs: -12, true_peak_db: -1, completed_at: "x" },
+      }),
+    );
+    const { result } = renderHook(() => useBrikRecommendation(deps()));
+    await waitFor(() => expect(result.current.phase).toBe("done"));
+
+    expect(result.current.mixSkipped).toBe(true);
+  });
+
+  it("5B review M2: a new proposal forgets Masterizar igual", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(
+      brikRecord({ recommendation: brikRecommendation(MIX_ROUTE) }),
+    );
+    api.createBrikRecommendation.mockResolvedValue(
+      brikRecord({ id: "rec-2", recommendation: brikRecommendation(MIX_ROUTE) }),
+    );
+    const { result } = renderHook(() => useBrikRecommendation(deps({ studio: studioMock([]) as never })));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    await act(() => result.current.approve({ masterOnly: true }));
+    expect(result.current.mixSkipped).toBe(true);
+
+    await act(() => result.current.refresh());
+
+    expect(result.current.mixSkipped).toBe(false);
+  });
 });

@@ -146,6 +146,8 @@ export const BRIK_GENRES = [
   "other",
 ] as const;
 export type BrikGenre = (typeof BRIK_GENRES)[number];
+/** A genre, or "auto": forget the picked genre and follow the detected one. */
+export type BrikGenreChoice = BrikGenre | "auto";
 
 const brikUrl = (projectId: string, path = ""): string =>
   `${API_BASE}/projects/${encodeURIComponent(projectId)}/brik/recommendation${path}`;
@@ -171,7 +173,7 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
 export async function createBrikRecommendation(
   projectId: string,
   signal?: AbortSignal,
-  genre?: BrikGenre,
+  genre?: BrikGenreChoice,
 ): Promise<BrikRecommendationRecord> {
   const init: RequestInit = genre ? json("POST", { genre }) : { method: "POST" };
   const res = await apiRequest(brikUrl(projectId), { ...init, signal });

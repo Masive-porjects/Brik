@@ -1127,7 +1127,7 @@
     "masterAnyway": "Master anyway, without mixing",
     "masterAnywayWarning": "Mastering does not fix the balance between instruments: without a mix first, the result may sound unbalanced.",
     "genreLabel": "Genre",
-    "genreUnsure": "We are not sure: pick one",
+    "genreUnsure": "Automatic: we are not sure",
     "genres": {
       "hip_hop": "Hip-hop",
       "reggaeton": "Reggaeton",
@@ -1141,6 +1141,7 @@
       "other": "Other / general"
     },
     "sheetExpand": "Expand the proposal",
-    "sheetCollapse": "Shrink the proposal"
+    "sheetCollapse": "Shrink the proposal",
+    "genreAuto": "Automatic: {genre}"
   }
 }

@@ -1127,7 +1127,7 @@
     "masterAnyway": "Masterizar igual, sin mezclar",
     "masterAnywayWarning": "El master no arregla el balance entre instrumentos: sin mezclar antes, el resultado puede sonar desequilibrado.",
     "genreLabel": "Género",
-    "genreUnsure": "No estamos seguros: elige uno",
+    "genreUnsure": "Automático: no estamos seguros",
     "genres": {
       "hip_hop": "Hip-hop",
       "reggaeton": "Reguetón",
@@ -1141,6 +1141,7 @@
       "other": "Otro / general"
     },
     "sheetExpand": "Expandir la propuesta",
-    "sheetCollapse": "Reducir la propuesta"
+    "sheetCollapse": "Reducir la propuesta",
+    "genreAuto": "Automático: {genre}"
   }
 }

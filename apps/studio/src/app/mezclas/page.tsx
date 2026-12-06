@@ -386,7 +386,7 @@ function MezclasContent() {
         {/* Main Workspaces Layout */}
         <div
           className={`flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 flex flex-col lg:flex-row gap-4 overflow-hidden transition-[padding] duration-300 ${
-            brikOn && brikOpen && brikProjectId ? "lg:pr-[26rem]" : ""
+            brikOn && brikOpen && brikProjectId ? "md:pr-[22rem] lg:pr-[26rem]" : ""
           }`}
         >
           <main className="flex-1 h-full w-full flex flex-col min-w-0 relative">
@@ -779,14 +779,14 @@ function MezclasContent() {
         )}
 
         {/* Brik IA proposal card (Bloque 5B, R1): a side panel with its own
-            scroll on desktop (the workspace makes room for it, so it never
+            scroll from tablet width up (the workspace makes room for it, so it never
             covers the player) and a bottom sheet on phones. */}
         <AnimatePresence>
           {brikOn && brikOpen && brikProjectId && (
             <div
               key="brik-card"
               data-testid="brik-card-layer"
-              className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex items-end lg:inset-x-auto lg:bottom-28 lg:right-4 lg:top-20 lg:z-40 lg:w-[24rem] lg:items-stretch"
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex items-end md:inset-x-auto md:bottom-28 md:right-4 md:top-20 md:z-40 md:w-[20rem] md:items-stretch lg:w-[24rem]"
             >
               <BrikRecommendationCard
                 record={brik.record}
