@@ -60,7 +60,7 @@ export default function LandingPresets() {
                     : "none",
                 }}
               >
-                <span style={{ color: `color-mix(in srgb, ${presetColor} var(--preset-ink-strength), #000)` }} aria-hidden="true">
+                <span style={{ color: `color-mix(in srgb, ${presetColor} var(--preset-ink-strength), var(--preset-ink-base))` }} aria-hidden="true">
                   <Icon size={18} />
                 </span>
 
@@ -85,7 +85,7 @@ export default function LandingPresets() {
                   className="mt-3 inline-block rounded px-2 py-0.5 text-[10px] font-medium uppercase tracking-widest"
                   style={{
                     background: `color-mix(in srgb, ${presetColor} 16%, transparent)`,
-                    color: `color-mix(in srgb, ${presetColor} var(--preset-ink-strength), #000)`,
+                    color: `color-mix(in srgb, ${presetColor} var(--preset-ink-strength), var(--preset-ink-base))`,
                     border: `1px solid color-mix(in srgb, ${presetColor} 45%, transparent)`,
                   }}
                 >
