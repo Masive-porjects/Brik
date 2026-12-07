@@ -1228,7 +1228,7 @@
   },
   "abReview": {
     "title": "Comparación a ciegas",
-    "intro": "Cada canción dos veces, A y B, al mismo volumen. Escucha y anota cuál prefieres; la clave no está aquí.",
+    "intro": "Cada canción en dos o más versiones (A, B, C…) al mismo volumen. Escucha y anota cuál prefieres; la clave no está aquí.",
     "reload": "Recargar enlaces",
     "expires": "Los enlaces duran {minutes} minutos; si uno deja de sonar, recárgalos.",
     "forbidden": "Esta página es solo para administradores.",

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { ApiError } from "@/adapters/api/client";
 import { useTranslation } from "@/i18n/useTranslation";
-import { fetchAbBatch, type AbBatch } from "./api";
+import { fetchAbBatch, sidesOf, type AbBatch } from "./api";
 
 type Failure = "forbidden" | "signIn" | "notFound" | "error";
 
@@ -17,9 +17,9 @@ function failureOf(err: unknown): Failure {
 }
 
 /**
- * The owner's blind comparison: each song twice, as A and B, at the same
- * loudness. Nothing on the page says which side is which; the key is kept
- * apart from the bucket.
+ * The owner's blind comparison: each song in two or more versions (A, B, C…)
+ * at the same loudness. Nothing on the page says which side is which; the
+ * key is kept apart from the bucket.
  */
 export default function AbReview({ batch }: { batch: string }) {
   const { t } = useTranslation();
@@ -96,11 +96,11 @@ export default function AbReview({ batch }: { batch: string }) {
                 <p className="mb-2 text-sm font-medium">
                   {p.pair}. {p.title}
                 </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(["A", "B"] as const).map((side) => (
+                <div className={`grid gap-2 ${sidesOf(p).length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+                  {sidesOf(p).map(({ side, url }) => (
                     <label key={side} className="flex flex-col gap-1 text-xs text-[var(--text-secondary)]">
                       <span className="font-semibold text-[var(--text-primary)]">{side}</span>
-                      <audio controls preload="none" src={side === "A" ? p.a_url : p.b_url} className="w-full" />
+                      <audio controls preload="none" src={url} className="w-full" />
                     </label>
                   ))}
                 </div>

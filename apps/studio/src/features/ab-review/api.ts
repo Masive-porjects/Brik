@@ -5,12 +5,29 @@
 import { apiRequest } from "@/adapters/api/client";
 import { API_BASE } from "@/adapters/api/config";
 
+export interface AbSide {
+  side: string;
+  url: string;
+}
+
 export interface AbPair {
   pair: string;
   title: string;
   lufs: number | null;
-  a_url: string;
-  b_url: string;
+  /** Every version of the song, A, B, C… (Bloque 6 bench: original, Brik, Moi). */
+  sides?: AbSide[];
+  /** The 5C shape, kept by the backend for older clients. */
+  a_url?: string | null;
+  b_url?: string | null;
+}
+
+/** The pair's players, from `sides` or, for a 5C answer, from A and B. */
+export function sidesOf(pair: AbPair): AbSide[] {
+  if (pair.sides && pair.sides.length > 0) return pair.sides;
+  return [
+    { side: "A", url: pair.a_url ?? "" },
+    { side: "B", url: pair.b_url ?? "" },
+  ].filter((s) => s.url);
 }
 
 export interface AbBatch {

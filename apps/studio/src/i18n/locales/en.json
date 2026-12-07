@@ -1228,7 +1228,7 @@
   },
   "abReview": {
     "title": "Blind comparison",
-    "intro": "Each song twice, A and B, at the same loudness. Listen and note which you prefer; the key is not here.",
+    "intro": "Each song in two or more versions (A, B, C…) at the same loudness. Listen and note which you prefer; the key is not here.",
     "reload": "Reload links",
     "expires": "Links last {minutes} minutes; if one stops playing, reload them.",
     "forbidden": "This page is for admins only.",

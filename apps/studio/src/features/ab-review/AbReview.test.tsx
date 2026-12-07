@@ -8,7 +8,10 @@ vi.mock("@/i18n/useTranslation", () => ({
 }));
 
 const fetchAbBatch = vi.fn();
-vi.mock("./api", () => ({ fetchAbBatch: (...args: unknown[]) => fetchAbBatch(...args) }));
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  fetchAbBatch: (...args: unknown[]) => fetchAbBatch(...args),
+}));
 
 import AbReview from "./AbReview";
 
@@ -36,6 +39,32 @@ describe("AbReview", () => {
     const sources = Array.from(container.querySelectorAll("audio")).map((a) => a.getAttribute("src"));
     expect(sources).toEqual(["https://r2/01_A.flac", "https://r2/01_B.flac", "https://r2/02_A.flac", "https://r2/02_B.flac"]);
     expect(container.textContent).not.toMatch(/corrected|current|corregid|actual/i);
+  });
+
+  it("plays every side a bench song has (Bloque 6: original, Brik, Moi)", async () => {
+    fetchAbBatch.mockResolvedValue({
+      batch: "bench-q0",
+      expires_in: 900,
+      pairs: [
+        {
+          pair: "01",
+          title: "Vintage",
+          lufs: -15.2,
+          sides: [
+            { side: "A", url: "https://r2/01_A.flac" },
+            { side: "B", url: "https://r2/01_B.flac" },
+            { side: "C", url: "https://r2/01_C.flac" },
+          ],
+        },
+      ],
+    });
+    const { container } = render(<AbReview batch="bench-q0" />);
+
+    await waitFor(() => expect(screen.getAllByTestId("ab-pair")).toHaveLength(1));
+    const sources = Array.from(container.querySelectorAll("audio")).map((a) => a.getAttribute("src"));
+    expect(sources).toEqual(["https://r2/01_A.flac", "https://r2/01_B.flac", "https://r2/01_C.flac"]);
+    expect(screen.getByText("C")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/original|brik|moi/i);
   });
 
   it("reloads the short-lived links on demand", async () => {

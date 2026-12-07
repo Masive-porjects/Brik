@@ -65,6 +65,44 @@ def test_an_admin_gets_both_sides_with_short_links(bucket: Any, as_user: Any) ->
     assert "corrected" not in text and "current" not in text
 
 
+def test_a_5c_pair_without_sides_lists_a_and_b(bucket: Any, as_user: Any) -> None:
+    as_user(True)
+
+    pair = client.get("/api/ab/eq-5c").json()["pairs"][0]
+
+    assert pair["sides"] == [
+        {"side": "A", "url": "https://r2/ab/eq-5c/01_A.flac?ttl=900"},
+        {"side": "B", "url": "https://r2/ab/eq-5c/01_B.flac?ttl=900"},
+    ]
+
+
+def test_a_bench_song_lists_every_side_it_has(bucket: Any, as_user: Any) -> None:
+    """Bloque 6 Q0: original, Brik and Moi of one song, lettered at random."""
+    bucket["ab/bench-q0/manifest.json"] = json.dumps({"kind": "bench", "pairs": [
+        {"pair": "01", "title": "Vintage", "lufs": -15.2, "sides": ["A", "B", "C"]},
+        {"pair": "02", "title": "cis", "lufs": -16.0, "sides": ["A", "B"]},
+    ]}).encode()
+    as_user(True)
+
+    pairs = client.get("/api/ab/bench-q0").json()["pairs"]
+
+    assert [s["side"] for s in pairs[0]["sides"]] == ["A", "B", "C"]
+    assert pairs[0]["sides"][2]["url"] == "https://r2/ab/bench-q0/01_C.flac?ttl=900"
+    assert [s["side"] for s in pairs[1]["sides"]] == ["A", "B"]
+
+
+def test_a_side_outside_the_letters_is_never_signed(bucket: Any, as_user: Any) -> None:
+    bucket["ab/odd/manifest.json"] = json.dumps({"pairs": [
+        {"pair": "01", "title": "x", "sides": ["A", "../../secret", "b", "Z"]},
+    ]}).encode()
+    as_user(True)
+
+    pair = client.get("/api/ab/odd").json()["pairs"][0]
+
+    assert [s["side"] for s in pair["sides"]] == ["A"]
+    assert "secret" not in json.dumps(pair)
+
+
 def test_anyone_else_is_refused(bucket: Any, as_user: Any) -> None:
     as_user(False)
 
