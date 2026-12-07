@@ -30,6 +30,7 @@ function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = 
     onCorrect: vi.fn(),
     onConfirmHeard: vi.fn(),
     onUndo: vi.fn(),
+    onDownload: vi.fn(),
   };
   render(
     <BrikRecommendationCard record={record} phase={phase} progress={40} error={error} {...handlers} />,
@@ -264,6 +265,47 @@ describe("BrikRecommendationCard", () => {
     it("nothing to undo while it runs or before it ran", () => {
       renderCard(brikRecord({ decision: "approved" }), "mastering");
       expect(screen.queryByText("brik.undo")).toBeNull();
+    });
+  });
+
+  describe("Bloque 5C C3/C4: cambios y siguiente paso", () => {
+    const RESULT = {
+      preset_id: "cinematico" as const,
+      source: "original" as const,
+      integrated_lufs: -12.1,
+      true_peak_db: -1.2,
+      completed_at: "2026-12-06T12:00:00Z",
+    };
+
+    it("lists the concrete changes on the master once the plan finished", () => {
+      renderCard(brikRecord({ decision: "approved", result: RESULT }), "done");
+
+      const list = screen.getByTestId("brik-changes");
+      expect(list.textContent).toContain("brik.changes.master.loudness");
+      expect(list.textContent).toContain("brik.changes.master.ceiling");
+    });
+
+    it("shows ONE next step with one button, and runs nothing by itself", () => {
+      const h = renderCard(brikRecord({ decision: "approved", result: RESULT }), "done");
+
+      const next = screen.getAllByTestId("brik-next-step");
+      expect(next).toHaveLength(1);
+      expect(next[0].textContent).toContain("brik.next.download");
+      expect(h.onDownload).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByText("brik.next.downloadAction"));
+      expect(h.onDownload).toHaveBeenCalledOnce();
+    });
+
+    it("neither changes nor a next step before the plan finished or after Deshacer", () => {
+      renderCard(brikRecord({ decision: "approved" }), "mastering");
+      expect(screen.queryByTestId("brik-changes")).toBeNull();
+      expect(screen.queryByTestId("brik-next-step")).toBeNull();
+      cleanup();
+
+      renderCard(brikRecord({ decision: "approved", result: RESULT, undone_at: "2026-12-06T13:00:00Z" }), "done");
+      expect(screen.queryByTestId("brik-changes")).toBeNull();
+      expect(screen.queryByTestId("brik-next-step")).toBeNull();
     });
   });
 

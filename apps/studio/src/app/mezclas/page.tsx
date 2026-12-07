@@ -802,6 +802,8 @@ function MezclasContent() {
                 onCorrect={(body) => void brik.refresh(body)}
                 onConfirmHeard={() => void brik.confirmHeard()}
                 onUndo={() => void brik.undo()}
+                onDownload={() => void workflow.handleDownload("wav")}
+                mixAnalysis={workflow.session?.mix_analysis ?? null}
                 mixSkipped={brik.mixSkipped}
                 onCompare={() => setCompareSignal((n) => n + 1)}
                 onClose={() => setBrikOpen(false)}

@@ -1145,6 +1145,31 @@
     "genreAuto": "Automático: {genre}",
     "undo": "Deshacer",
     "undone": "Deshecho: el proyecto volvió a la versión anterior a este plan.",
+    "changes": {
+      "title": "Lo que cambié",
+      "tracksTitle": "Por pista",
+      "masterTitle": "En el master",
+      "track": {
+        "level": "{stem}: {db} dB de volumen",
+        "eq": "{stem}: {db} dB en {hz} Hz"
+      },
+      "master": {
+        "loudness": "Volumen: objetivo {target} LUFS, quedó en {reached} LUFS con picos de {peak} dBTP",
+        "brightness": "Brillo: {db} dB desde {hz} Hz",
+        "compression": "Compresión: {ratio}:1",
+        "transients": "Pegada de los transitorios: {db} dB",
+        "ceiling": "Techo de picos: {db} dBTP"
+      }
+    },
+    "next": {
+      "title": "Siguiente paso:",
+      "download": "descarga el master y escúchalo donde sueles escuchar música.",
+      "downloadAction": "Descargar master",
+      "compare": "el master quedó {gap} LU por debajo del objetivo; compáralo con el original antes de decidir.",
+      "compareAction": "Comparar con el original",
+      "mixFirst": "prueba el plan con mezcla para comparar con este master.",
+      "mixFirstAction": "Ver el plan con mezcla"
+    },
     "heard": {
       "title": "Lo que escuché",
       "hint": "Confirma lo que escuché o corrígelo; con eso calculo la propuesta.",

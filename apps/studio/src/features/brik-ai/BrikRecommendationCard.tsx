@@ -19,6 +19,8 @@ import {
 import { useTranslation } from "@/i18n/useTranslation";
 import type { BrikCreateBody, BrikRecommendationRecord } from "./api";
 import HeardPanel from "./HeardPanel";
+import { buildChangeList, type ChangeItem } from "./changeList";
+import { nextStep } from "./nextStep";
 import type { BrikPhase } from "./useBrikRecommendation";
 
 export interface BrikRecommendationCardProps {
@@ -40,6 +42,10 @@ export interface BrikRecommendationCardProps {
   onConfirmHeard?: () => void;
   /** "Deshacer" (5C C2): back to the project's version before the plan. */
   onUndo?: () => void;
+  /** The suggested next step "Descargar master" (5C C4). */
+  onDownload?: () => void;
+  /** The last mix's report, for the per-track changes (5C C3). */
+  mixAnalysis?: unknown;
   /** The user chose "Masterizar igual" for this run. */
   mixSkipped?: boolean;
   onClose: () => void;
@@ -102,9 +108,11 @@ export default function BrikRecommendationCard({
   onCorrect,
   onConfirmHeard,
   onUndo,
+  onDownload,
+  mixAnalysis = null,
   mixSkipped = false,
 }: BrikRecommendationCardProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   // Mobile bottom sheet: half height until the user expands it.
   const [expanded, setExpanded] = useState(false);
   const num = useNumber();
@@ -158,6 +166,36 @@ export default function BrikRecommendationCard({
     </ol>
   );
   const undone = Boolean(record?.undone_at);
+  const signed = (v: number) => `${v > 0 ? "+" : ""}${num(v)}`;
+  const hz = (v: number) => v.toLocaleString(locale === "en" ? "en-US" : "es-419");
+  const changeText = (c: ChangeItem): string => {
+    if (c.scope === "track") {
+      return t(`brik.changes.track.${c.key}`, {
+        stem: t(`brik.instruments.${c.stem}`),
+        db: signed(c.params.db),
+        hz: c.key === "eq" ? hz(c.params.hz) : "",
+      });
+    }
+    switch (c.key) {
+      case "loudness":
+        return t("brik.changes.master.loudness", {
+          target: num(c.params.target),
+          reached: num(c.params.reached),
+          peak: num(c.params.peak),
+        });
+      case "compression":
+        return t("brik.changes.master.compression", { ratio: num(c.params.ratio) });
+      case "brightness":
+        return t("brik.changes.master.brightness", { db: signed(c.params.db), hz: hz(c.params.hz ?? 0) });
+      default:
+        return t(`brik.changes.master.${c.key}`, { db: signed(c.params.db) });
+    }
+  };
+  // What the finished plan changed (C3) and ONE next step (C4), only while
+  // its result is the project's current version.
+  const shown = rec && record?.result && !undone && !running ? record.result : null;
+  const changes = shown && rec ? buildChangeList(rec, shown, mixAnalysis) : [];
+  const next = shown && rec ? nextStep(rec, shown) : null;
 
   const runningLabel =
     phase === "splitting"
@@ -352,6 +390,58 @@ export default function BrikRecommendationCard({
               </div>
             )}
 
+            {changes.length > 0 && (
+              <section aria-labelledby="brik-changes-title" className="space-y-1.5" data-testid="brik-changes">
+                <h3
+                  id="brik-changes-title"
+                  className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
+                >
+                  {t("brik.changes.title")}
+                </h3>
+                {changes.some((c) => c.scope === "track") && (
+                  <>
+                    <h4 className="text-[11px] font-semibold text-[var(--text-primary)]">{t("brik.changes.tracksTitle")}</h4>
+                    <ul className="space-y-0.5 text-[var(--text-secondary)]">
+                      {changes
+                        .filter((c) => c.scope === "track")
+                        .map((c, i) => (
+                          <li key={`t${i}`}>{changeText(c)}</li>
+                        ))}
+                    </ul>
+                  </>
+                )}
+                <h4 className="text-[11px] font-semibold text-[var(--text-primary)]">{t("brik.changes.masterTitle")}</h4>
+                <ul className="space-y-0.5 text-[var(--text-secondary)]">
+                  {changes
+                    .filter((c) => c.scope === "master")
+                    .map((c, i) => (
+                      <li key={`m${i}`}>{changeText(c)}</li>
+                    ))}
+                </ul>
+              </section>
+            )}
+
+            {next && (
+              <div
+                data-testid="brik-next-step"
+                className="space-y-2 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-3 py-2.5"
+              >
+                <p className="text-[var(--text-primary)]">
+                  <span className="font-semibold">{t("brik.next.title")} </span>
+                  {next.key === "compare"
+                    ? t("brik.next.compare", { gap: num(next.params.gap) })
+                    : t(`brik.next.${next.key}`)}
+                </p>
+                <button
+                  type="button"
+                  onClick={next.key === "download" ? onDownload : next.key === "compare" ? onCompare : onRefresh}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                >
+                  {t(`brik.next.${next.key}Action`)}
+                </button>
+              </div>
+            )}
+
             {undone && (
               <p
                 className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-[var(--text-secondary)]"
@@ -441,7 +531,7 @@ export default function BrikRecommendationCard({
           </button>
         )}
 
-        {record?.result && !running && !undone && (
+        {record?.result && !running && !undone && next?.key !== "compare" && (
           <button
             type="button"
             onClick={onCompare}

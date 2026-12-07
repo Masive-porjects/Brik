@@ -1145,6 +1145,31 @@
     "genreAuto": "Automatic: {genre}",
     "undo": "Undo",
     "undone": "Undone: the project is back to the version before this plan.",
+    "changes": {
+      "title": "What I changed",
+      "tracksTitle": "Per track",
+      "masterTitle": "On the master",
+      "track": {
+        "level": "{stem}: {db} dB of level",
+        "eq": "{stem}: {db} dB at {hz} Hz"
+      },
+      "master": {
+        "loudness": "Loudness: target {target} LUFS, landed at {reached} LUFS with peaks at {peak} dBTP",
+        "brightness": "Brightness: {db} dB from {hz} Hz",
+        "compression": "Compression: {ratio}:1",
+        "transients": "Transient punch: {db} dB",
+        "ceiling": "Peak ceiling: {db} dBTP"
+      }
+    },
+    "next": {
+      "title": "Next step:",
+      "download": "download the master and listen where you usually listen to music.",
+      "downloadAction": "Download master",
+      "compare": "the master landed {gap} LU under its target; compare it with the original before deciding.",
+      "compareAction": "Compare with the original",
+      "mixFirst": "try the plan with the mix to compare with this master.",
+      "mixFirstAction": "See the plan with the mix"
+    },
     "heard": {
       "title": "What I heard",
       "hint": "Confirm what I heard or correct it; I'll build the proposal from that.",
