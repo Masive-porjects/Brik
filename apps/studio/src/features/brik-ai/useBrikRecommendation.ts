@@ -95,6 +95,7 @@ export function resultFromSession(
     source,
     integrated_lufs: metrics?.integrated_lufs ?? report?.lufs_i ?? null,
     true_peak_db: metrics?.true_peak_db ?? report?.true_peak_dbtp ?? null,
+    limiter_ceiling_db: metrics?.limiter_ceiling_db ?? null,
     completed_at: new Date().toISOString(),
   };
 }

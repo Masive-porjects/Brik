@@ -53,6 +53,12 @@ describe("buildChangeList", () => {
     expect(master).toContainEqual({ scope: "master", key: "ceiling", params: { db: -1 } });
   });
 
+  it("shows the ceiling the engine applied, not the proposed one", () => {
+    const items = buildChangeList(brikRecommendation(), { ...RESULT, source: "original", limiter_ceiling_db: -1.6 }, null);
+
+    expect(items).toContainEqual({ scope: "master", key: "ceiling", params: { db: -1.6 } });
+  });
+
   it("a master from the original lists no track changes", () => {
     const items = buildChangeList(brikRecommendation(MIX_ROUTE), { ...RESULT, source: "original" }, MIX);
 

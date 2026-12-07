@@ -202,6 +202,9 @@ class RecommendationResult(_Strict):
     source: Literal["original", "mix"]
     integrated_lufs: float | None = None
     true_peak_db: float | None = None
+    #: The ceiling the engine applied (the codec-safe rule can lower it below
+    #: the proposal's); ``None`` on results saved before it was kept.
+    limiter_ceiling_db: float | None = None
     completed_at: datetime
 
 

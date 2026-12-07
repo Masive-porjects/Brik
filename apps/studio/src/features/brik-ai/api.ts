@@ -135,6 +135,8 @@ export interface BrikRecommendationResult {
   source: "original" | "mix";
   integrated_lufs: number | null;
   true_peak_db: number | null;
+  /** The ceiling the engine applied; absent on older results. */
+  limiter_ceiling_db?: number | null;
   completed_at: string;
 }
 

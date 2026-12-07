@@ -79,7 +79,9 @@ function masterItems(rec: BrikRecommendation, result: BrikRecommendationResult):
   if (Math.abs(transients) >= MIN_DB) {
     items.push({ scope: "master", key: "transients", params: { db: round1(transients) } });
   }
-  items.push({ scope: "master", key: "ceiling", params: { db: rec.master.limiter_ceiling_db } });
+  // The ceiling that ran: the codec-safe rule can lower the proposed one.
+  const ceiling = result.limiter_ceiling_db ?? rec.master.limiter_ceiling_db;
+  items.push({ scope: "master", key: "ceiling", params: { db: ceiling } });
   return items;
 }
 

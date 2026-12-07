@@ -377,3 +377,19 @@ def test_a_decision_with_a_result_cannot_change(
 
     assert resp.status_code == 409
     assert _stored_records(fake_db, pid)[0]["decision"] == "approved"
+
+
+def test_a_result_keeps_the_ceiling_the_engine_applied() -> None:
+    """Review N1 (5C C3): the change list shows the ceiling that ran, which
+    the codec-safe rule can lower below the proposal's -1 dBTP."""
+    from audiomind.models.brik import RecommendationResult
+
+    kept = RecommendationResult.model_validate(
+        {"preset_id": "universal", "source": "original", "limiter_ceiling_db": -1.6, "completed_at": "2026-12-06T12:00:00Z"}
+    )
+    older = RecommendationResult.model_validate(
+        {"preset_id": "universal", "source": "original", "completed_at": "2026-12-06T12:00:00Z"}
+    )
+
+    assert kept.limiter_ceiling_db == -1.6
+    assert older.limiter_ceiling_db is None
