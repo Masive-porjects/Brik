@@ -72,7 +72,8 @@ export default function UsageReport({ initialMonth }: { initialMonth: string }) 
               <th className="py-1 pr-3 font-medium">{t("usageReport.user")}</th>
               <th className="py-1 pr-3 font-medium">{t("usageReport.kind")}</th>
               <th className="py-1 pr-3 text-right font-medium">{t("usageReport.jobs")}</th>
-              <th className="py-1 text-right font-medium">{t("usageReport.seconds")}</th>
+              <th className="py-1 pr-3 text-right font-medium">{t("usageReport.seconds")}</th>
+              <th className="py-1 text-right font-medium">{t("usageReport.auto")}</th>
             </tr>
           </thead>
           <tbody>
@@ -81,7 +82,10 @@ export default function UsageReport({ initialMonth }: { initialMonth: string }) 
                 <td className="py-1 pr-3 font-mono text-xs">{r.user_id ?? t("usageReport.noUser")}</td>
                 <td className="py-1 pr-3">{t(`usageReport.kinds.${r.kind}`)}</td>
                 <td className="py-1 pr-3 text-right tabular-nums">{r.jobs}</td>
-                <td className="py-1 text-right tabular-nums">{r.seconds}</td>
+                <td className="py-1 pr-3 text-right tabular-nums">{r.seconds}</td>
+                <td className="py-1 text-right tabular-nums text-[var(--text-secondary)]" data-testid="usage-auto">
+                  {r.auto_jobs > 0 ? t("usageReport.autoValue", { jobs: r.auto_jobs, seconds: r.auto_seconds }) : "—"}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -90,7 +94,8 @@ export default function UsageReport({ initialMonth }: { initialMonth: string }) 
               <td className="py-1 pr-3" colSpan={3}>
                 {t("usageReport.total")}
               </td>
-              <td className="py-1 text-right tabular-nums">{data.total_seconds}</td>
+              <td className="py-1 pr-3 text-right tabular-nums">{data.total_seconds}</td>
+              <td />
             </tr>
           </tfoot>
         </table>

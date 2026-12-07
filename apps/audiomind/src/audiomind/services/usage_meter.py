@@ -72,12 +72,18 @@ def _write(entry: dict[str, Any]) -> None:
 
 @contextmanager
 def metered(
-    kind: UsageKind, *, user_id: str | None, project_id: str | None = None
+    kind: UsageKind,
+    *,
+    user_id: str | None,
+    project_id: str | None = None,
+    auto: bool = False,
 ) -> Iterator[Meter]:
     """Time the DSP work inside the block and record it under ``kind``.
 
     Enter it AFTER the DSP slot is held, so the queue wait is not counted.
     A job that raises is recorded with ``ok: false`` and the error goes on.
+    ``auto``: work nobody asked for (the presets rendered on upload), which
+    the report adds up apart.
     """
     if kind not in KINDS:
         raise ValueError(f"unknown usage kind {kind!r}")
@@ -98,6 +104,7 @@ def metered(
                 "project_id": project_id,
                 "seconds": round(perf_counter() - started, 2),
                 "ok": ok,
+                "auto": auto,
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
             }
             try:
@@ -109,7 +116,7 @@ def metered(
 def monthly_report(month: str) -> dict[str, Any]:
     """Jobs and container seconds per user and type for ``YYYY-MM``."""
     totals: dict[tuple[str | None, str], dict[str, Any]] = defaultdict(
-        lambda: {"jobs": 0, "seconds": 0.0}
+        lambda: {"jobs": 0, "seconds": 0.0, "auto_jobs": 0, "auto_seconds": 0.0}
     )
     for key in storage.list_keys(f"{PREFIX}/{month}/"):
         try:
@@ -118,10 +125,21 @@ def monthly_report(month: str) -> dict[str, Any]:
             logger.warning("usage meter: unreadable record skipped")
             continue
         row = totals[(entry.get("user_id"), entry.get("kind", "?"))]
+        seconds = float(entry.get("seconds") or 0.0)
         row["jobs"] += 1
-        row["seconds"] += float(entry.get("seconds") or 0.0)
+        row["seconds"] += seconds
+        if entry.get("auto"):
+            row["auto_jobs"] += 1
+            row["auto_seconds"] += seconds
     rows = [
-        {"user_id": user, "kind": kind, "jobs": v["jobs"], "seconds": round(v["seconds"], 2)}
+        {
+            "user_id": user,
+            "kind": kind,
+            "jobs": v["jobs"],
+            "seconds": round(v["seconds"], 2),
+            "auto_jobs": v["auto_jobs"],
+            "auto_seconds": round(v["auto_seconds"], 2),
+        }
         for (user, kind), v in sorted(totals.items(), key=lambda item: (str(item[0][0]), item[0][1]))
     ]
     return {

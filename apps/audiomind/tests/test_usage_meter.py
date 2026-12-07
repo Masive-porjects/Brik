@@ -109,7 +109,9 @@ def test_the_report_adds_up_per_user_and_type(bucket: dict[str, bytes], monkeypa
 
     assert report["month"] == month
     rows = {(r["user_id"], r["kind"]): r for r in report["rows"]}
-    assert rows[("u1", "master")] == {"user_id": "u1", "kind": "master", "jobs": 2, "seconds": 15.5}
+    assert rows[("u1", "master")] == {
+        "user_id": "u1", "kind": "master", "jobs": 2, "seconds": 15.5, "auto_jobs": 0, "auto_seconds": 0.0
+    }
     assert rows[("u1", "stems")]["seconds"] == 40.0
     assert rows[("u2", "mix")]["jobs"] == 1
     assert report["total_seconds"] == 75.5
@@ -187,3 +189,25 @@ def test_an_album_track_records_its_owner(bucket: dict[str, bytes], monkeypatch:
 
     entry = json.loads(next(iter(bucket.values())))
     assert (entry["kind"], entry["user_id"], entry["project_id"]) == ("album", "u9", "p9")
+
+
+def test_automatic_prerenders_are_reported_apart(bucket: dict[str, bytes], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review N3: the presets rendered on upload are masters nobody asked for."""
+    _clock(monkeypatch, 0.0, 10.0, 0.0, 4.0)
+    with usage_meter.metered("master", user_id="u1"):
+        pass
+    with usage_meter.metered("master", user_id="u1", auto=True):
+        pass
+    month = next(iter(bucket)).split("/")[1]
+
+    [row] = usage_meter.monthly_report(month)["rows"]
+
+    assert row == {"user_id": "u1", "kind": "master", "jobs": 2, "seconds": 14.0, "auto_jobs": 1, "auto_seconds": 4.0}
+
+
+def test_the_upload_prerender_is_metered_as_automatic() -> None:
+    tree = ast.parse((SRC / "api/mastering.py").read_text(encoding="utf-8"))
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_prerender_single_preset")
+    calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, "attr", "") == "metered"]
+
+    assert any(any(k.arg == "auto" and getattr(k.value, "value", None) is True for k in c.keywords) for c in calls)

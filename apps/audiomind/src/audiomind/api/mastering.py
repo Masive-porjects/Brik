@@ -191,6 +191,7 @@ def _prerender_single_preset(
             "master",
             user_id=getattr(owner, "owner_id", None),
             project_id=getattr(owner, "project_id", None),
+            auto=True,  # rendered on upload, before anyone asked
         ):
             result = process_audio(
                 input_path=input_path,

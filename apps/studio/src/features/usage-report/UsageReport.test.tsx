@@ -15,9 +15,9 @@ import UsageReport from "./UsageReport";
 const REPORT = {
   month: "2026-12",
   rows: [
-    { user_id: "u1", kind: "master", jobs: 2, seconds: 15.5 },
-    { user_id: "u1", kind: "stems", jobs: 1, seconds: 40 },
-    { user_id: "u2", kind: "mix", jobs: 1, seconds: 20 },
+    { user_id: "u1", kind: "master", jobs: 2, seconds: 15.5, auto_jobs: 1, auto_seconds: 4.5 },
+    { user_id: "u1", kind: "stems", jobs: 1, seconds: 40, auto_jobs: 0, auto_seconds: 0 },
+    { user_id: "u2", kind: "mix", jobs: 1, seconds: 20, auto_jobs: 0, auto_seconds: 0 },
   ],
   total_seconds: 75.5,
 };
@@ -37,6 +37,8 @@ describe("UsageReport", () => {
     expect(rows[0].textContent).toContain("u1");
     expect(rows[0].textContent).toContain("usageReport.kinds.master");
     expect(rows[0].textContent).toContain("15.5");
+    // Of which automatic (presets rendered on upload).
+    expect(rows[0].querySelector("[data-testid='usage-auto']")?.textContent).toContain("4.5");
     expect(screen.getByTestId("usage-total").textContent).toContain("75.5");
     expect(fetchUsage).toHaveBeenCalledWith("2026-12");
   });

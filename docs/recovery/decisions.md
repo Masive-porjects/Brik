@@ -110,12 +110,22 @@ entrenar ninguna IA." (`privacy.noTraining`, componente `PrivacyPromise`).
 
 **Gemini, si se activa, solo recibe métricas.** El LLM (`apps/agent`, `audiomind.processing.gemini_transport`) recibe
 cifras medidas por el DSP (LUFS, picos, bandas, reportes de QC y balance de las herramientas del bucle agéntico) y el
-texto que el usuario escribe en el chat. Nunca recibe audio: ningún transporte sube archivos ni partes binarias
-(verificado el 2026-12-06: no hay `files.upload`, `inline_data` ni `Part.from_bytes` en el código). Mezcla, master,
-Demucs y la propuesta de Brik IA son deterministas y no lo usan.
+texto que el usuario escribe en el chat. Ni el chat ni el bucle agéntico mandan audio: esos transportes no suben
+archivos ni partes binarias (verificado el 2026-12-06 en `apps/agent` y `apps/audiomind`). Mezcla, master, Demucs y la
+propuesta de Brik IA son deterministas y no lo usan.
+
+**Excepción, corregida en la revisión independiente del 5C (2026-12-06): el dictado por voz.** `/voz/escuchar`
+(`apps/studio/src/app/voz/escuchar/route.ts`) manda el clip del micrófono del usuario (su voz hablando, no su música)
+a ElevenLabs Scribe para transcribirlo y, si Scribe falla, a Gemini como `inline_data`. La primera versión de esta
+decisión decía que Gemini nunca recibe audio; era falso para este camino. Que esos proveedores no entrenen con el clip
+depende de sus términos y del plan contratado (la API de Gemini en plan gratuito puede usar los datos para mejorar sus
+productos), y eso no está verificado aquí. **Decisión pendiente del owner:** quitar el respaldo de Gemini en el dictado,
+o confirmar planes y términos sin entrenamiento en ambos proveedores. La frase de la landing habla de la música, que no
+pasa por ninguno de los dos.
 
 **Por qué:** la música es del artista. La promesa tiene que ser verdad en el código, no solo en el texto: cualquier
 cambio que envíe audio a un proveedor externo o lo guarde para entrenar contradice esta decisión y necesita una nueva.
+
 ## D11 — Medición de segundos de contenedor por trabajo DSP (Bloque 5C E, 2026-12-06)
 
 **Decisión:** cada trabajo DSP (master, stems, mezcla, álbum) deja un registro JSON pequeño en el bucket de su
@@ -123,6 +133,8 @@ entorno, en `usage/<AAAA-MM>/`: tipo, usuario, proyecto, segundos de reloj desde
 terminó bien. El reporte de administración (`GET /api/admin/usage?month=AAAA-MM`, página `/admin/usage`) los suma por
 usuario y tipo. Un acierto de caché de stems y un render descartado antes de empezar no se registran. El agente
 (separa, mezcla y masteriza en un solo trabajo) se registra como mezcla; el master sin sesión, sin usuario.
+Los presets que se renderizan solos al subir un archivo cuentan como master con `auto: true`, y el reporte los suma
+aparte (nadie los pidió, así que no deberían pesar igual al definir planes).
 
 **Por qué en el bucket y no en una tabla:** develop y producción comparten la base de Supabase (D5), así que una
 migración tocaría producción; el bucket es por entorno (D9). El registro no lleva audio ni nombres de archivo, solo

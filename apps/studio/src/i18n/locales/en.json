@@ -1244,6 +1244,8 @@
     "kind": "Type",
     "jobs": "Jobs",
     "seconds": "Seconds",
+    "auto": "Automatic",
+    "autoValue": "{jobs} · {seconds} s",
     "total": "Month total",
     "noUser": "(no user)",
     "empty": "No jobs recorded this month.",

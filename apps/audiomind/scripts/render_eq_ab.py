@@ -114,6 +114,9 @@ def main() -> None:
     parser.add_argument("--upload", metavar="BATCH")
     parser.add_argument("songs", nargs="*", type=Path)
     args = parser.parse_args()
+    if args.key is not None and args.key.resolve().is_relative_to(args.out.resolve()):
+        # Everything under --out/pairs is uploaded: the key must live apart.
+        parser.error("--key must be outside --out, so it can never be uploaded")
     if args.songs:
         if args.key is None:
             parser.error("--key is required when rendering")

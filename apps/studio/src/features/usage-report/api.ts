@@ -12,6 +12,9 @@ export interface UsageRow {
   kind: UsageKind;
   jobs: number;
   seconds: number;
+  /** Of those, the work nobody asked for (presets rendered on upload). */
+  auto_jobs: number;
+  auto_seconds: number;
 }
 
 export interface UsageReportData {
