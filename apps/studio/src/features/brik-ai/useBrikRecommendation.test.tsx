@@ -10,6 +10,8 @@ const api = vi.hoisted(() => ({
   latestBrikRecommendation: vi.fn(),
   createBrikRecommendation: vi.fn(),
   decideBrikRecommendation: vi.fn(),
+  checkpointBrikRecommendation: vi.fn(),
+  undoBrikRecommendation: vi.fn(),
 }));
 vi.mock("./api", () => api);
 
@@ -61,6 +63,66 @@ describe("useBrikRecommendation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     echoDecisions();
+    api.checkpointBrikRecommendation.mockResolvedValue(undefined);
+  });
+
+  describe("Bloque 5C C2: Deshacer", () => {
+    it("approve keeps a checkpoint before anything runs", async () => {
+      const order: string[] = [];
+      api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+      api.checkpointBrikRecommendation.mockImplementation(async () => void order.push("checkpoint"));
+      const runBrikMaster = vi.fn().mockImplementation(async () => {
+        order.push("master");
+        return { master_result: { integrated_lufs: -12.2, true_peak_db: -1.1 } };
+      });
+      const { result } = renderHook(() => useBrikRecommendation(deps({ runBrikMaster })));
+      await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+      await act(() => result.current.approve());
+
+      expect(api.checkpointBrikRecommendation).toHaveBeenCalledWith("p-1", "rec-1");
+      expect(order).toEqual(["checkpoint", "master"]);
+    });
+
+    it("without a checkpoint nothing runs: there would be no way back", async () => {
+      api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+      api.checkpointBrikRecommendation.mockRejectedValue(new Error("no session"));
+      const d = deps();
+      const { result } = renderHook(() => useBrikRecommendation(d));
+      await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+      await act(() => result.current.approve());
+
+      expect(d.runBrikMaster).not.toHaveBeenCalled();
+      expect(result.current.phase).toBe("error");
+    });
+
+    it("undo restores the previous version in the studio and marks the proposal", async () => {
+      const done = brikRecord({
+        decision: "approved",
+        result: { preset_id: "cinematico", source: "original", integrated_lufs: -12, true_peak_db: -1, completed_at: "x" },
+      });
+      api.latestBrikRecommendation.mockResolvedValue(done);
+      api.undoBrikRecommendation.mockResolvedValue({
+        record: { ...done, undone_at: "2026-12-06T13:00:00Z" },
+        state: {
+          project_id: "p-1", asset_id: "a", status: "completed", progress: 0, error: null,
+          original_filename: "x.wav", has_original: true, has_master: true, has_mix: false,
+          analysis: null, parameters: { compression_ratio: 2.5 }, master_result: { integrated_lufs: -15 },
+          validation: null, mastering_report: null, mix_analysis: null, mix_status: "none", preset_masters: {},
+        },
+      });
+      const onRestored = vi.fn();
+      const { result } = renderHook(() => useBrikRecommendation(deps({ onRestored })));
+      await waitFor(() => expect(result.current.phase).toBe("done"));
+
+      await act(() => result.current.undo());
+
+      expect(api.undoBrikRecommendation).toHaveBeenCalledWith("p-1", "rec-1");
+      expect(result.current.record?.undone_at).toBe("2026-12-06T13:00:00Z");
+      expect(onRestored).toHaveBeenCalledOnce();
+      expect(onRestored.mock.calls[0][0].master_result).toEqual({ integrated_lufs: -15 });
+    });
   });
 
   it("reopens the latest proposal without asking for a new one", async () => {

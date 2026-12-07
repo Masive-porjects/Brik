@@ -119,6 +119,8 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/brik/recommendation": "tests/test_brik_ai_api.py",
     "GET /api/projects/{project_id}/brik/recommendation": "tests/test_brik_ai_api.py",
     "PATCH /api/projects/{project_id}/brik/recommendation/{record_id}": "tests/test_brik_ai_api.py",
+    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/checkpoint": "tests/test_brik_undo.py",
+    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/undo": "tests/test_brik_undo.py",
     "POST /api/projects/{project_id}/album/negotiate": "tests/test_project_album.py",
     "POST /api/projects/{project_id}/album/process": "tests/test_project_album.py",
     "GET /api/projects/{project_id}/album/download/{asset_id}/{fmt}": "tests/test_project_album.py",

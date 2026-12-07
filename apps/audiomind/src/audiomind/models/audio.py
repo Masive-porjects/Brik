@@ -1065,6 +1065,11 @@ class SessionData(BaseModel):
     # the owner's scope, signed on demand. Sessions persisted before keep {}.
     stem_r2_keys: dict[str, str] = Field(default_factory=dict)
 
+    # "Deshacer" for an approved Brik plan (Bloque 5C C2), by proposal id: the
+    # mix and master pointers before the plan ran (``services.brik_undo``).
+    # Server side only: it holds keys and paths. Older sessions load with {}.
+    brik_checkpoints: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
     # ── Chat Transcript (T4) ──────────────────────────────────────────────
     # Historial de conversación con Brik. Máximo 20 turnos (FIFO) para
     # controlar tokens. Persistido via session_store write-behind.

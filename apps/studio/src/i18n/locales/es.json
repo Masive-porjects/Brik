@@ -1143,6 +1143,8 @@
     "sheetExpand": "Expandir la propuesta",
     "sheetCollapse": "Reducir la propuesta",
     "genreAuto": "Automático: {genre}",
+    "undo": "Deshacer",
+    "undone": "Deshecho: el proyecto volvió a la versión anterior a este plan.",
     "heard": {
       "title": "Lo que escuché",
       "hint": "Confirma lo que escuché o corrígelo; con eso calculo la propuesta.",

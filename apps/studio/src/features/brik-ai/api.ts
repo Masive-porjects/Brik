@@ -8,6 +8,7 @@
 
 import { apiRequest } from "@/adapters/api/client";
 import { API_BASE } from "@/adapters/api/config";
+import type { ProjectDspState } from "@/adapters/api/projects";
 
 export type BrikPresetId =
   | "universal"
@@ -146,6 +147,8 @@ export interface BrikRecommendationRecord {
   result: BrikRecommendationResult | null;
   /** The user confirmed or corrected "Lo que escuché" (Bloque 5C, C1). */
   heard_confirmed_at?: string | null;
+  /** "Deshacer" put the project back before this plan (Bloque 5C, C2). */
+  undone_at?: string | null;
 }
 
 /** Genres the card offers (the analyzer ids; Bloque 5B, IA3). */
@@ -211,6 +214,21 @@ export async function latestBrikRecommendation(
   const res = await apiRequest(brikUrl(projectId), { signal });
   const body = (await res.json()) as { record: BrikRecommendationRecord | null };
   return body.record ?? null;
+}
+
+/** Keep the project's mix and master before the approved plan runs, so
+ *  "Deshacer" can put them back (Bloque 5C, C2). */
+export async function checkpointBrikRecommendation(projectId: string, recordId: string): Promise<void> {
+  await apiRequest(brikUrl(projectId, `/${encodeURIComponent(recordId)}/checkpoint`), { method: "POST" });
+}
+
+/** "Deshacer": the project goes back to the version before the plan. */
+export async function undoBrikRecommendation(
+  projectId: string,
+  recordId: string,
+): Promise<{ record: BrikRecommendationRecord; state: ProjectDspState }> {
+  const res = await apiRequest(brikUrl(projectId, `/${encodeURIComponent(recordId)}/undo`), { method: "POST" });
+  return res.json();
 }
 
 /** Keep the user's decision and, once the DSP finished, its result. */

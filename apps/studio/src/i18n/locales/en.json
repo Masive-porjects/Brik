@@ -1143,6 +1143,8 @@
     "sheetExpand": "Expand the proposal",
     "sheetCollapse": "Shrink the proposal",
     "genreAuto": "Automatic: {genre}",
+    "undo": "Undo",
+    "undone": "Undone: the project is back to the version before this plan.",
     "heard": {
       "title": "What I heard",
       "hint": "Confirm what I heard or correct it; I'll build the proposal from that.",

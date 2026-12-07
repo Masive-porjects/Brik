@@ -38,6 +38,8 @@ export interface BrikRecommendationCardProps {
   onCorrect?: (body: BrikCreateBody) => void;
   /** "Es correcto" in "Lo que escuché" (5C C1). */
   onConfirmHeard?: () => void;
+  /** "Deshacer" (5C C2): back to the project's version before the plan. */
+  onUndo?: () => void;
   /** The user chose "Masterizar igual" for this run. */
   mixSkipped?: boolean;
   onClose: () => void;
@@ -99,6 +101,7 @@ export default function BrikRecommendationCard({
   onMasterAnyway,
   onCorrect,
   onConfirmHeard,
+  onUndo,
   mixSkipped = false,
 }: BrikRecommendationCardProps) {
   const { t } = useTranslation();
@@ -117,6 +120,44 @@ export default function BrikRecommendationCard({
   const canDecide =
     !heardPending &&
     (decision === "pending" || (phase === "error" && decision === "approved" && !record?.result));
+
+  const finished = Boolean(record?.result);
+  const mixPlan = Boolean(rec?.mix) && !mixSkipped;
+  // Visible steps while the approved plan runs and after it (5C C2): a
+  // master-only plan has one step, a mix-first plan three.
+  const stepNames: readonly (typeof PLAN)[number][] = mixPlan ? PLAN : ["master"];
+  const stepStates: StepState[] = mixPlan
+    ? planState(phase, Boolean(rec?.mix?.stems_ready), finished && record?.result?.source === "mix", false)
+    : [finished ? "done" : phase === "mastering" ? "active" : "pending"];
+  const steps = (
+    <ol className="space-y-1" aria-label={t("brik.planLabel")}>
+      {stepStates.map((state, i) => (
+        <li
+          key={stepNames[i]}
+          data-testid="brik-step"
+          data-step={stepNames[i]}
+          data-state={state}
+          className={`flex items-center gap-2 ${
+            state === "active" ? "text-[var(--text-primary)] font-semibold" : "text-[var(--text-secondary)]"
+          }`}
+        >
+          {state === "done" ? (
+            <CheckCircle2 size={13} className="shrink-0 text-[var(--accent-success)]" />
+          ) : state === "active" ? (
+            <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent-primary)]" />
+          ) : (
+            <Circle size={13} className="shrink-0 text-[var(--text-muted)]" />
+          )}
+          <span>
+            {mixPlan ? `${i + 1}. ` : ""}
+            {t(`brik.plan.${stepNames[i]}`)}
+            {state === "active" && stepNames[i] === "mix" ? ` · ${Math.round(progress)} %` : ""}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+  const undone = Boolean(record?.undone_at);
 
   const runningLabel =
     phase === "splitting"
@@ -217,38 +258,13 @@ export default function BrikRecommendationCard({
                   {t("brik.mixFirstTitle")}
                 </h3>
                 {rec.mix_reason && <p className="text-[var(--text-secondary)]">{rec.mix_reason}</p>}
-                <ol className="space-y-1" aria-label={t("brik.planLabel")}>
-                  {planState(
-                    phase,
-                    rec.mix.stems_ready,
-                    Boolean(record?.result) && record?.result?.source === "mix",
-                    mixSkipped,
-                  ).map(
-                    (state, i) => (
-                      <li
-                        key={PLAN[i]}
-                        data-testid="brik-step"
-                        data-step={PLAN[i]}
-                        data-state={state}
-                        className={`flex items-center gap-2 ${
-                          state === "active" ? "text-[var(--text-primary)] font-semibold" : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {state === "done" ? (
-                          <CheckCircle2 size={13} className="shrink-0 text-[var(--accent-success)]" />
-                        ) : state === "active" ? (
-                          <Loader2 size={13} className="shrink-0 animate-spin text-[var(--accent-primary)]" />
-                        ) : (
-                          <Circle size={13} className="shrink-0 text-[var(--text-muted)]" />
-                        )}
-                        <span>
-                          {i + 1}. {t(`brik.plan.${PLAN[i]}`)}
-                          {state === "active" && PLAN[i] === "mix" ? ` · ${Math.round(progress)} %` : ""}
-                        </span>
-                      </li>
-                    ),
-                  )}
-                </ol>
+                {steps}
+              </section>
+            )}
+
+            {!rec.mix && (running || finished) && (
+              <section aria-label={t("brik.planLabel")} className="rounded-xl border border-[var(--border-subtle)] px-3 py-2">
+                {steps}
               </section>
             )}
 
@@ -336,6 +352,16 @@ export default function BrikRecommendationCard({
               </div>
             )}
 
+            {undone && (
+              <p
+                className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-[var(--text-secondary)]"
+                data-testid="brik-undone"
+              >
+                <RotateCcw size={14} className="mt-0.5 shrink-0" />
+                <span>{t("brik.undone")}</span>
+              </p>
+            )}
+
             {decision !== "pending" && !running && (
               <p className="text-[11px] font-semibold text-[var(--text-secondary)]" data-testid="brik-decision">
                 {t(`brik.decision.${decision}`)}
@@ -404,7 +430,18 @@ export default function BrikRecommendationCard({
           </div>
         )}
 
-        {record?.result && !running && (
+        {record?.result && !running && !undone && onUndo && (
+          <button
+            type="button"
+            onClick={onUndo}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+          >
+            <RotateCcw size={14} />
+            {t("brik.undo")}
+          </button>
+        )}
+
+        {record?.result && !running && !undone && (
           <button
             type="button"
             onClick={onCompare}

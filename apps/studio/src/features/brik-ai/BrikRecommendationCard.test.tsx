@@ -29,6 +29,7 @@ function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = 
     onMasterAnyway: vi.fn(),
     onCorrect: vi.fn(),
     onConfirmHeard: vi.fn(),
+    onUndo: vi.fn(),
   };
   render(
     <BrikRecommendationCard record={record} phase={phase} progress={40} error={error} {...handlers} />,
@@ -197,6 +198,72 @@ describe("BrikRecommendationCard", () => {
       renderCard(brikRecord(), "loading");
 
       expect(screen.queryByText("brik.heard.fix")).toBeNull();
+    });
+  });
+
+  describe("Bloque 5C C2: pasos visibles y Deshacer", () => {
+    const RESULT = {
+      preset_id: "cinematico" as const,
+      source: "original" as const,
+      integrated_lufs: -12,
+      true_peak_db: -1,
+      completed_at: "2026-12-06T12:00:00Z",
+    };
+
+    it("a master-only plan shows its step while it runs", () => {
+      renderCard(brikRecord({ decision: "approved" }), "mastering");
+
+      const steps = screen.getAllByTestId("brik-step");
+      expect(steps.map((s) => s.getAttribute("data-step"))).toEqual(["master"]);
+      expect(steps[0].getAttribute("data-state")).toBe("active");
+    });
+
+    it("the steps stay, done, after the plan finished", () => {
+      renderCard(brikRecord({ decision: "approved", result: RESULT }), "done");
+
+      expect(screen.getAllByTestId("brik-step").every((s) => s.getAttribute("data-state") === "done")).toBe(true);
+    });
+
+    it("Deshacer is offered once the plan finished", () => {
+      const h = renderCard(brikRecord({ decision: "approved", result: RESULT }), "done");
+
+      fireEvent.click(screen.getByText("brik.undo"));
+
+      expect(h.onUndo).toHaveBeenCalledOnce();
+    });
+
+    it("an undone plan says so and offers nothing to undo", () => {
+      renderCard(brikRecord({ decision: "approved", result: RESULT, undone_at: "2026-12-06T13:00:00Z" }), "done");
+
+      expect(screen.getByTestId("brik-undone")).toBeTruthy();
+      expect(screen.queryByText("brik.undo")).toBeNull();
+      expect(screen.queryByText("brik.compare")).toBeNull();
+    });
+
+    it("Masterizar igual shows its one step once, not twice", () => {
+      const props = { record: brikRecord({ decision: "approved", recommendation: brikRecommendation(MIX_ROUTE) }) };
+      render(
+        <BrikRecommendationCard
+          {...props}
+          phase="mastering"
+          progress={0}
+          error={null}
+          mixSkipped
+          onApprove={vi.fn()}
+          onAdjust={vi.fn()}
+          onDiscard={vi.fn()}
+          onRefresh={vi.fn()}
+          onCompare={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+
+      expect(screen.getAllByTestId("brik-step").map((s) => s.getAttribute("data-step"))).toEqual(["master"]);
+    });
+
+    it("nothing to undo while it runs or before it ran", () => {
+      renderCard(brikRecord({ decision: "approved" }), "mastering");
+      expect(screen.queryByText("brik.undo")).toBeNull();
     });
   });
 

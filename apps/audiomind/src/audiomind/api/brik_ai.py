@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from audiomind.api.auth import UserContext, get_user_context
-from audiomind.api.project_dsp import _dsp_session
+from audiomind.api.project_dsp import ProjectDspState, _dsp_session, project_dsp_state
 from audiomind.api.projects import (
     _client_for,
     _get_owned_project,
@@ -39,7 +39,7 @@ from audiomind.models.brik import (
     RecommendationResult,
 )
 from audiomind.models.project_document import BRIK_RECOMMENDATIONS_KEPT, ProjectDocument
-from audiomind.services import brik_recommendation
+from audiomind.services import brik_recommendation, brik_undo
 
 router = APIRouter(tags=["brik-ai"])
 
@@ -231,3 +231,74 @@ async def decide_recommendation(
 
     mutate_document(client, project_id, ctx.user_id, decide)
     return updated[0]
+
+
+def _record(document: ProjectDocument, record_id: str) -> tuple[int, BrikRecommendationRecord]:
+    for index, record in enumerate(document.brik_recommendations):
+        if record.id == record_id:
+            return index, record
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+
+
+@router.post(
+    "/projects/{project_id}/brik/recommendation/{record_id}/checkpoint",
+    dependencies=[Depends(_require_feature)],
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def checkpoint_recommendation(
+    project_id: str,
+    record_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    session: Annotated[SessionData, Depends(_dsp_session)],
+) -> None:
+    """Keep the project's mix and master as they are, before the approved plan
+    runs, so "Deshacer" can put them back (Bloque 5C, C2)."""
+    _, record = _record(read_document(_client_for(ctx), project_id, ctx.user_id), record_id)
+    if record.result is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Ese plan ya terminó.")
+    await asyncio.to_thread(brik_undo.take_checkpoint, session, record_id)
+
+
+class UndoOut(BaseModel):
+    record: BrikRecommendationRecord
+    state: ProjectDspState
+
+
+NOTHING_TO_UNDO = "No hay nada que deshacer para esta propuesta."
+
+
+@router.post(
+    "/projects/{project_id}/brik/recommendation/{record_id}/undo",
+    dependencies=[Depends(_require_feature)],
+    response_model=UndoOut,
+)
+async def undo_recommendation(
+    project_id: str,
+    record_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    session: Annotated[SessionData, Depends(_dsp_session)],
+) -> UndoOut:
+    """"Deshacer": the project goes back to the version before this plan ran.
+
+    Only once, only after the plan finished, and only when its checkpoint was
+    taken. The proposal is marked undone; its result stays as history.
+    """
+    client = _client_for(ctx)
+    _, record = _record(read_document(client, project_id, ctx.user_id), record_id)
+    if record.result is None or record.undone_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOTHING_TO_UNDO)
+    try:
+        await asyncio.to_thread(brik_undo.restore_checkpoint, session, record_id)
+    except brik_undo.NoCheckpointError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOTHING_TO_UNDO) from exc
+    updated: list[BrikRecommendationRecord] = []
+
+    def mark(document: ProjectDocument) -> ProjectDocument:
+        index, current = _record(document, record_id)
+        changed = current.model_copy(update={"undone_at": _now()})
+        document.brik_recommendations[index] = changed
+        updated[:] = [changed]
+        return document
+
+    mutate_document(client, project_id, ctx.user_id, mark)
+    return UndoOut(record=updated[0], state=project_dsp_state(session))

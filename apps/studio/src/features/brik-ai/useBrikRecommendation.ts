@@ -12,9 +12,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MasteringParameters, SessionData } from "@/adapters/api/client";
-import type { StudioBackend } from "@/features/mastering/studioBackend";
+import { projectStateToSession, type StudioBackend } from "@/features/mastering/studioBackend";
 import {
+  checkpointBrikRecommendation,
   createBrikRecommendation,
+  undoBrikRecommendation,
   decideBrikRecommendation,
   latestBrikRecommendation,
   type BrikRecommendationRecord,
@@ -52,6 +54,8 @@ export interface BrikRecommendationDeps {
   onMixSettled: () => Promise<void> | void;
   /** Load the proposal into the controls without running anything. */
   onAdjust: (params: MasteringParameters, presetId: string) => void;
+  /** "Deshacer" (5C C2): the studio shows the version the backend restored. */
+  onRestored?: (session: SessionData) => void;
   /** The studio's current master: after Adjust, the next one the user
    *  renders is kept as the proposal's result. */
   currentMaster?: {
@@ -220,6 +224,10 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     if (!rec) return;
     setError(null);
     try {
+      // "Deshacer" needs the version before the plan (5C C2): without the
+      // checkpoint nothing runs, so there is always a way back.
+      const pid = depsRef.current.projectId;
+      if (pid && record) await checkpointBrikRecommendation(pid, record.id);
       await decide({ decision: "approved" });
       const mixed = !options.masterOnly && rec.route === "mix_then_master" && rec.mix !== null;
       setMixSkipped(Boolean(options.masterOnly));
@@ -305,6 +313,20 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [record, current, currentKey, decide]);
 
+  /** "Deshacer" (5C C2): back to the project's version before the plan. */
+  const undo = useCallback(async () => {
+    const { projectId: pid, onRestored } = depsRef.current;
+    if (!pid || !record) return;
+    setError(null);
+    try {
+      const { record: saved, state } = await undoBrikRecommendation(pid, record.id);
+      setRecord(saved);
+      onRestored?.(projectStateToSession(state));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [record]);
+
   /** "Es correcto" in "Lo que escuché" (5C C1): kept on the proposal. */
   const confirmHeard = useCallback(async () => {
     try {
@@ -314,5 +336,5 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }
   }, [decide]);
 
-  return { record, phase, progress, error, mixSkipped, approve, adjust, discard, refresh, confirmHeard };
+  return { record, phase, progress, error, mixSkipped, approve, adjust, discard, refresh, confirmHeard, undo };
 }

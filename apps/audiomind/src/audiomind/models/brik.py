@@ -216,3 +216,5 @@ class BrikRecommendationRecord(_Strict):
     result: RecommendationResult | None = None
     #: The user confirmed (or corrected) "Lo que escuché" (Bloque 5C, C1).
     heard_confirmed_at: datetime | None = None
+    #: "Deshacer" put the project back as it was before this plan (5C, C2).
+    undone_at: datetime | None = None

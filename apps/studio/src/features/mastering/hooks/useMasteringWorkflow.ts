@@ -710,6 +710,33 @@ export function useMasteringWorkflow(
     setActivePresetId(null);
   }, [studio, t]);
 
+  /* ── Restore a previous version ("Deshacer", Bloque 5C C2) ──
+     The backend put the mix and master pointers back; the studio takes the
+     state it answered with, drops cached presets (they belonged to the
+     version being undone) and shows the restored knobs. */
+  const restoreSession = useCallback((restored: SessionData) => {
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: restored.status,
+            mix_status: restored.mix_status,
+            mix_path: restored.mix_path,
+            mix_analysis: restored.mix_analysis,
+            mastered_path: restored.mastered_path,
+            preset_masters: restored.preset_masters,
+            master_result: restored.master_result,
+            mastering_report: restored.mastering_report,
+            validation: restored.validation,
+            parameters: restored.parameters,
+          }
+        : prev,
+    );
+    presetCacheRef.current.clear();
+    if (restored.parameters) setParams(restored.parameters);
+    setError(null);
+  }, []);
+
   /* ── Reset Workflow / Back to Upload ───────────────── */
   const handleBackToUpload = useCallback(() => {
     abortRef.current?.abort();
@@ -989,6 +1016,7 @@ export function useMasteringWorkflow(
     handlePresetSelect,
     runBrikMaster,
     handleReset,
+    restoreSession,
     handleBackToUpload,
     handleStemSplit,
     isDownloading,

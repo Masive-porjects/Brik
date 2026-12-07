@@ -120,6 +120,7 @@ function MezclasContent() {
       source: workflow.hasMix ? "mix" : "original",
       processing: workflow.processing,
     },
+    onRestored: workflow.restoreSession,
     onAdjust: (params, presetId) => {
       workflow.setParams(params);
       workflow.setActivePresetId(presetId);
@@ -800,6 +801,7 @@ function MezclasContent() {
                 onMasterAnyway={() => void brik.approve({ masterOnly: true })}
                 onCorrect={(body) => void brik.refresh(body)}
                 onConfirmHeard={() => void brik.confirmHeard()}
+                onUndo={() => void brik.undo()}
                 mixSkipped={brik.mixSkipped}
                 onCompare={() => setCompareSignal((n) => n + 1)}
                 onClose={() => setBrikOpen(false)}
