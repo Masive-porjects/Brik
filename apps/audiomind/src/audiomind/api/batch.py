@@ -67,7 +67,13 @@ from audiomind.processing.album import (
     DEFAULT_ALBUM_TARGET_LUFS_DB,
     negotiate_targets,
 )
-from audiomind.services import object_keys, r2_ledger, session_fencing, storage
+from audiomind.services import (
+    object_keys,
+    r2_ledger,
+    session_fencing,
+    storage,
+    usage_meter,
+)
 from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
 from audiomind.session_store import save_sessions
@@ -329,12 +335,15 @@ def _run_track_processing(
     request parameters pass through unchanged, so the neutral contract and
     the DSP chain behave exactly as in ``POST /api/session/{id}/process``.
     """
-    return process_audio(
-        input_path=session.original_path,
-        output_path=output_path,
-        params=params,
-        analysis_result=session.analysis,
-    )
+    with usage_meter.metered(
+        "album", user_id=session.owner_id, project_id=session.project_id
+    ):
+        return process_audio(
+            input_path=session.original_path,
+            output_path=output_path,
+            params=params,
+            analysis_result=session.analysis,
+        )
 
 
 def _publish_album_track(

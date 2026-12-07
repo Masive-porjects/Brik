@@ -50,6 +50,7 @@ from audiomind.services import (
     r2_ledger,
     session_fencing,
     storage,
+    usage_meter,
 )
 from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
@@ -185,14 +186,20 @@ def _prerender_single_preset(
         def update_progress(pct: float) -> None:
             entry["progress"] = max(0.0, min(1.0, pct))
 
-        result = process_audio(
-            input_path=input_path,
-            output_path=target.temp,
-            params=params,
-            analysis_result=analysis,
-            intensity_multiplier=_BASE_INTENSITY_MULTIPLIER,
-            progress_cb=update_progress,
-        )
+        owner = sessions.get(session_id)
+        with usage_meter.metered(
+            "master",
+            user_id=getattr(owner, "owner_id", None),
+            project_id=getattr(owner, "project_id", None),
+        ):
+            result = process_audio(
+                input_path=input_path,
+                output_path=target.temp,
+                params=params,
+                analysis_result=analysis,
+                intensity_multiplier=_BASE_INTENSITY_MULTIPLIER,
+                progress_cb=update_progress,
+            )
         published = target.published_path(result.get("output_path"))
         # A prune deletes the session's files after it forgets the fence, so
         # a file promoted here is either deleted by it or never promoted.
@@ -1159,7 +1166,9 @@ async def _process_preset_on_demand(
     )
 
     def _job() -> _PresetRender:
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "master", user_id=session.owner_id, project_id=session.project_id
+        ):
             return _run_preset_job(
                 session=session,
                 session_id=session_id,
@@ -1788,8 +1797,11 @@ async def process_session(
         published meanwhile) wrote only its own temp file, which is renamed
         over the master in the fenced publication or removed (Bloque 3A S3).
         """
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "master", user_id=session.owner_id, project_id=session.project_id
+        ) as meter:
             if not session_fencing.may_publish_active(token, session):
+                meter.skip()  # superseded: nothing rendered
                 return False
             render = RenderTarget.for_final(output_path)
             try:
@@ -2081,12 +2093,15 @@ async def render_reference(
 
     def _run_reference() -> None:
         """CPU-bound work executed in a thread so the event loop stays free."""
-        process_audio(
-            input_path=session.original_path,
-            output_path=output_path,
-            params=_build_reference_params(preset_entry),
-            analysis_result=session.analysis,
-        )
+        with usage_meter.metered(
+            "master", user_id=session.owner_id, project_id=session.project_id
+        ):
+            process_audio(
+                input_path=session.original_path,
+                output_path=output_path,
+                params=_build_reference_params(preset_entry),
+                analysis_result=session.analysis,
+            )
 
     try:
         await asyncio.get_running_loop().run_in_executor(_dsp_executor, _run_reference)
@@ -2670,7 +2685,8 @@ async def master_stateless(
 
     def _run_pipeline() -> dict[str, Any]:
         """Analyze + process on the DSP executor; the event loop stays free."""
-        with demo_guard.gate():
+        # Stateless: no session, so no owner to record.
+        with demo_guard.gate(), usage_meter.metered("master", user_id=None):
             analysis = analyze_audio(input_path)
             if demo_guard.duration_over_limit(
                 getattr(analysis, "duration_seconds", None)

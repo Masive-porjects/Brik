@@ -55,6 +55,7 @@ from audiomind.services import (
     r2_ledger,
     session_fencing,
     storage,
+    usage_meter,
 )
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 from audiomind.services.narrative import build_narrative
@@ -562,19 +563,25 @@ def _execute(
         # step 2 remains dormant until a real signal exists. Reported, not hidden.
         reference_is_mastered = False
 
-        captured["state"] = agentic_loop.run(
-            session_id=session_id,
-            input_path=input_path,
-            transport=transport,
-            prompt=prompt,
-            decision=decision,
-            verdict=verdict,
-            reference_comparison=reference,
-            reference_is_mastered=reference_is_mastered,
-            initial_intent=initial_intent,
-            on_stems_completed=on_stems_completed,
-            publish_gate=_publish_gate(session_id, token),
-        )
+        # The agent splits, mixes and masters: one job, recorded as a mix.
+        with usage_meter.metered(
+            "mix",
+            user_id=getattr(session, "owner_id", None),
+            project_id=getattr(session, "project_id", None),
+        ):
+            captured["state"] = agentic_loop.run(
+                session_id=session_id,
+                input_path=input_path,
+                transport=transport,
+                prompt=prompt,
+                decision=decision,
+                verdict=verdict,
+                reference_comparison=reference,
+                reference_is_mastered=reference_is_mastered,
+                initial_intent=initial_intent,
+                on_stems_completed=on_stems_completed,
+                publish_gate=_publish_gate(session_id, token),
+            )
 
     future = demo_guard.get_or_create_flight(session_id, f"job:{job_id}", _work)
     future.result()  # re-raises whatever the loop raised (e.g. no transport)

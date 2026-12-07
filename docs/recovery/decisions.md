@@ -116,3 +116,14 @@ Demucs y la propuesta de Brik IA son deterministas y no lo usan.
 
 **Por qué:** la música es del artista. La promesa tiene que ser verdad en el código, no solo en el texto: cualquier
 cambio que envíe audio a un proveedor externo o lo guarde para entrenar contradice esta decisión y necesita una nueva.
+## D11 — Medición de segundos de contenedor por trabajo DSP (Bloque 5C E, 2026-12-06)
+
+**Decisión:** cada trabajo DSP (master, stems, mezcla, álbum) deja un registro JSON pequeño en el bucket de su
+entorno, en `usage/<AAAA-MM>/`: tipo, usuario, proyecto, segundos de reloj desde que obtuvo su turno de DSP, y si
+terminó bien. El reporte de administración (`GET /api/admin/usage?month=AAAA-MM`, página `/admin/usage`) los suma por
+usuario y tipo. Un acierto de caché de stems y un render descartado antes de empezar no se registran. El agente
+(separa, mezcla y masteriza en un solo trabajo) se registra como mezcla; el master sin sesión, sin usuario.
+
+**Por qué en el bucket y no en una tabla:** develop y producción comparten la base de Supabase (D5), así que una
+migración tocaría producción; el bucket es por entorno (D9). El registro no lleva audio ni nombres de archivo, solo
+identificadores y tiempos, y nunca puede hacer fallar ni demorar un trabajo. Solo medimos: no hay planes ni límites.

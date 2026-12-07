@@ -15,6 +15,7 @@ from audiomind.api.license import require_license
 from audiomind.api.session_access import OwnedSession
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.services import usage_meter
 
 router = APIRouter()
 
@@ -42,11 +43,16 @@ async def split_session(
         )
 
     try:
-        result = split_audio(
-            input_path=session.original_path,
-            output_dir=settings.output_dir / session_id / "stems",
-            model=model,
-        )
+        with usage_meter.metered(
+            "stems", user_id=session.owner_id, project_id=session.project_id
+        ) as meter:
+            result = split_audio(
+                input_path=session.original_path,
+                output_dir=settings.output_dir / session_id / "stems",
+                model=model,
+            )
+            if isinstance(result, dict) and result.get("cache_hit"):
+                meter.skip()  # nothing was separated
         return {
             "session_id": session_id,
             "status": "completed",

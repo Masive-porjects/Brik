@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from audiomind.analysis.key import KeyEstimate
 from audiomind.analysis.tonal_balance import (
     TONE_THRESHOLD_DB,
     ToneDeviation,
@@ -42,7 +43,6 @@ from audiomind.analysis.tonal_balance import (
     deviation_at,
     tonal_deviations,
 )
-from audiomind.analysis.key import KeyEstimate
 from audiomind.models.audio import AnalysisResult, AudioVerdict
 from audiomind.models.brik import (
     AdjustableParam,

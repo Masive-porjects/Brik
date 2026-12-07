@@ -1235,5 +1235,26 @@
     "signIn": "Sign in to see the comparison.",
     "notFound": "That comparison does not exist.",
     "error": "We could not load the comparison. Try again."
+  },
+  "usageReport": {
+    "title": "Container usage",
+    "intro": "Container seconds per user and job type. Measurement only: no plans or limits.",
+    "month": "Month",
+    "user": "User",
+    "kind": "Type",
+    "jobs": "Jobs",
+    "seconds": "Seconds",
+    "total": "Month total",
+    "noUser": "(no user)",
+    "empty": "No jobs recorded this month.",
+    "forbidden": "This page is for administrators only.",
+    "signIn": "Sign in to see the report.",
+    "error": "We could not load the report. Try again.",
+    "kinds": {
+      "master": "Master",
+      "stems": "Stems",
+      "mix": "Mix",
+      "album": "Album"
+    }
   }
 }

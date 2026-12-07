@@ -33,7 +33,7 @@ from audiomind.config import settings
 from audiomind.models.audio import MasteringParameters
 from audiomind.processing.engine import process_audio
 from audiomind.processing.mix_engine import build_mix
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, storage, usage_meter
 from audiomind.services.compile_project import MixPlan
 from audiomind.services.dsp_worker import PLATFORM_DELIVERY_TARGETS
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
@@ -228,7 +228,9 @@ def _execute_mix(job_id: str) -> dict[str, Any]:
         # dimension_profiles={} disables the dimension stage (neutral bypass);
         # None keeps the engine default. Same contract as services/mix_jobs.
         dimension_profiles = None if plan.get("dimension_enabled", True) else {}
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "mix", user_id=user_id, project_id=project_id
+        ):
             result = build_mix(
                 session_id=job_id,
                 input_path=str(source),
@@ -286,7 +288,9 @@ def _execute_master(job_id: str) -> dict[str, Any]:
         output = Path(tmp) / "master.wav"
 
         store.update(job_id, stage="master", progress=_RUNNING_PROGRESS)
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "master", user_id=user_id, project_id=project_id
+        ):
             engine_result = process_audio(
                 input_path=source,
                 output_path=output,

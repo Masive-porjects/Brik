@@ -38,7 +38,7 @@ from typing import Any
 
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
-from audiomind.services import demo_guard, object_keys, storage
+from audiomind.services import demo_guard, object_keys, storage, usage_meter
 from audiomind.services.job_store import JobStatus, get_job_store
 
 logger = logging.getLogger(__name__)
@@ -226,8 +226,12 @@ def _execute(job_id: str) -> dict[str, Any]:
         output_dir = Path(tmp) / "stems"
         # The gate is the DSP concurrency policy: Demucs reserves a lot of
         # memory and unbounded parallel runs are how the container OOMs.
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "stems", user_id=user_id, project_id=project_id
+        ) as meter:
             separated = split_audio(str(source), str(output_dir), model)
+            if isinstance(separated, dict) and separated.get("cache_hit"):
+                meter.skip()  # nothing was separated
 
         stems = _deliver_stems(
             separated=separated,

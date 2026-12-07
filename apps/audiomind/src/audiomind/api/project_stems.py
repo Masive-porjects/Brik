@@ -21,7 +21,7 @@ from audiomind.api.project_dsp import ProjectSession
 from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.processing.splitter import STEM_NAMES, split_audio
-from audiomind.services import object_keys, storage
+from audiomind.services import object_keys, storage, usage_meter
 from audiomind.session_store import save_sessions
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -60,12 +60,17 @@ async def split_project(
     if not session.original_path:
         raise HTTPException(status.HTTP_409_CONFLICT, "not_ready")
     try:
-        result = await run_in_threadpool(
-            split_audio,
-            input_path=session.original_path,
-            output_dir=settings.output_dir / session.session_id / "stems",
-            model=model,
-        )
+        with usage_meter.metered(
+            "stems", user_id=session.owner_id, project_id=project_id
+        ) as meter:
+            result = await run_in_threadpool(
+                split_audio,
+                input_path=session.original_path,
+                output_dir=settings.output_dir / session.session_id / "stems",
+                model=model,
+            )
+            if isinstance(result, dict) and result.get("cache_hit"):
+                meter.skip()  # nothing was separated
     except Exception as exc:
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, "La separación en stems falló."

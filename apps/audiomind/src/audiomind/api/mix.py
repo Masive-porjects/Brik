@@ -42,6 +42,7 @@ from audiomind.services import (
     r2_ledger,
     session_fencing,
     storage,
+    usage_meter,
 )
 from audiomind.services.render_paths import RenderTarget
 from audiomind.services.session_fencing import FenceToken
@@ -296,7 +297,9 @@ async def mix_session(
     render = RenderTarget.for_final(settings.output_dir / f"{session_id}_mix.wav")
 
     def _run_mix() -> dict[str, Any]:
-        with demo_guard.gate():
+        with demo_guard.gate(), usage_meter.metered(
+            "mix", user_id=session.owner_id, project_id=session.project_id
+        ):
             # v6 — spatial dimension optional: None = enabled (default,
             # DIMENSION_PROFILES), {} = disabled (routing identical to
             # Paso 03, no dimension_report).

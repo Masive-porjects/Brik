@@ -42,6 +42,7 @@ from audiomind.services import (
     r2_ledger,
     session_fencing,
     storage,
+    usage_meter,
 )
 from audiomind.services.job_store import JobRecord, JobStatus, get_job_store
 from audiomind.services.render_paths import RenderTarget
@@ -239,17 +240,25 @@ def _render_and_record(
         dimension_profiles: dict[str, dict[str, Any]] | None = (
             None if options.dimension_enabled else {}
         )
-        outcome["result"] = build_mix(
-            session_id,
-            _original_path(session_id),
-            dimension_profiles=dimension_profiles,
-            auto_balance=options.auto_balance,
-            stem_trims=options.stem_trims,
-            progress_cb=progress_cb,
-            character=options.character,
-            character_seed=options.character_seed,
-            output_path=render.temp,
-        )
+        from audiomind.api.upload import sessions
+        
+        owner = sessions.get(session_id)
+        with usage_meter.metered(
+            "mix",
+            user_id=getattr(owner, "owner_id", None),
+            project_id=getattr(owner, "project_id", None),
+        ):
+            outcome["result"] = build_mix(
+                session_id,
+                _original_path(session_id),
+                dimension_profiles=dimension_profiles,
+                auto_balance=options.auto_balance,
+                stem_trims=options.stem_trims,
+                progress_cb=progress_cb,
+                character=options.character,
+                character_seed=options.character_seed,
+                output_path=render.temp,
+            )
 
     future = demo_guard.get_or_create_flight(session_id, f"job:{job_id}", _work)
     future.result()  # re-raises whatever the DSP raised

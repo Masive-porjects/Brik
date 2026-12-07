@@ -1235,5 +1235,26 @@
     "signIn": "Inicia sesión para ver la comparación.",
     "notFound": "No existe esa comparación.",
     "error": "No pudimos cargar la comparación. Intenta de nuevo."
+  },
+  "usageReport": {
+    "title": "Uso del contenedor",
+    "intro": "Segundos de contenedor por usuario y tipo de trabajo. Solo medimos: no hay planes ni límites.",
+    "month": "Mes",
+    "user": "Usuario",
+    "kind": "Tipo",
+    "jobs": "Trabajos",
+    "seconds": "Segundos",
+    "total": "Total del mes",
+    "noUser": "(sin usuario)",
+    "empty": "No hay trabajos registrados este mes.",
+    "forbidden": "Esta página es solo para administradores.",
+    "signIn": "Inicia sesión para ver el reporte.",
+    "error": "No pudimos cargar el reporte. Intenta de nuevo.",
+    "kinds": {
+      "master": "Master",
+      "stems": "Stems",
+      "mix": "Mezcla",
+      "album": "Álbum"
+    }
   }
 }

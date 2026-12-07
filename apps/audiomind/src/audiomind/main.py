@@ -7,9 +7,10 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from audiomind.api.ab_review import router as ab_review_router
+from audiomind.api.admin_usage import router as admin_usage_router
 from audiomind.api.agent import router as agent_router
 from audiomind.api.batch import router as batch_router
-from audiomind.api.ab_review import router as ab_review_router
 from audiomind.api.brik_ai import router as brik_ai_router
 from audiomind.api.jobs import router as jobs_router
 from audiomind.api.license import router as license_router
@@ -105,6 +106,7 @@ app.include_router(project_stems_router, prefix="/api")
 app.include_router(agent_router, prefix="/api")
 app.include_router(brik_ai_router, prefix="/api")
 app.include_router(ab_review_router, prefix="/api")
+app.include_router(admin_usage_router, prefix="/api")
 
 
 @app.get("/health")
