@@ -2,8 +2,7 @@
 
 import { useState, useCallback, useRef, useEffect } from "react";
 import {
-  Mic2, Drum, Music, Waves,
-  Play, Pause, Download, Loader2,
+  Play, Pause, Download, Loader2, Waves,
   Volume2, VolumeX, Headphones, CheckCircle2,
 } from "lucide-react";
 import WaveSurfer from "wavesurfer.js";
@@ -14,21 +13,9 @@ import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 
 /* ── Types ───────────────────────────────────────────── */
 
-export type StemName = "vocals" | "drums" | "bass" | "other";
+import { STEMS, type StemInfo, type StemName } from "./stemCatalog";
 
-export interface StemInfo {
-  name: StemName;
-  label: string;
-  icon: React.ComponentType<{ size?: number }>;
-  color: string;
-}
-
-export const STEMS: StemInfo[] = [
-  { name: "vocals", label: "Voz", icon: Mic2, color: "#ff3b30" },
-  { name: "drums", label: "Batería", icon: Drum, color: "#ff9f0a" },
-  { name: "bass", label: "Bajo", icon: Music, color: "#30d158" },
-  { name: "other", label: "Melodías", icon: Waves, color: "#5e5ce6" },
-];
+export { STEMS, type StemInfo, type StemName } from "./stemCatalog";
 
 export interface StemState {
   gain: number;

@@ -9,7 +9,7 @@ import { useTranslation } from "@/i18n";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 import { downloadStem } from "@/lib/api";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
-import { STEMS, type StemName } from "@/presentation/components/StemSplitter";
+import { STEMS, type StemName } from "@/presentation/components/stemCatalog";
 import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 import { useShallow } from "zustand/react/shallow";

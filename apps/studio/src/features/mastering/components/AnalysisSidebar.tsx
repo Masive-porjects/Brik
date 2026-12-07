@@ -1,7 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { ChevronRight } from "lucide-react";
-import AnalysisPanel from "@/presentation/components/AnalysisPanel";
 import StereoField from "@/presentation/components/StereoField";
 import ShareCard from "@/presentation/components/ShareCard";
 import DropZone from "@/presentation/components/DropZone";
@@ -10,6 +10,11 @@ import { playerSources } from "@/features/mastering/studioBackend";
 import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
+
+// Loaded on demand like the canvas panels (Bloque 5C F).
+const AnalysisPanel = dynamic(() => import("@/presentation/components/AnalysisPanel"), {
+  loading: () => <div className="min-h-[240px]" aria-busy="true" />,
+});
 
 interface AnalysisSidebarProps {
   open: boolean;

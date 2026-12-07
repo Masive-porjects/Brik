@@ -1,15 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import ModulePanel from "@/presentation/components/ModulePanel";
 import AgentPanel from "@/features/mastering/components/AgentPanel";
-import StemSplitter, { type StemSplitterState } from "@/presentation/components/StemSplitter";
+import type { StemSplitterState } from "@/presentation/components/StemSplitter";
 import MixPanel from "@/presentation/components/MixPanel";
 import MixGateNotice, {
   type MixGateState,
 } from "@/presentation/components/MixGateNotice";
 import SongStarter from "@/presentation/components/SongStarter";
-import AlbumMastering from "@/presentation/components/AlbumMastering";
-import AnalysisPanel from "@/presentation/components/AnalysisPanel";
 import StereoField from "@/presentation/components/StereoField";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import type { MasteringParameters, SessionData, StemSplitResult } from "@/lib/api";
@@ -18,6 +18,13 @@ import { playerSources, studioForSession } from "@/features/mastering/studioBack
 import { useTranslation } from "@/i18n/useTranslation";
 import { DiscardMastersButton } from "./DiscardMastersButton";
 import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
+
+// Heavy panels load on demand (Bloque 5C F): only the open tab's code is
+// downloaded. The placeholder keeps the panel's footprint while it loads.
+const panelLoading = () => <div className="min-h-[240px]" aria-busy="true" />;
+const StemSplitter = dynamic(() => import("@/presentation/components/StemSplitter"), { loading: panelLoading });
+const AlbumMastering = dynamic(() => import("@/presentation/components/AlbumMastering"), { loading: panelLoading });
+const AnalysisPanel = dynamic(() => import("@/presentation/components/AnalysisPanel"), { loading: panelLoading });
 
 interface MasteringCanvasProps {
   tab: MasteringTab;

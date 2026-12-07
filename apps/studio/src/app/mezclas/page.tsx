@@ -35,12 +35,15 @@ import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { fetchUserTracks, renameTrackDraft } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
-import BrikRecommendationCard from "@/features/brik-ai/BrikRecommendationCard";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
 import FloatingReportCard from "@/presentation/components/FloatingReportCard";
+import dynamic from "next/dynamic";
+
+// Brik IA loads when its card opens (Bloque 5C F).
+const BrikRecommendationCard = dynamic(() => import("@/features/brik-ai/BrikRecommendationCard"));
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
