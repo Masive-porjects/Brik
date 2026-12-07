@@ -50,9 +50,22 @@ def render(songs: list[Path], out: Path, key_path: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     pairs_dir.mkdir(parents=True, exist_ok=True)
     rng = secrets.SystemRandom()
-    manifest, key = [], {}
+    manifest_path = pairs_dir / "manifest.json"
+    # Saved after EVERY pair, so an interrupted run resumes and never loses
+    # the key of a pair it already wrote.
+    key = json.loads(key_path.read_text(encoding="utf-8")) if key_path.exists() else {}
+    manifest = (
+        json.loads(manifest_path.read_text(encoding="utf-8"))["pairs"]
+        if manifest_path.exists()
+        else []
+    )
+    done = {item["pair"] for item in manifest}
     for index, song in enumerate(songs, 1):
         pair = f"{index:02d}"
+        if pair in done and pair in key:
+            assert key[pair]["song"] == song.name, (pair, song.name, key[pair]["song"])
+            print(f"{pair} {song.name}: already rendered")
+            continue
         analysis = analyze_audio(song)
         params = _build_preset_params(PRESET)
         sides = {}
@@ -74,13 +87,13 @@ def render(songs: list[Path], out: Path, key_path: Path) -> None:
                      "B": "current" if flip else "corrected"}
         manifest.append({"pair": pair, "title": song.stem, "lufs": round(l_cur, 2),
                          "genre": analysis.detected_genre})
-        print(f"{pair} {song.name}: both at {l_cur:.2f} LUFS")
-    (pairs_dir / "manifest.json").write_text(
-        json.dumps({"preset": PRESET, "pairs": manifest}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        key_path.write_text(json.dumps(key, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps({"preset": PRESET, "pairs": manifest}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"{pair} {song.name}: both at {l_cur:.2f} LUFS", flush=True)
     print(f"key -> {key_path} (keep it apart; never upload it)")
 
 
