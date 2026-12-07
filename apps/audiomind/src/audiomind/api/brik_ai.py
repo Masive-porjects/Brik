@@ -265,6 +265,9 @@ class UndoOut(BaseModel):
 
 
 NOTHING_TO_UNDO = "No hay nada que deshacer para esta propuesta."
+NOT_RESTORABLE = (
+    "No podemos volver a la versión anterior: su audio ya no existe en ningún lado."
+)
 
 
 @router.post(
@@ -289,6 +292,8 @@ async def undo_recommendation(
         raise HTTPException(status.HTTP_409_CONFLICT, NOTHING_TO_UNDO)
     try:
         await asyncio.to_thread(brik_undo.restore_checkpoint, session, record_id)
+    except brik_undo.NotRestorableError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOT_RESTORABLE) from exc
     except brik_undo.NoCheckpointError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, NOTHING_TO_UNDO) from exc
     updated: list[BrikRecommendationRecord] = []

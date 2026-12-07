@@ -16,9 +16,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from audiomind.main import app
-from audiomind.models.audio import MasterResultMetrics, MasteringParameters
+from audiomind.models.audio import MasteringParameters, MasterResultMetrics
 from audiomind.services import session_fencing
-from tests.test_brik_ai_api import _create, _project, brik_on, session_holder  # noqa: F401
+from tests.test_brik_ai_api import (  # noqa: F401
+    _create,
+    _project,
+    brik_on,
+    session_holder,
+)
 from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401
 
 client = TestClient(app)
@@ -153,3 +158,55 @@ def test_a_retried_approval_keeps_the_first_checkpoint(
     client.post(_url(pid, rid, "undo"), headers=_auth("tok_a"))
 
     assert session.mix_r2_key == "mix/original"
+
+
+# --- Review B1: mix and master files have FIXED local names, rewritten in place.
+
+
+def _same_file_plan(
+    session_holder: dict[str, Any], tmp_path: Any, *, old_mix_key: str | None  # noqa: F811
+) -> tuple[str, str, Any, Any, Any]:
+    session = session_holder["session"]
+    mix = tmp_path / f"{session.session_id}_mix.wav"
+    master = tmp_path / f"{session.session_id}_mastered.wav"
+    mix.write_bytes(b"old mix")
+    master.write_bytes(b"old master")
+    session.mix_path, session.mix_r2_key, session.mix_status = str(mix), old_mix_key, "completed"
+    session.mastered_path, session.master_r2_key = str(master), "master/old"
+    pid = _project()
+    rid = _create(pid).json()["id"]
+    assert client.post(_url(pid, rid, "checkpoint"), headers=_auth("tok_a")).status_code == 204
+    # The plan rewrites the SAME files and uploads new objects.
+    mix.write_bytes(b"plan mix")
+    master.write_bytes(b"plan master")
+    session.mix_r2_key, session.master_r2_key = "mix/new", "master/new"
+    _run(pid, rid)
+    return pid, rid, session, mix, master
+
+
+def test_undo_never_serves_the_plans_bytes_under_the_old_pointers(
+    brik_on: None, session_holder: dict[str, Any], fake_db: _FakeClient, tmp_path: Any  # noqa: F811
+) -> None:
+    pid, rid, session, mix, master = _same_file_plan(session_holder, tmp_path, old_mix_key="mix/old")
+
+    assert client.post(_url(pid, rid, "undo"), headers=_auth("tok_a")).status_code == 200
+
+    # The rewritten local copies are gone, so playback and download fetch the
+    # restored objects from the bucket instead of the plan's bytes.
+    assert (session.mix_r2_key, session.master_r2_key) == ("mix/old", "master/old")
+    assert not mix.exists()
+    assert not master.exists()
+
+
+def test_undo_is_refused_when_the_previous_bytes_exist_nowhere(
+    brik_on: None, session_holder: dict[str, Any], fake_db: _FakeClient, tmp_path: Any  # noqa: F811
+) -> None:
+    pid, rid, session, mix, master = _same_file_plan(session_holder, tmp_path, old_mix_key=None)
+
+    response = client.post(_url(pid, rid, "undo"), headers=_auth("tok_a"))
+
+    assert response.status_code == 409
+    # Nothing changed: the plan's version stays, files and pointers.
+    assert (session.mix_r2_key, session.master_r2_key) == ("mix/new", "master/new")
+    assert mix.read_bytes() == b"plan mix"
+    assert master.read_bytes() == b"plan master"

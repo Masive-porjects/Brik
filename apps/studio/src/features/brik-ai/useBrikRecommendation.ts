@@ -251,7 +251,16 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
   /** Adjust: load the proposed values into the controls; nothing runs. */
   const adjust = useCallback(async () => {
     const rec = record?.recommendation;
-    if (!rec) return;
+    if (!rec || !record) return;
+    const { projectId: pid } = depsRef.current;
+    try {
+      // Like approve: the version before the user's renders is kept first,
+      // so "Deshacer" also works after an adjusted proposal (5C C2).
+      if (pid) await checkpointBrikRecommendation(pid, record.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    }
     depsRef.current.onAdjust(brikMasterParams(rec), rec.master.preset_id);
     try {
       await decide({ decision: "adjusted" });

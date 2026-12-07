@@ -239,3 +239,12 @@ def test_upload_error_does_not_carry_the_key(monkeypatch, tmp_path) -> None:
     with pytest.raises(storage.StorageError) as info:
         storage.upload_file(str(local), MASTER_KEY)
     assert MASTER_KEY not in str(info.value)
+
+
+def test_session_responses_hide_brik_checkpoints() -> None:
+    """Bloque 5C C2: a checkpoint holds bucket keys and local paths."""
+    from audiomind.models.audio import SESSION_RESPONSE_EXCLUDE
+
+    session = SessionData(session_id="s1", brik_checkpoints={"rec": {"master_r2_key": "users/u/m.wav"}})
+
+    assert "brik_checkpoints" not in session.model_dump(exclude=SESSION_RESPONSE_EXCLUDE)

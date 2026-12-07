@@ -962,6 +962,8 @@ SESSION_RESPONSE_EXCLUDE: dict[str, Any] = {
     "mix_r2_key": True,
     "stem_r2_keys": True,
     "preset_masters": {"__all__": {"r2_key"}},
+    # Bloque 5C C2: bucket keys and local paths of the versions before a plan.
+    "brik_checkpoints": True,
 }
 
 

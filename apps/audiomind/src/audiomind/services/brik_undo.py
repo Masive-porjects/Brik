@@ -13,6 +13,7 @@ the project document (which the client reads) never sees them.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from audiomind.models.audio import SessionData
@@ -44,6 +45,14 @@ class NoCheckpointError(LookupError):
     """There is no checkpoint for that proposal on this session."""
 
 
+class NotRestorableError(NoCheckpointError):
+    """The previous version's audio exists nowhere any more.
+
+    The plan rewrote a local file in place (mix and master files have fixed
+    names) and the previous version had no copy in the bucket.
+    """
+
+
 def take_checkpoint(session: SessionData, record_id: str) -> None:
     """Keep the session's mix and master pointers for ``record_id``.
 
@@ -71,18 +80,56 @@ def restore_checkpoint(session: SessionData, record_id: str) -> None:
     snapshot = session.brik_checkpoints.get(record_id)
     if snapshot is None:
         raise NoCheckpointError(record_id)
-    session_fencing.invalidate(session.session_id)
     restored = type(session).model_validate(
         {**session.model_dump(), **{k: v for k, v in snapshot.items() if k in CHECKPOINT_FIELDS}}
     )
+    # Checked before anything changes: a refused undo leaves the plan's version.
+    stale = _rewritten_local_files(session, restored)
+    session_fencing.invalidate(session.session_id)
     dropped = _keys(session) - _keys(restored)
     for field in CHECKPOINT_FIELDS:
         setattr(session, field, getattr(restored, field))
     session.progress = 0.0
     session.error = None
     del session.brik_checkpoints[record_id]
+    # The rewritten local copies hold the plan's bytes under the restored
+    # pointers: drop them, so playback and download fetch the restored objects
+    # from the bucket (the master and mix routes re-hydrate a missing file).
+    for path in stale:
+        path.unlink(missing_ok=True)
     r2_ledger.record_superseded(session, sorted(dropped), replaced_by=None, reason="brik_undo")
     _save()
+
+
+def _pointers(session: SessionData) -> list[tuple[str, str | None, str | None]]:
+    """(slot, local path, bucket key) of every mix and master of the session."""
+    out: list[tuple[str, str | None, str | None]] = [
+        ("mix", session.mix_path, session.mix_r2_key),
+        ("master", session.mastered_path, session.master_r2_key),
+    ]
+    for preset_id, entry in session.preset_masters.items():
+        out.append((f"preset:{preset_id}", entry.output_path, entry.r2_key))
+    return out
+
+
+def _rewritten_local_files(current: SessionData, restored: SessionData) -> list[Path]:
+    """Local files the plan rewrote in place under a pointer the undo restores.
+
+    Raises :class:`NotRestorableError` when such a file's previous bytes have
+    no copy in the bucket.
+    """
+    now = {slot: (path, key) for slot, path, key in _pointers(current)}
+    stale: list[Path] = []
+    for slot, path, key in _pointers(restored):
+        if not path or slot not in now:
+            continue
+        now_path, now_key = now[slot]
+        if now_path != path or now_key == key:
+            continue  # another file, or the plan did not replace it
+        if not key:
+            raise NotRestorableError(slot)
+        stale.append(Path(path))
+    return stale
 
 
 def _keys(session: SessionData) -> set[str]:

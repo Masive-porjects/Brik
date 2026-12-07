@@ -97,6 +97,32 @@ describe("useBrikRecommendation", () => {
       expect(result.current.phase).toBe("error");
     });
 
+    it("adjust also keeps a checkpoint before the parameters reach the studio", async () => {
+      const order: string[] = [];
+      api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+      api.checkpointBrikRecommendation.mockImplementation(async () => void order.push("checkpoint"));
+      const onAdjust = vi.fn().mockImplementation(() => void order.push("adjust"));
+      const { result } = renderHook(() => useBrikRecommendation(deps({ onAdjust })));
+      await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+      await act(() => result.current.adjust());
+
+      expect(order).toEqual(["checkpoint", "adjust"]);
+    });
+
+    it("adjust without a checkpoint applies nothing", async () => {
+      api.latestBrikRecommendation.mockResolvedValue(brikRecord());
+      api.checkpointBrikRecommendation.mockRejectedValue(new Error("no session"));
+      const d = deps();
+      const { result } = renderHook(() => useBrikRecommendation(d));
+      await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+      await act(() => result.current.adjust());
+
+      expect(d.onAdjust).not.toHaveBeenCalled();
+      expect(result.current.error).toBe("no session");
+    });
+
     it("undo restores the previous version in the studio and marks the proposal", async () => {
       const done = brikRecord({
         decision: "approved",
