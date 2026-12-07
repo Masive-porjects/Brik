@@ -168,6 +168,26 @@ def test_measure_counts_clipped_samples_and_has_no_correlation_in_mono() -> None
     assert m["stereo_correlation"] is None
 
 
+def test_tone_issues_name_the_bands_away_from_released_music() -> None:
+    from audiomind.analysis.tonal_balance import TYPICAL_SHAPE_DB
+
+    assert bench.tone_issues(list(TYPICAL_SHAPE_DB)) == []
+    muddy = list(TYPICAL_SHAPE_DB)
+    muddy[2] += 6.0  # 400 Hz
+    issues = bench.tone_issues(muddy)
+    assert len(issues) >= 1 and issues[0].startswith("400 Hz +")
+    assert all(isinstance(i, str) for i in issues)
+    assert bench.tone_issues(None) == []
+
+
+def test_saved_json_accepts_engine_models(tmp_path: Path) -> None:
+    from audiomind.models.audio import Deficiency
+
+    deficiency = Deficiency(band_hz=400, delta_db=-4.0, direction="excess")
+    bench._save_json(tmp_path / "x.json", {"d": [deficiency]})
+    assert json.loads((tmp_path / "x.json").read_text(encoding="utf-8"))["d"][0]["band_hz"] == 400
+
+
 def test_bleed_is_near_zero_for_disjoint_stems_and_grows_with_leakage() -> None:
     n = SR * 2
     t = np.arange(n) / SR
@@ -178,6 +198,12 @@ def test_bleed_is_near_zero_for_disjoint_stems_and_grows_with_leakage() -> None:
     leaky = bench.bleed_estimate({"bass": low + 0.03 * high, "vocals": high}, SR)
     assert leaky["per_stem_pct"]["bass"] > clean["per_stem_pct"]["bass"]
     assert leaky["overall_pct"] > clean["overall_pct"]
+
+
+def test_a_faint_vocal_stem_is_bleed_not_a_voice() -> None:
+    assert bench.has_voice(None) is False
+    assert bench.has_voice(-27.8) is False  # a lead synth leaking into "vocals"
+    assert bench.has_voice(-4.0) is True
 
 
 def test_vocal_ratio_is_none_when_there_is_no_voice() -> None:
@@ -253,6 +279,24 @@ def test_render_resumes_without_touching_a_finished_pair(tmp_path: Path) -> None
                  separate=None, rng=random.Random(99))
     assert calls == []
     assert (private / "key.json").read_text(encoding="utf-8") == first
+
+
+def test_a_song_added_later_gets_the_next_number_and_keeps_the_others(tmp_path: Path) -> None:
+    """The owner adds songs (and Moi exports) over time: numbers stay put."""
+    source, out, private = _bench_dirs(tmp_path)
+    bench.render(bench.list_songs(source), out, private, moi_roots=[tmp_path],
+                 brik=_fake_brik, separate=None, rng=random.Random(1))
+    sf.write(source / "aaa.wav", _tone(gain=0.2, freq=550), SR)  # sorts first
+
+    bench.render(bench.list_songs(source), out, private, moi_roots=[tmp_path],
+                 brik=_fake_brik, separate=None, rng=random.Random(1))
+
+    key = json.loads((private / "key.json").read_text(encoding="utf-8"))
+    assert {p: k["song"] for p, k in key.items()} == {
+        "01": "one.wav", "02": "two.wav", "03": "aaa.wav"
+    }
+    manifest = json.loads((out / "pairs" / "manifest.json").read_text(encoding="utf-8"))
+    assert [p["pair"] for p in manifest["pairs"]] == ["01", "02", "03"]
 
 
 def test_main_refuses_a_private_folder_inside_the_upload_folder(tmp_path: Path) -> None:

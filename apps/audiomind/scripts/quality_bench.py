@@ -174,6 +174,14 @@ CLIP_LEVEL = 0.999
 BLEED_MARGIN_DB = 15.0
 #: Below this (LUFS) a vocal stem is treated as empty.
 NO_VOICE_LUFS = -50.0
+#: A vocal stem this far below the instrumental (LU) or closer is a voice;
+#: further down it is a lead or pad leaking into "vocals". Assumption, to be
+#: recalibrated on the bench inventory.
+VOICE_PRESENT_LU = -15.0
+
+
+def has_voice(vocal_ratio: float | None) -> bool:
+    return vocal_ratio is not None and vocal_ratio >= VOICE_PRESENT_LU
 
 
 def _spectral_deviation(mono: np.ndarray, sr: int, genre: str | None) -> list[float] | None:
@@ -198,6 +206,21 @@ def _spectral_deviation(mono: np.ndarray, sr: int, genre: str | None) -> list[fl
     profile = np.asarray(get_genre_target_profile(genre or "other"), dtype=float)
     tilt = profile - profile.mean()
     return [round(d.deviation_db - float(t), 1) for d, t in zip(deviations, tilt, strict=True)]
+
+
+def tone_issues(band_energies_db: list[float] | None) -> list[str]:
+    """Bands this far from released music (``TONE_THRESHOLD_DB``), as text.
+
+    The same reading Brik's proposal uses (``tonal_balance``): "400 Hz +4.1"
+    reads as more low-mid energy than typical (mud), "10000 Hz -5.0" as
+    missing air. Biggest first.
+    """
+    from audiomind.analysis.tonal_balance import TONE_THRESHOLD_DB, tonal_deviations
+
+    far = [d for d in tonal_deviations(band_energies_db)
+           if abs(d.deviation_db) >= TONE_THRESHOLD_DB]
+    far.sort(key=lambda d: -abs(d.deviation_db))
+    return [f"{d.band_hz} Hz {d.deviation_db:+.1f}" for d in far]
 
 
 def measure(audio: np.ndarray, sr: int, genre: str | None) -> dict[str, Any]:
@@ -387,7 +410,7 @@ def brik_route(song: Path, work: Path) -> tuple[Path, dict[str, Any]]:
         "target_lufs_db": rec.master.target_lufs_db,
         "adjustments": [{"param": a.param, "delta": a.delta} for a in rec.master.adjustments],
         "mix": mix,
-        "deficiencies": list(verdict.deficiencies),
+        "tone_issues": tone_issues(bands),
         "warnings": [str(getattr(w, "code", w)) for w in rec.warnings],
         "summary": rec.summary,
         "retried": retried,
@@ -427,9 +450,18 @@ def _load_json(path: Path, default: Any) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
+def _jsonable(value: Any) -> Any:
+    """Engine models (pydantic) as plain dicts."""
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        return dump(mode="json")
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def _save_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=_jsonable),
+                    encoding="utf-8")
 
 
 def _fmt(value: Any) -> str:
@@ -482,10 +514,16 @@ def render(
     manifest = _load_json(manifest_path, {"kind": "bench", "pairs": []})["pairs"]
     metrics = _load_json(metrics_path, {})
     done = {item["pair"] for item in manifest}
-    for index, song in enumerate(songs, 1):
-        pair = f"{index:02d}"
-        if pair in done and pair in key:
-            assert key[pair]["song"] == song.name, (pair, song.name, key[pair]["song"])
+    # Numbers are stable per song: a song added later takes the next free one,
+    # so the owner can keep dropping songs and Moi exports into the bench.
+    numbers = {entry["song"]: pair for pair, entry in key.items()}
+    next_number = max((int(p) for p in key), default=0)
+    for song in songs:
+        pair = numbers.get(song.name)
+        if pair is None:
+            next_number += 1
+            pair = f"{next_number:02d}"
+        if pair in done:
             print(f"{pair} {song.name}: already rendered", flush=True)
             continue
         brik_path, info = brik(song, work)
@@ -533,7 +571,8 @@ def inventory(songs: list[Path], private: Path, work: Path,
     for song in songs:
         audio, sr = read_audio(song)
         analysis = analyze_audio(song)
-        verdict = build_verdict(analysis, _band_energies(str(song), analysis.sample_rate))
+        bands = _band_energies(str(song), analysis.sample_rate)
+        verdict = build_verdict(analysis, bands)
         row = {
             "name": song.name,
             "format": song.suffix.lower().lstrip("."),
@@ -543,19 +582,19 @@ def inventory(songs: list[Path], private: Path, work: Path,
             "genre_confidence": round(float(analysis.genre_confidence), 2),
             "state": detected_mix_state(analysis, verdict),
             "route": verdict.recommended_path,
-            "deficiencies": list(verdict.deficiencies),
+            "tone_issues": tone_issues(bands),
             **{k: v for k, v in measure(audio, sr, analysis.detected_genre).items()
                if k in ("lufs", "true_peak_db", "lra", "crest_db", "spectral_deviation_db")},
         }
         if separate is not None:
             row.update(separation_metrics(song, work / "stems" / f"{_slug(song.stem)}-original",
                                           separate))
-            row["has_voice"] = row["vocal_ratio_db"] is not None
+            row["has_voice"] = has_voice(row["vocal_ratio_db"])
         rows.append(row)
         print(f"{song.name}: {row['lufs']} LUFS, {row['state']}", flush=True)
     _save_json(private / "inventory.json", rows)
     head = ("| File | Fmt | Dur s | SR | LUFS | TP | LRA | Crest | Genre | State | Route | "
-            "Voice | Voice/inst LU | Deficiencies |")
+            "Voice | Voice/inst LU | Tone vs released music |")
     lines = ["# Bench inventory", "", head, "|" + "---|" * 14]
     for r in rows:
         lines.append(
@@ -563,7 +602,7 @@ def inventory(songs: list[Path], private: Path, work: Path,
             f"{r['lufs']} | {r['true_peak_db']} | {_fmt(r['lra'])} | {r['crest_db']} | "
             f"{r['genre']} ({r['genre_confidence']}) | {r['state']} | {r['route']} | "
             f"{_fmt(r.get('has_voice'))} | {_fmt(r.get('vocal_ratio_db'))} | "
-            f"{', '.join(r['deficiencies']) or 'â€”'} |"
+            f"{', '.join(r['tone_issues']) or 'â€”'} |"
         )
     (private / "inventory.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return rows
