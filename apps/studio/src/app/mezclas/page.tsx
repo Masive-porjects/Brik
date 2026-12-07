@@ -798,7 +798,8 @@ function MezclasContent() {
                 onDiscard={brik.discard}
                 onRefresh={() => void brik.refresh()}
                 onMasterAnyway={() => void brik.approve({ masterOnly: true })}
-                onGenreChange={(genre) => void brik.refresh(genre)}
+                onCorrect={(body) => void brik.refresh(body)}
+                onConfirmHeard={() => void brik.confirmHeard()}
                 mixSkipped={brik.mixSkipped}
                 onCompare={() => setCompareSignal((n) => n + 1)}
                 onClose={() => setBrikOpen(false)}

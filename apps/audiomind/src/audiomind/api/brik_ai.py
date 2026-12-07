@@ -35,6 +35,7 @@ from audiomind.models.audio import SessionData
 from audiomind.models.brik import (
     BrikRecommendationRecord,
     GenreId,
+    MixState,
     RecommendationResult,
 )
 from audiomind.models.project_document import BRIK_RECOMMENDATIONS_KEPT, ProjectDocument
@@ -64,6 +65,11 @@ class CreateIn(BaseModel):
     #: A genre, or ``"auto"`` to forget a genre picked before and follow the
     #: detected one again.
     genre: GenreId | Literal["auto"] | None = None
+    #: "Corregir" (Bloque 5C, C1): the track's state, or ``"auto"`` to follow
+    #: the analysis again. Kept on the project like the genre.
+    mix_state: MixState | Literal["auto"] | None = None
+    #: The user confirmed "Lo que escuché" with these values.
+    confirmed: bool = False
 
 
 class DecisionIn(BaseModel):
@@ -71,6 +77,8 @@ class DecisionIn(BaseModel):
 
     decision: Literal["approved", "adjusted", "discarded"] | None = None
     result: RecommendationResult | None = None
+    #: "Es correcto" in "Lo que escuché" (Bloque 5C, C1).
+    confirm_heard: bool | None = None
 
 
 def _require_feature() -> None:
@@ -111,19 +119,28 @@ async def create_recommendation(
     asked: str | None = payload.genre if payload is not None else None
     forget = asked == "auto"
     picked: str | None = None if forget else asked
-    if picked is None and not forget:
-        picked = read_document(_client_for(ctx), project_id, ctx.user_id).brik_genre
+    asked_state = payload.mix_state if payload is not None else None
+    forget_state = asked_state == "auto"
+    marked: MixState | None = None if forget_state else asked_state
+    if (picked is None and not forget) or (marked is None and not forget_state):
+        saved = read_document(_client_for(ctx), project_id, ctx.user_id)
+        if picked is None and not forget:
+            picked = saved.brik_genre
+        if marked is None and not forget_state:
+            marked = saved.brik_mix_state
     try:
         recommendation = await asyncio.to_thread(
-            brik_recommendation.recommend_for_session, session, genre=picked
+            brik_recommendation.recommend_for_session, session, genre=picked, mix_state=marked
         )
     except brik_recommendation.AnalysisMissingError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, NO_ANALYSIS) from exc
 
+    now = _now()
     record = BrikRecommendationRecord(
         id=uuid.uuid4().hex,
-        created_at=_now(),
+        created_at=now,
         recommendation=recommendation,
+        heard_confirmed_at=now if payload is not None and payload.confirmed else None,
     )
 
     def add(document: ProjectDocument) -> ProjectDocument:
@@ -133,6 +150,10 @@ async def create_recommendation(
             document.brik_genre = None
         elif picked is not None:
             document.brik_genre = picked
+        if forget_state:
+            document.brik_mix_state = None
+        elif asked_state is not None:
+            document.brik_mix_state = marked
         document.updated_by = "intelligence"
         return document
 
@@ -173,7 +194,7 @@ async def decide_recommendation(
     A result belongs to an approved or adjusted proposal only: a discarded or
     still pending one never ran anything, so it cannot have a result.
     """
-    if payload.decision is None and payload.result is None:
+    if payload.decision is None and payload.result is None and not payload.confirm_heard:
         raise HTTPException(422, "Nada que guardar.")
     client = _client_for(ctx)
     _get_owned_project(client, project_id, ctx.user_id)
@@ -185,6 +206,8 @@ async def decide_recommendation(
             if record.id != record_id:
                 continue
             changed = record.model_copy()
+            if payload.confirm_heard and changed.heard_confirmed_at is None:
+                changed.heard_confirmed_at = _now()
             if payload.decision is not None and payload.decision != record.decision:
                 if record.result is not None:
                     # The result belongs to the decision that produced it.

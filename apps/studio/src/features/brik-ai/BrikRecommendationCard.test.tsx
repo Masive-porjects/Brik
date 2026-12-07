@@ -27,7 +27,8 @@ function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = 
     onCompare: vi.fn(),
     onClose: vi.fn(),
     onMasterAnyway: vi.fn(),
-    onGenreChange: vi.fn(),
+    onCorrect: vi.fn(),
+    onConfirmHeard: vi.fn(),
   };
   render(
     <BrikRecommendationCard record={record} phase={phase} progress={40} error={error} {...handlers} />,
@@ -159,18 +160,21 @@ describe("BrikRecommendationCard", () => {
       expect(screen.queryByText("brik.masterAnyway")).toBeNull();
     });
 
-    it("IA3: the genre picker recalculates the proposal", () => {
+    it("5C C1: Corregir recalculates for the genre the user picks", () => {
       const h = renderCard(brikRecord());
 
+      fireEvent.click(screen.getByText("brik.heard.fix"));
       fireEvent.change(screen.getByLabelText("brik.genreLabel"), { target: { value: "jazz" } });
+      fireEvent.click(screen.getByText("brik.heard.recalculate"));
 
-      expect(h.onGenreChange).toHaveBeenCalledWith("jazz");
+      expect(h.onCorrect).toHaveBeenCalledWith({ genre: "jazz", mix_state: "auto", confirmed: true });
     });
 
     it("IA3: an unsure genre is not shown as chosen", () => {
       const rec = brikRecommendation();
       renderCard(brikRecord({ recommendation: { ...rec, input: { ...rec.input, genre: "jazz", genre_confident: false } } }));
 
+      fireEvent.click(screen.getByText("brik.heard.fix"));
       expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).value).toBe("auto");
     });
 
@@ -179,18 +183,48 @@ describe("BrikRecommendationCard", () => {
       const h = renderCard(
         brikRecord({ recommendation: { ...rec, input: { ...rec.input, genre: "jazz", genre_source: "user" } } }),
       );
+      fireEvent.click(screen.getByText("brik.heard.fix"));
       const select = screen.getByLabelText("brik.genreLabel") as HTMLSelectElement;
       expect(select.value).toBe("jazz");
 
       fireEvent.change(select, { target: { value: "auto" } });
+      fireEvent.click(screen.getByText("brik.heard.recalculate"));
 
-      expect(h.onGenreChange).toHaveBeenCalledWith("auto");
+      expect(h.onCorrect).toHaveBeenCalledWith({ genre: "auto", mix_state: "auto", confirmed: true });
     });
 
-    it("review M3: no second genre while a proposal is being recalculated", () => {
+    it("review M3: nothing can be corrected while a proposal is being recalculated", () => {
       renderCard(brikRecord(), "loading");
 
-      expect((screen.getByLabelText("brik.genreLabel") as HTMLSelectElement).disabled).toBe(true);
+      expect(screen.queryByText("brik.heard.fix")).toBeNull();
+    });
+  });
+
+  describe("Bloque 5C C1: Lo que escuché", () => {
+    it("comes first: the proposal and its choices wait for the user to confirm", () => {
+      const h = renderCard(brikRecord({ heard_confirmed_at: null }));
+
+      expect(screen.getByTestId("brik-heard")).toBeTruthy();
+      expect(screen.getByTestId("brik-heard-hint")).toBeTruthy();
+      expect(screen.queryByTestId("brik-summary")).toBeNull();
+      expect(screen.queryByText("brik.approve")).toBeNull();
+
+      fireEvent.click(screen.getByText("brik.heard.correct"));
+      expect(h.onConfirmHeard).toHaveBeenCalledOnce();
+    });
+
+    it("once confirmed, the proposal and its choices show", () => {
+      renderCard(brikRecord());
+
+      expect(screen.getByTestId("brik-summary")).toBeTruthy();
+      expect(screen.getByText("brik.approve")).toBeTruthy();
+      expect(screen.getByText("brik.heard.confirmed")).toBeTruthy();
+    });
+
+    it("an older decided proposal without the field is not blocked", () => {
+      renderCard(brikRecord({ heard_confirmed_at: undefined, decision: "approved" }), "done");
+
+      expect(screen.getByTestId("brik-summary")).toBeTruthy();
     });
   });
 });

@@ -1142,7 +1142,59 @@
     },
     "sheetExpand": "Expand the proposal",
     "sheetCollapse": "Shrink the proposal",
-    "genreAuto": "Automatic: {genre}"
+    "genreAuto": "Automatic: {genre}",
+    "heard": {
+      "title": "What I heard",
+      "hint": "Confirm what I heard or correct it; I'll build the proposal from that.",
+      "genre": "Genre",
+      "genreDetected": "{genre} ({confidence} confidence)",
+      "genreChosen": "{genre} (your choice)",
+      "bpm": "BPM",
+      "key": "Key",
+      "keyValue": "{key} {mode} (estimated)",
+      "keyUnknown": "Not clear enough to name",
+      "instruments": "Instruments",
+      "instrumentsAfterSplit": "Identified once the stems are separated",
+      "quality": "Recording quality",
+      "qualityGood": "Good",
+      "qualityLimited": "Limited",
+      "state": "State",
+      "stateChosen": "{state} (your choice)",
+      "stateAuto": "What I detected: {state}",
+      "correct": "That's right",
+      "fix": "Correct it",
+      "recalculate": "Recalculate the proposal",
+      "confirmed": "Confirmed"
+    },
+    "mixState": {
+      "unmixed": "Not mixed",
+      "mixed": "Mixed, not mastered",
+      "mastered": "Already mastered"
+    },
+    "keyMode": {
+      "major": "major",
+      "minor": "minor"
+    },
+    "keys": {
+      "C": "C",
+      "C#": "C#",
+      "D": "D",
+      "D#": "D#",
+      "E": "E",
+      "F": "F",
+      "F#": "F#",
+      "G": "G",
+      "G#": "G#",
+      "A": "A",
+      "A#": "A#",
+      "B": "B"
+    },
+    "instruments": {
+      "drums": "drums",
+      "bass": "bass",
+      "vocals": "vocals",
+      "other": "other instruments"
+    }
   },
   "privacy": {
     "noTraining": "Your music is yours. We never use it to train any AI."

@@ -1142,7 +1142,59 @@
     },
     "sheetExpand": "Expandir la propuesta",
     "sheetCollapse": "Reducir la propuesta",
-    "genreAuto": "Automático: {genre}"
+    "genreAuto": "Automático: {genre}",
+    "heard": {
+      "title": "Lo que escuché",
+      "hint": "Confirma lo que escuché o corrígelo; con eso calculo la propuesta.",
+      "genre": "Género",
+      "genreDetected": "{genre} ({confidence} de confianza)",
+      "genreChosen": "{genre} (lo elegiste tú)",
+      "bpm": "BPM",
+      "key": "Tonalidad",
+      "keyValue": "{key} {mode} (estimada)",
+      "keyUnknown": "No la identifico con seguridad",
+      "instruments": "Instrumentos",
+      "instrumentsAfterSplit": "Los identifico al separar los stems",
+      "quality": "Calidad de grabación",
+      "qualityGood": "Buena",
+      "qualityLimited": "Limitada",
+      "state": "Estado",
+      "stateChosen": "{state} (lo marcaste tú)",
+      "stateAuto": "Lo que detecté: {state}",
+      "correct": "Es correcto",
+      "fix": "Corregir",
+      "recalculate": "Recalcular la propuesta",
+      "confirmed": "Confirmado"
+    },
+    "mixState": {
+      "unmixed": "Sin mezclar",
+      "mixed": "Mezclada, sin masterizar",
+      "mastered": "Ya masterizada"
+    },
+    "keyMode": {
+      "major": "mayor",
+      "minor": "menor"
+    },
+    "keys": {
+      "C": "Do",
+      "C#": "Do#",
+      "D": "Re",
+      "D#": "Re#",
+      "E": "Mi",
+      "F": "Fa",
+      "F#": "Fa#",
+      "G": "Sol",
+      "G#": "Sol#",
+      "A": "La",
+      "A#": "La#",
+      "B": "Si"
+    },
+    "instruments": {
+      "drums": "batería",
+      "bass": "bajo",
+      "vocals": "voz",
+      "other": "otros instrumentos"
+    }
   },
   "privacy": {
     "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA."

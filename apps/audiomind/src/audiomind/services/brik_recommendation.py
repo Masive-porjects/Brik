@@ -20,11 +20,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from audiomind.analysis.key import KeyEstimate, estimate_key
 from audiomind.analysis.recommendation import build_recommendation
 from audiomind.analysis.verdict import build_verdict
 from audiomind.config import settings
 from audiomind.models.audio import AnalysisResult, AudioVerdict, SessionData
-from audiomind.models.brik import BrikRecommendation
+from audiomind.models.brik import BrikRecommendation, MixState
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,9 @@ def recommendation_for(
     transport: Any | None = None,
     band_energies_db: list[float] | None = None,
     genre_override: str | None = None,
+    mix_state_override: MixState | None = None,
+    key: KeyEstimate | None = None,
+    instruments: list[str] | None = None,
 ) -> BrikRecommendation:
     """The rules' proposal, reworded by the LLM only when ``BRIK_AI_LLM`` is on."""
     rec = build_recommendation(
@@ -176,6 +180,9 @@ def recommendation_for(
         spectrum_measured=spectrum_measured,
         band_energies_db=band_energies_db,
         genre_override=genre_override,
+        mix_state_override=mix_state_override,
+        key=key,
+        instruments=instruments,
     )
     if llm_enabled():
         rec = polish(rec, transport)
@@ -186,8 +193,21 @@ class AnalysisMissingError(LookupError):
     """The session has no analysis yet: there is nothing to recommend from."""
 
 
+def _instruments(session: SessionData) -> list[str]:
+    """The stems that carry sound, from the last mix's ``stem_presence``."""
+    mix_analysis = getattr(session, "mix_analysis", None) or {}
+    presence = mix_analysis.get("stem_presence") if isinstance(mix_analysis, dict) else None
+    if not isinstance(presence, dict):
+        return []
+    return [stem for stem in ("drums", "bass", "vocals", "other") if presence.get(stem)]
+
+
 def recommend_for_session(
-    session: SessionData, *, transport: Any | None = None, genre: str | None = None
+    session: SessionData,
+    *,
+    transport: Any | None = None,
+    genre: str | None = None,
+    mix_state: MixState | None = None,
 ) -> BrikRecommendation:
     """Build (and keep on the session) the verdict, then the proposal.
 
@@ -201,11 +221,13 @@ def recommend_for_session(
         raise AnalysisMissingError("the session has no analysis yet")
 
     bands: list[float] | None = None
+    key: KeyEstimate | None = None
     path = session.original_path
     if path and Path(path).exists():
         from audiomind.services.agent_jobs import _band_energies
 
         bands = _band_energies(path, analysis.sample_rate)
+        key = estimate_key(path)
 
     verdict = build_verdict(analysis, bands)
     session.verdict = verdict
@@ -217,4 +239,7 @@ def recommend_for_session(
         transport=transport,
         band_energies_db=bands,
         genre_override=genre,
+        mix_state_override=mix_state,
+        key=key,
+        instruments=_instruments(session),
     )

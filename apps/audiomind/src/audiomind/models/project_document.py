@@ -223,6 +223,9 @@ class ProjectDocument(BaseModel):
     #: The genre the user picked in the Brik IA card (Bloque 5B, IA3); later
     #: proposals for this project use it instead of the analyzer's guess.
     brik_genre: str | None = Field(None, max_length=32)
+    #: "Corregir" in "Lo que escuché" (Bloque 5C, C1): the track's state as
+    #: the user marked it; later proposals follow it until set back to auto.
+    brik_mix_state: Literal["unmixed", "mixed", "mastered"] | None = None
     updated_by: Literal["user", "intelligence", "system"] = "user"
     updated_at: str | None = None
 

@@ -48,6 +48,7 @@ export function brikRecord(overrides: Partial<BrikRecommendationRecord> = {}): B
     decision: "pending",
     decided_at: null,
     result: null,
+    heard_confirmed_at: "2026-12-06T10:00:05Z",
     ...overrides,
   };
 }

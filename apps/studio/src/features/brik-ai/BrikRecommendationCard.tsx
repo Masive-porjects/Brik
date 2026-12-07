@@ -17,7 +17,8 @@ import {
   Headphones,
 } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
-import { BRIK_GENRES, type BrikGenreChoice, type BrikRecommendationRecord } from "./api";
+import type { BrikCreateBody, BrikRecommendationRecord } from "./api";
+import HeardPanel from "./HeardPanel";
 import type { BrikPhase } from "./useBrikRecommendation";
 
 export interface BrikRecommendationCardProps {
@@ -32,8 +33,11 @@ export interface BrikRecommendationCardProps {
   onCompare: () => void;
   /** "Masterizar igual": master a mix-first proposal without the mix (IA1). */
   onMasterAnyway?: () => void;
-  /** The genre picker (IA3): recalculates the proposal for that genre. */
-  onGenreChange?: (genre: BrikGenreChoice) => void;
+  /** "Corregir" in "Lo que escuché" (5C C1; the genre picker of 5B IA3 lives
+   *  there): recalculates the proposal from what the user confirmed. */
+  onCorrect?: (body: BrikCreateBody) => void;
+  /** "Es correcto" in "Lo que escuché" (5C C1). */
+  onConfirmHeard?: () => void;
   /** The user chose "Masterizar igual" for this run. */
   mixSkipped?: boolean;
   onClose: () => void;
@@ -93,7 +97,8 @@ export default function BrikRecommendationCard({
   onCompare,
   onClose,
   onMasterAnyway,
-  onGenreChange,
+  onCorrect,
+  onConfirmHeard,
   mixSkipped = false,
 }: BrikRecommendationCardProps) {
   const { t } = useTranslation();
@@ -104,8 +109,14 @@ export default function BrikRecommendationCard({
   const running = RUNNING.includes(phase);
   const decision = record?.decision ?? "pending";
   // A failed approval can be tried again: it was approved but has no result.
+  // "Lo que escuché" comes first (5C C1): the proposal waits for the user to
+  // confirm or correct what Brik heard.
+  const heardPending = Boolean(
+    rec && decision === "pending" && !record?.result && !record?.heard_confirmed_at,
+  );
   const canDecide =
-    decision === "pending" || (phase === "error" && decision === "approved" && !record?.result);
+    !heardPending &&
+    (decision === "pending" || (phase === "error" && decision === "approved" && !record?.result));
 
   const runningLabel =
     phase === "splitting"
@@ -177,6 +188,23 @@ export default function BrikRecommendationCard({
         )}
 
         {rec && (
+          <HeardPanel
+            key={record?.id}
+            input={rec.input}
+            confirmed={!heardPending}
+            editable={decision === "pending" && !running && phase !== "loading" && Boolean(onCorrect)}
+            onConfirm={() => onConfirmHeard?.()}
+            onCorrect={(body) => onCorrect?.(body)}
+          />
+        )}
+
+        {rec && heardPending && (
+          <p className="text-[11px] text-[var(--text-secondary)]" data-testid="brik-heard-hint">
+            {t("brik.heard.hint")}
+          </p>
+        )}
+
+        {rec && !heardPending && (
           <>
             {rec.mix && (
               <section
@@ -227,29 +255,6 @@ export default function BrikRecommendationCard({
             <p className="text-sm text-[var(--text-primary)]" data-testid="brik-summary">
               {rec.summary}
             </p>
-
-            <label className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-              <span>{t("brik.genreLabel")}</span>
-              <select
-                aria-label={t("brik.genreLabel")}
-                value={rec.input.genre_source === "user" ? rec.input.genre : "auto"}
-                // Not while a proposal is loading: two recalculations would race.
-                disabled={running || phase === "loading" || !onGenreChange}
-                onChange={(e) => onGenreChange?.(e.target.value as BrikGenreChoice)}
-                className="min-w-0 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-1 text-[11px] text-[var(--text-primary)] disabled:opacity-50"
-              >
-                <option value="auto">
-                  {rec.input.genre_confident === false
-                    ? t("brik.genreUnsure")
-                    : t("brik.genreAuto", { genre: t(`brik.genres.${rec.input.detected_genre ?? rec.input.genre}`) })}
-                </option>
-                {BRIK_GENRES.map((g) => (
-                  <option key={g} value={g}>
-                    {t(`brik.genres.${g}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
 
             {rec.warnings.length > 0 && (
               <ul className="space-y-1.5" aria-label={t("brik.warnings")}>

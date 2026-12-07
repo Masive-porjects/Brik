@@ -42,12 +42,14 @@ from audiomind.analysis.tonal_balance import (
     deviation_at,
     tonal_deviations,
 )
+from audiomind.analysis.key import KeyEstimate
 from audiomind.models.audio import AnalysisResult, AudioVerdict
 from audiomind.models.brik import (
     AdjustableParam,
     BrikRecommendation,
     MasterRecommendation,
     MixRecommendation,
+    MixState,
     ParameterAdjustment,
     PresetId,
     RecommendationInput,
@@ -606,6 +608,12 @@ def _mix_reason(
     return ("Lo que medimos: " + "; ".join(reasons) + ".")[:400]
 
 
+def _marked_reason(reason: str, marked: MixState | None) -> str:
+    if marked != "unmixed":
+        return reason
+    return ("Lo marcaste como sin mezclar. " + reason)[:400]
+
+
 def _summary(route: str, preset_name: str, target: float, mixing: bool) -> str:
     if mixing:
         return (
@@ -620,6 +628,36 @@ def _summary(route: str, preset_name: str, target: float, mixing: bool) -> str:
     return f"Proponemos masterizar con {preset_name} a {fmt(target)} LUFS."
 
 
+def detected_mix_state(analysis: AnalysisResult, verdict: AudioVerdict) -> MixState:
+    """Where the track is, as the analysis heard it (Bloque 5C, C1)."""
+    if analysis.is_already_mastered:
+        return "mastered"
+    return "unmixed" if verdict.recommended_path == "mix_then_master" else "mixed"
+
+
+def _as_marked(
+    analysis: AnalysisResult, verdict: AudioVerdict, state: MixState
+) -> tuple[AnalysisResult, AudioVerdict]:
+    """The analysis and verdict as the user's correction says (C1): the rules
+    then run unchanged on what the user confirmed."""
+    route = "mix_then_master" if state == "unmixed" else "master_only"
+    reason = {
+        "unmixed": "raw_mix_detected",
+        "mixed": "finished_mix_detected",
+        "mastered": "already_mastered",
+    }[state]
+    verdict_update: dict[str, object] = {
+        "needs_mix": state == "unmixed",
+        "recommended_path": route,
+    }
+    if verdict.reasoning_key != "unmeasurable":
+        verdict_update["reasoning_key"] = reason
+    return (
+        analysis.model_copy(update={"is_already_mastered": state == "mastered"}),
+        verdict.model_copy(update=verdict_update),
+    )
+
+
 def build_recommendation(
     analysis: AnalysisResult,
     verdict: AudioVerdict,
@@ -628,6 +666,9 @@ def build_recommendation(
     spectrum_measured: bool | None = None,
     band_energies_db: list[float] | None = None,
     genre_override: str | None = None,
+    mix_state_override: MixState | None = None,
+    key: KeyEstimate | None = None,
+    instruments: list[str] | None = None,
 ) -> BrikRecommendation:
     """The proposal for one measured track. Pure; see the module docstring.
 
@@ -642,7 +683,15 @@ def build_recommendation(
             tonal moves through ``tonal_balance`` (Bloque 5B, IA4).
         genre_override: A genre the user picked in the card (IA3). It is
             trusted as confident, and the analysis' guess is kept beside it.
+        mix_state_override: "Corregir" in "Lo que escuché" (Bloque 5C, C1):
+            the user says the track is unmixed, mixed or already mastered,
+            and the route follows it.
+        key: The estimated key (``analysis.key``), shown, never acted on.
+        instruments: The stems that carry sound, once separated.
     """
+    heard_state = detected_mix_state(analysis, verdict)
+    if mix_state_override is not None:
+        analysis, verdict = _as_marked(analysis, verdict, mix_state_override)
     detected = analysis.detected_genre or "other"
     chosen = genre_override is not None
     genre: str = genre_override if genre_override is not None else detected
@@ -658,6 +707,7 @@ def build_recommendation(
     target = float(chain["target_lufs"])
     ceiling = float(chain.get("limiter_ceiling_db", -1.0))
 
+    quality = _quality_reasons(analysis, deviations)
     adjustments: list[ParameterAdjustment] = []
     if measurable:
         for rule in (_brightness(deviations), _compression(analysis)):
@@ -679,7 +729,11 @@ def build_recommendation(
     return BrikRecommendation(
         route=verdict.recommended_path,
         summary=_summary(verdict.recommended_path, chain["display_name"], target, mixing),
-        mix_reason=_mix_reason(analysis, verdict, deviations) if mixing else None,
+        mix_reason=_marked_reason(
+            _mix_reason(analysis, verdict, deviations), mix_state_override
+        )
+        if mixing
+        else None,
         input=RecommendationInput(
             genre=genre,
             genre_confidence=round(float(analysis.genre_confidence), 2),
@@ -702,6 +756,15 @@ def build_recommendation(
                 ToneReading(band_hz=d.band_hz, deviation_db=d.deviation_db)
                 for d in deviations
             ],
+            mix_state=mix_state_override or heard_state,
+            mix_state_source="user" if mix_state_override else "detected",
+            detected_mix_state=heard_state,
+            key_tonic=key.tonic if key else None,
+            key_mode=key.mode if key else None,
+            key_confidence=key.confidence if key else None,
+            recording_quality="limited" if quality else "good",
+            recording_issues=[issue[:200] for issue in quality],
+            instruments=list(instruments or []),
         ),
         master=MasterRecommendation(
             preset_id=preset_id,

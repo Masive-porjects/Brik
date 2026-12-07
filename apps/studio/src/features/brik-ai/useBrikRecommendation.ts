@@ -19,7 +19,7 @@ import {
   latestBrikRecommendation,
   type BrikRecommendationRecord,
   type BrikRecommendationResult,
-  type BrikGenreChoice,
+  type BrikCreateBody,
 } from "./api";
 import { brikMasterParams, brikMixOptions } from "./applyRecommendation";
 
@@ -261,17 +261,18 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }
   }, [decide]);
 
-  /** Ask for a fresh proposal (after a discard or a new mix), or one for the
-   *  genre the user picked (Bloque 5B, IA3; the project keeps the choice). */
-  const refresh = useCallback(async (genre?: BrikGenreChoice) => {
+  /** Ask for a fresh proposal (after a discard or a new mix), or one from
+   *  what the user corrected in "Lo que escuché" (5C C1: genre and mix
+   *  state; the project keeps both). */
+  const refresh = useCallback(async (body?: BrikCreateBody) => {
     const { projectId: pid } = depsRef.current;
     if (!pid) return;
     setPhase("loading");
     setError(null);
     setMixSkipped(false);
     try {
-      const created = genre
-        ? await createBrikRecommendation(pid, undefined, genre)
+      const created = body
+        ? await createBrikRecommendation(pid, undefined, body)
         : await createBrikRecommendation(pid);
       setRecord(created);
       setPhase("ready");
@@ -304,5 +305,14 @@ export function useBrikRecommendation(deps: BrikRecommendationDeps) {
     }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   }, [record, current, currentKey, decide]);
 
-  return { record, phase, progress, error, mixSkipped, approve, adjust, discard, refresh };
+  /** "Es correcto" in "Lo que escuché" (5C C1): kept on the proposal. */
+  const confirmHeard = useCallback(async () => {
+    try {
+      await decide({ confirm_heard: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [decide]);
+
+  return { record, phase, progress, error, mixSkipped, approve, adjust, discard, refresh, confirmHeard };
 }

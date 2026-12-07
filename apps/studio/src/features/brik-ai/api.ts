@@ -56,7 +56,21 @@ export interface BrikRecommendationInput {
   genre_confident?: boolean;
   genre_source?: "detected" | "user";
   detected_genre?: string | null;
+  /** "Lo que escuché" (Bloque 5C, C1). Optional: older records lack them. */
+  mix_state?: BrikMixState;
+  mix_state_source?: "detected" | "user";
+  detected_mix_state?: BrikMixState | null;
+  key_tonic?: string | null;
+  key_mode?: "major" | "minor" | null;
+  key_confidence?: number | null;
+  recording_quality?: "good" | "limited";
+  recording_issues?: string[];
+  instruments?: string[];
 }
+
+/** Where the track is in production (Bloque 5C, C1). */
+export type BrikMixState = "unmixed" | "mixed" | "mastered";
+export const BRIK_MIX_STATES: readonly BrikMixState[] = ["unmixed", "mixed", "mastered"];
 
 export interface BrikParameterAdjustment {
   param: BrikAdjustableParam;
@@ -130,6 +144,8 @@ export interface BrikRecommendationRecord {
   decision: BrikDecision;
   decided_at: string | null;
   result: BrikRecommendationResult | null;
+  /** The user confirmed or corrected "Lo que escuché" (Bloque 5C, C1). */
+  heard_confirmed_at?: string | null;
 }
 
 /** Genres the card offers (the analyzer ids; Bloque 5B, IA3). */
@@ -169,13 +185,20 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
   };
 }
 
+/** What the user corrected or confirmed in "Lo que escuché" (5C, C1). */
+export interface BrikCreateBody {
+  genre?: BrikGenreChoice;
+  mix_state?: BrikMixState | "auto";
+  confirmed?: boolean;
+}
+
 /** Measure the project's audio and keep a new (pending) proposal. */
 export async function createBrikRecommendation(
   projectId: string,
   signal?: AbortSignal,
-  genre?: BrikGenreChoice,
+  body?: BrikCreateBody,
 ): Promise<BrikRecommendationRecord> {
-  const init: RequestInit = genre ? json("POST", { genre }) : { method: "POST" };
+  const init: RequestInit = body ? json("POST", body) : { method: "POST" };
   const res = await apiRequest(brikUrl(projectId), { ...init, signal });
   return res.json();
 }
@@ -197,6 +220,7 @@ export async function decideBrikRecommendation(
   body: {
     decision?: Exclude<BrikDecision, "pending">;
     result?: BrikRecommendationResult;
+    confirm_heard?: boolean;
   },
 ): Promise<BrikRecommendationRecord> {
   const res = await apiRequest(

@@ -72,6 +72,12 @@ Destination = Literal["streaming"]
 
 TextSource = Literal["rules", "llm"]
 
+#: Where the track is in production, as Brik heard it or the user corrected
+#: it (Bloque 5C, C1): it decides whether the proposal mixes first.
+MixState = Literal["unmixed", "mixed", "mastered"]
+
+RecordingQuality = Literal["good", "limited"]
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -104,6 +110,21 @@ class RecommendationInput(_Strict):
     spectrum_measured: bool
     deficiencies: list[Deficiency] = Field(default_factory=list)
     tone: list[ToneReading] = Field(default_factory=list)
+    # ── "Lo que escuché" (Bloque 5C, C1). Defaults keep older records loading.
+    mix_state: MixState = "mixed"
+    mix_state_source: Literal["detected", "user"] = "detected"
+    detected_mix_state: MixState | None = None
+    #: Estimated key (``analysis.key``), or ``None`` when not tonal enough or
+    #: the original was not on disk.
+    key_tonic: str | None = Field(None, max_length=2)
+    key_mode: Literal["major", "minor"] | None = None
+    key_confidence: float | None = None
+    recording_quality: RecordingQuality = "good"
+    #: What limits the recording, in the card's words (empty when "good").
+    recording_issues: list[str] = Field(default_factory=list)
+    #: Instruments heard in the separated stems (``drums``, ``bass``,
+    #: ``vocals``, ``other``); empty until the stems exist.
+    instruments: list[str] = Field(default_factory=list)
 
 
 class ParameterAdjustment(_Strict):
@@ -193,3 +214,5 @@ class BrikRecommendationRecord(_Strict):
     decision: Decision = "pending"
     decided_at: datetime | None = None
     result: RecommendationResult | None = None
+    #: The user confirmed (or corrected) "Lo que escuché" (Bloque 5C, C1).
+    heard_confirmed_at: datetime | None = None

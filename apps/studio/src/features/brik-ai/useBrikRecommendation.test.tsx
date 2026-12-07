@@ -305,16 +305,32 @@ describe("useBrikRecommendation", () => {
     expect(result.current.phase).toBe("done");
   });
 
-  it("5B IA3: picking a genre asks for a new proposal for that genre", async () => {
+  it("5B IA3 / 5C C1: a correction asks for a new proposal from what the user confirmed", async () => {
     api.latestBrikRecommendation.mockResolvedValue(brikRecord());
     api.createBrikRecommendation.mockResolvedValue(brikRecord({ id: "rec-2" }));
     const { result } = renderHook(() => useBrikRecommendation(deps()));
     await waitFor(() => expect(result.current.phase).toBe("ready"));
 
-    await act(() => result.current.refresh("jazz"));
+    await act(() => result.current.refresh({ genre: "jazz", mix_state: "unmixed", confirmed: true }));
 
-    expect(api.createBrikRecommendation).toHaveBeenCalledWith("p-1", undefined, "jazz");
+    expect(api.createBrikRecommendation).toHaveBeenCalledWith("p-1", undefined, {
+      genre: "jazz",
+      mix_state: "unmixed",
+      confirmed: true,
+    });
     expect(result.current.record?.id).toBe("rec-2");
+  });
+
+  it("5C C1: Es correcto keeps the confirmation on the proposal", async () => {
+    api.latestBrikRecommendation.mockResolvedValue(brikRecord({ heard_confirmed_at: null }));
+    api.decideBrikRecommendation.mockResolvedValue(brikRecord({ heard_confirmed_at: "2026-12-06T11:00:00Z" }));
+    const { result } = renderHook(() => useBrikRecommendation(deps()));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+
+    await act(() => result.current.confirmHeard());
+
+    expect(api.decideBrikRecommendation).toHaveBeenCalledWith("p-1", "rec-1", { confirm_heard: true });
+    expect(result.current.record?.heard_confirmed_at).toBe("2026-12-06T11:00:00Z");
   });
 
   it("5B review M2: a reload keeps showing that the mix was skipped", async () => {
