@@ -10,7 +10,7 @@
   preview de Vercel de la rama).
 - `main` es producción (`brikmusic.online`). Solo avanza por **fast-forward** desde `develop`
   (`git push waveia develop:main`), nunca con commits propios: así no hay conflictos ni historias divergentes.
-- `integration/r1-22` quedó igual a `develop` (`3814dab`) y ya no recibe trabajo nuevo.
+- `integration/r1-22` quedó igual a `develop` el 2026-12-08 y ya no recibe trabajo nuevo.
 - El 2026-12-08 `main` (`1e94777`) es ancestro de `develop`: el primer paso a producción es un fast-forward de
   211 commits, sin conflictos de git. Lo que lo hace delicado es el entorno, no el merge.
 
