@@ -71,3 +71,14 @@ describe("MasteringHeader on narrow screens", () => {
     expect(actions?.className.split(" ")).not.toContain("shrink-0");
   });
 });
+
+// Beta feedback 2026-12-08: the BrikMaster mark takes the user back to the
+// landing page without signing them out (a plain link; the session stays).
+describe("MasteringHeader brand", () => {
+  it("links the BrikMaster mark to the landing page", () => {
+    header(true);
+    const home = screen.getByRole("link", { name: "Ir al inicio" });
+    expect(home.getAttribute("href")).toBe("/");
+    expect(home.textContent).toContain("BrikMaster");
+  });
+});

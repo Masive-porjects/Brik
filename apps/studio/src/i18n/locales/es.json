@@ -35,6 +35,7 @@
   },
   "nav": {
     "home": "Inicio",
+    "goHome": "Ir al inicio",
     "myTracks": "Mis Canciones",
     "masteringModeAria": "Elige cómo quieres masterizar",
     "manualMode": "Manual",

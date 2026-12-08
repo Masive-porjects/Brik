@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   Menu,
@@ -79,17 +80,22 @@ export default function MasteringHeader({
   return (
     <nav className="sticky top-0 z-[100] flex flex-wrap items-center justify-between gap-y-2 px-4 lg:px-6 py-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-xl border-b border-[var(--border-subtle)]">
       <div className="flex items-center gap-2.5 flex-wrap">
-        <div className="rounded-full px-3.5 py-1.5 glass flex items-center gap-2 border border-[var(--border-subtle)]">
+        {/* Back to the landing page; a plain link, so the session stays open. */}
+        <Link
+          href="/"
+          aria-label={t("nav.goHome", "Ir al inicio")}
+          className="rounded-full px-3.5 py-1.5 glass flex items-center gap-2 border border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/50 transition-colors"
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={`${BASE_PATH}/brand/mascota-3d.webp`}
-            alt="Brik Ghost Logo"
+            alt=""
             className="w-5 h-5 rounded-md object-contain shrink-0"
           />
           <span className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
             BrikMaster<span className="text-[var(--accent-primary)]">.</span>
           </span>
-        </div>
+        </Link>
 
         {currentView !== "upload" && session && (
           <TrackChip
