@@ -1856,7 +1856,7 @@ describe('session/job routes — Supabase bearer (ownership)', () => {
     { name: 'processAudio', url: `${API}/session/${SID}/process`, run: () => processAudio(SID, DEFAULT_PARAMS) },
     { name: 'resetSession', url: `${API}/session/${SID}/reset`, run: () => resetSession(SID) },
     { name: 'renderReference', url: `${API}/session/${SID}/reference/p1`, run: () => renderReference(SID, 'p1') },
-    { name: 'splitStems', url: `${API}/session/${SID}/split?model=htdemucs`, run: () => splitStems(SID) },
+    { name: 'splitStems', url: `${API}/session/${SID}/split`, run: () => splitStems(SID) },
     { name: 'listStems', url: `${API}/session/${SID}/stems`, run: () => listStems(SID) },
     { name: 'downloadStem', url: `${API}/session/${SID}/stem/drums`, run: () => downloadStem(SID, 'drums') },
     { name: 'fetchStemsManifest', url: `${API}/session/${SID}/stems-manifest`, run: () => fetchStemsManifest(SID) },

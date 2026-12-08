@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from audiomind.config import settings
-from audiomind.processing.splitter import STEM_NAMES, split_audio
+from audiomind.processing.splitter import STEM_NAMES, default_model, split_audio
 from audiomind.services import demo_guard, object_keys, storage, usage_meter
 from audiomind.services.job_store import JobStatus, get_job_store
 
@@ -48,9 +48,6 @@ logger = logging.getLogger(__name__)
 #: honesty contract as the mix and mastering jobs.
 _RUNNING_PROGRESS = 0
 _DONE_PROGRESS = 100
-
-_DEFAULT_MODEL = "htdemucs"
-
 
 @dataclass(frozen=True)
 class SeparateSubmitOutcome:
@@ -68,7 +65,7 @@ def submit_separate_job(
     project_id: str,
     asset_id: str,
     media_hash: str | None,
-    model: str = _DEFAULT_MODEL,
+    model: str | None = None,
     background_tasks: Any,
 ) -> SeparateSubmitOutcome:
     """Register a separate job (or reuse a finished one) and enqueue the work.
@@ -175,7 +172,7 @@ def _execute(job_id: str) -> dict[str, Any]:
     user_id = meta.get("user_id")
     project_id = meta.get("project_id")
     asset_id = meta.get("asset_id")
-    model = meta.get("model") or _DEFAULT_MODEL
+    model = meta.get("model") or default_model()
     if not (user_id and project_id and asset_id):
         raise RuntimeError(f"Separate job {job_id} is missing its context (meta)")
 

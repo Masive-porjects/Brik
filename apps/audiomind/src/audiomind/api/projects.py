@@ -321,7 +321,7 @@ class SeparateRequest(BaseModel):
     """Body of ``POST /projects/{id}/separate``."""
 
     asset_id: str = Field(..., max_length=64)
-    model: str = Field(default="htdemucs", max_length=40)
+    model: str | None = Field(default=None, max_length=40)
 
 
 class SeparateSubmitOut(BaseModel):

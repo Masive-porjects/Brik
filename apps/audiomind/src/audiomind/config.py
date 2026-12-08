@@ -348,6 +348,16 @@ class Settings(BaseSettings):
             "MATCH_EQ_RELEASED_BASELINE", "AUDIOMIND_MATCH_EQ_RELEASED_BASELINE"
         ),
     )
+    # DEMUCS_6S (Bloque 6 Q1): separate with htdemucs_6s (adds guitar and
+    # piano). The four canonical stems stay what the mix reads (``other`` =
+    # guitar + piano + the rest); the instruments are kept apart for the
+    # stems panel. Measured on the bench (7 songs, 4 threads): ~1.06x the time
+    # of htdemucs and the same peak memory (4.9-5.7 GB). OFF until the
+    # owner's blind test decides.
+    demucs_6s: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("DEMUCS_6S", "AUDIOMIND_DEMUCS_6S"),
+    )
 
     model_config = {
         "env_prefix": "AUDIOMIND_",

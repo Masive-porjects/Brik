@@ -34,6 +34,51 @@ logger = logging.getLogger(__name__)
 
 STEM_NAMES = ("drums", "bass", "other", "vocals")
 
+#: Bloque 6 Q1: the six-stem model, behind ``settings.demucs_6s``.
+FOUR_STEM_MODEL = "htdemucs"
+SIX_STEM_MODEL = "htdemucs_6s"
+#: What htdemucs_6s adds; they are folded into the canonical ``other``.
+INSTRUMENT_NAMES = ("guitar", "piano")
+#: Sub-folder of a stems dir with the six-stem instruments (guitar, piano and
+#: the six-stem "other": synths, keys, effects).
+INSTRUMENTS_DIR = "instruments"
+
+
+def default_model() -> str:
+    """The separation model the product uses today (flag ``DEMUCS_6S``)."""
+    return SIX_STEM_MODEL if settings.demucs_6s else FOUR_STEM_MODEL
+
+
+def _fold_instruments(target: Path, result: dict[str, Any]) -> dict[str, Any]:
+    """Keep the six-stem instruments apart; make ``other`` their sum.
+
+    Everything downstream reads the four canonical stems, so the canonical
+    ``other`` must carry the same material it carries with four stems:
+    guitar + piano + the six-stem "other". The three originals move to
+    ``instruments/`` for the stems panel.
+    """
+    instruments_dir = target / INSTRUMENTS_DIR
+    instruments_dir.mkdir(parents=True, exist_ok=True)
+    rest = target / "other.wav"
+    parts = [target / f"{name}.wav" for name in INSTRUMENT_NAMES] + [rest]
+    missing = [p.name for p in parts if not p.is_file()]
+    if missing:
+        raise RuntimeError(f"Six-stem separation returned no audio for: {missing}")
+    audio = [sf.read(str(p), always_2d=True, dtype="float32") for p in parts]
+    sample_rate = audio[0][1]
+    length = max(a.shape[0] for a, _ in audio)
+    folded = np.zeros((length, audio[0][0].shape[1]), dtype=np.float32)
+    for data, _ in audio:
+        folded[: data.shape[0]] += data
+    info = sf.info(str(rest))
+    instrument_paths: dict[str, str] = {}
+    for part in parts:
+        moved = instruments_dir / part.name
+        part.replace(moved)
+        instrument_paths[part.stem] = str(moved)
+    sf.write(str(rest), folded, sample_rate, subtype=info.subtype)
+    return {**result, "instrument_stems": instrument_paths}
+
 #: Stems cache. Separation costs ~28 s per 10 s of audio (measured), and
 #: ``build_mix`` calls ``split_audio`` on EVERY render — without this, each
 #: iteration of an agentic mix loop pays Demucs again from scratch.
@@ -88,6 +133,11 @@ def _cached_result(
     for name in STEM_NAMES:
         if not (stems.get(name) and Path(stems[name]).is_file()):
             return None
+    if model == SIX_STEM_MODEL:
+        instruments = manifest.get("instrument_stems") or {}
+        for name in (*INSTRUMENT_NAMES, "other"):
+            if not (instruments.get(name) and Path(instruments[name]).is_file()):
+                return None
 
     logger.info(
         "Stem cache HIT en %s: se reusan los 4 stems, Demucs NO vuelve a correr",
@@ -121,7 +171,7 @@ def _write_manifest(
 def split_audio(
     input_path: str | Path,
     output_dir: str | Path | None = None,
-    model: str = "htdemucs",
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Run Demucs source separation on an audio file.
 
@@ -133,8 +183,11 @@ def split_audio(
         input_path: Path to the audio file to separate.
         output_dir: Where to save stem WAV files. Defaults to
             ``settings.output_dir / {stemming_id}``.
-        model: Demucs model name. ``"htdemucs"`` (4 stems, faster) or
-            ``"htdemucs_ft"`` (bag-of-specialists, higher quality).
+        model: Demucs model name. ``None`` = :func:`default_model` (the
+            ``DEMUCS_6S`` flag). ``"htdemucs"`` (4 stems, faster),
+            ``"htdemucs_ft"`` (bag-of-specialists, higher quality) or
+            ``"htdemucs_6s"`` (adds guitar and piano: the result also carries
+            ``instrument_stems`` and ``other`` is their sum with the rest).
 
     Returns:
         ``{
@@ -146,6 +199,7 @@ def split_audio(
         }``
         plus ``"cache_hit": True`` on a reuse.
     """
+    model = model or default_model()
     source = Path(input_path)
     target = _resolve_output_dir(source, output_dir)
 
@@ -157,9 +211,11 @@ def split_audio(
         result = _split_audio_in_process(source, target, model)
     else:
         result = _split_audio_isolated(source, target, model)
+    if model == SIX_STEM_MODEL:
+        result = _fold_instruments(target, result)
 
     _write_manifest(target, source, model, result)
-    return result
+    return {**result, "model": model}
 
 
 def _resolve_output_dir(input_path: str | Path, output_dir: str | Path | None) -> Path:

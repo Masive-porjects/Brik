@@ -251,7 +251,9 @@ function demoBackend(sessionId: string, identity: SessionIdentity): StudioBacken
     stems: async () => {
       const manifest = await fetchStemsManifest(sessionId);
       return Object.entries(manifest.stems)
-        .filter(([, entry]) => entry.exists)
+        // Six-stem instruments (Bloque 6 Q1) are PART of "other": the engine
+        // takes the four canonical stems only, or it would play them twice.
+        .filter(([, entry]) => entry.exists && !entry.part_of)
         .map(([name]) => name);
     },
     // A demo session serves its stems from disk: nothing to publish.

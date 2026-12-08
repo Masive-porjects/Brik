@@ -264,6 +264,21 @@ describe('studioBackend', () => {
     for (const fn of Object.values(demo)) expect(fn).not.toHaveBeenCalled();
   });
 
+  it('a six-stem session still hands the engine the four canonical stems (Bloque 6 Q1)', async () => {
+    demo.fetchStemsManifest.mockResolvedValue({
+      stems: {
+        other: { exists: true },
+        vocals: { exists: true },
+        guitar: { exists: true, part_of: 'other' },
+        rest: { exists: true, part_of: 'other' },
+      },
+    });
+    const guest = studioBackend({ mode: 'demo', sessionId: 's-1' });
+
+    // Guitar and the rest are already inside "other": playing them too would double them.
+    expect(await guest.stems()).toEqual(['other', 'vocals']);
+  });
+
   it('a demo session keeps the agent session routes', async () => {
     demo.fetchStemsManifest.mockResolvedValue({
       stems: { bass: { exists: true }, vocals: { exists: false } },

@@ -805,14 +805,18 @@ export interface StemSplitResult {
   stems: Record<string, string>;
   sample_rate: number;
   duration_seconds: number;
+  /** Six-stem separation only: guitar, piano, rest (Bloque 6 Q1). */
+  instruments?: string[];
 }
 
 export async function splitStems(
   sessionId: string,
-  model: string = "htdemucs",
+  /** Omitted: the backend's model (flag DEMUCS_6S, Bloque 6 Q1). */
+  model?: string,
 ): Promise<StemSplitResult> {
+  const query = model ? `?model=${encodeURIComponent(model)}` : "";
   const res = await authorizedFetch(
-    `${API_BASE}/session/${sessionId}/split?model=${model}`,
+    `${API_BASE}/session/${sessionId}/split${query}`,
     { method: "POST" },
   );
   if (!res.ok) {
@@ -848,6 +852,9 @@ export interface StemManifestEntry {
   download_url: string | null;
   format: string;
   size_bytes: number;
+  /** Six-stem instruments (guitar, piano, rest) name the canonical stem
+   *  they are part of: "other" (Bloque 6 Q1). */
+  part_of?: string;
 }
 
 export interface StemsManifest {
