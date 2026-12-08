@@ -24,7 +24,12 @@
     "AUDIOMIND_SESSION_TTL_MINUTES": "0",
     "AUDIOMIND_DEBUG": "false",
     // Only "production" may write to the production R2 bucket (storage.py).
-    "AUDIOMIND_ENVIRONMENT": "production"
+    "AUDIOMIND_ENVIRONMENT": "production",
+    // Owner decision 2026-12-08: "Brik IA recomienda, tú apruebas" ships to
+    // production as tested in develop; the LLM wording stays off (BRIK_AI_LLM)
+    // and every Bloque 6 sound flag stays at its default (off).
+    "BRIK_AI_RECOMMEND": "true",
+    "BRIK_AI_LLM": "false"
   },
   "containers": [
     {
