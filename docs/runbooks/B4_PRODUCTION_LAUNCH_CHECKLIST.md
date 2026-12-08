@@ -3,6 +3,32 @@
 > Bloque 4 · checklist para el owner. Nada de esto se ejecuta sin su decisión. Producción: Worker
 > `waveai-orchestrator`, bucket `brikmaster-outputs`, Supabase `cugltenppujxjuesrqim`, Vercel Production.
 
+## Flujo de ramas (decisión del owner, 2026-12-08)
+
+- `develop` (en `waveia`, `Masive-porjects/Brik`) es la rama de trabajo: todo cambio nuevo se hace ahí (o en una rama
+  corta que se integra a `develop`) y se prueba en develop (Worker `waveai-orchestrator-develop`, Supabase develop,
+  preview de Vercel de la rama).
+- `main` es producción (`brikmusic.online`). Solo avanza por **fast-forward** desde `develop`
+  (`git push waveia develop:main`), nunca con commits propios: así no hay conflictos ni historias divergentes.
+- `integration/r1-22` quedó igual a `develop` (`3814dab`) y ya no recibe trabajo nuevo.
+- El 2026-12-08 `main` (`1e94777`) es ancestro de `develop`: el primer paso a producción es un fast-forward de
+  211 commits, sin conflictos de git. Lo que lo hace delicado es el entorno, no el merge.
+
+## Orden de salida (no empujar `main` antes del paso 4)
+
+Si Vercel Production publica `main` automáticamente, empujar `main` saca el Studio nuevo contra un backend y una
+base viejos (las claves de `audio_assets` cambiaron de forma, ver "Despliegue"). Por eso `main` va casi al final:
+
+1. Owner: todo lo de "Datos y respaldo", "Claves", "Vercel" (Node 24.x o 26.x, variables), "Supabase Auth" y
+   "CORS" de abajo.
+2. Respaldo `supabase db dump` de producción y migraciones **antes del deploy**: las de `supabase/migrations/`
+   posteriores a `main` (`20261203120000`, `20261204120000`, `20261204120100`, `20261204130100`,
+   `20261204140000`), verificando cada una.
+3. Worker de producción: `npm run deploy:prod` desde `apps/orchestrator` en el commit de `develop` que sale, y
+   `/health` = 200.
+4. `git push waveia develop:main` → Vercel Production (o promoción del preview verificado).
+5. Migraciones **después del deploy** (`supabase/pending-migrations/`) y la "Verificación posterior".
+
 ## Datos y respaldo
 
 - [ ] Plan de Supabase decidido: Free no tiene backups; Pro trae backups diarios (backlog B4).
