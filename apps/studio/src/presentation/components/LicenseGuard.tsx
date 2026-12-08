@@ -9,6 +9,7 @@ import FloatingNotes from "@/components/FloatingNotes";
 import FloatingGhosts from "@/components/FloatingGhosts";
 import BigGhostWithNotes from "@/components/BigGhostWithNotes";
 import { LICENSE_KEY_STORAGE_KEY } from "@/adapters/api/licenseStorage";
+import { useTranslation } from "@/i18n/useTranslation";
 
 interface LicenseGuardProps {
   children: React.ReactNode;
@@ -21,6 +22,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
   const [error, setError] = useState<string | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [activating, setActivating] = useState(false);
+  const { t } = useTranslation();
 
   /* Check license on mount — siempre llama al backend con timeout de seguridad */
   useEffect(() => {
@@ -105,12 +107,12 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Error al activar la licencia",
+        err instanceof Error ? err.message : t("license.activateError"),
       );
     } finally {
       setActivating(false);
     }
-  }, [keyInput]);
+  }, [keyInput, t]);
 
   /* ── Loading state ────────────────────────────────── */
   if (status === "loading") {
@@ -230,7 +232,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
         </h1>
 
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6 relative z-10">
-          Sistema Protegido. Ingresá tu clave de licencia para continuar.
+          {t("license.locked")}
         </p>
 
         {/* Input */}
@@ -247,7 +249,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleActivate();
               }}
-              placeholder="Ingresá tu clave de licencia"
+              placeholder={t("license.placeholder")}
               disabled={activating}
               className="w-full pl-9 pr-3 py-2 text-sm text-[var(--text-primary)]
                 bg-transparent border-b border-[var(--border-subtle)]
@@ -268,7 +270,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
               background: "var(--accent-primary)",
             }}
           >
-            {activating ? "..." : "Activar"}
+            {activating ? "..." : t("license.activate")}
           </button>
         </div>
 

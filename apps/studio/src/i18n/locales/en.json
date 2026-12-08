@@ -1239,6 +1239,12 @@
     "noTraining": "Your music is yours. We never use it to train any AI.",
     "dictationNotice": "When you dictate, your voice (not your music) is sent to an external service to transcribe it."
   },
+  "license": {
+    "locked": "Protected system. Enter your license key to continue.",
+    "placeholder": "Enter your license key",
+    "activate": "Activate",
+    "activateError": "The license could not be activated"
+  },
   "abReview": {
     "title": "Blind comparison",
     "intro": "Each song in two or more versions (A, B, C…) at the same loudness. Listen and note which you prefer; the key is not here.",

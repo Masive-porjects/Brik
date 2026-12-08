@@ -1239,6 +1239,12 @@
     "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA.",
     "dictationNotice": "Al dictar, tu voz (no tu música) se envía a un servicio externo para transcribirla."
   },
+  "license": {
+    "locked": "Sistema protegido. Ingresa tu clave de licencia para continuar.",
+    "placeholder": "Ingresa tu clave de licencia",
+    "activate": "Activar",
+    "activateError": "No se pudo activar la licencia"
+  },
   "abReview": {
     "title": "Comparación a ciegas",
     "intro": "Cada canción en dos o más versiones (A, B, C…) al mismo volumen. Escucha y anota cuál prefieres; la clave no está aquí.",
