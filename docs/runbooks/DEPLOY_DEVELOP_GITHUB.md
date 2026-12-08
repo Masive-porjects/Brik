@@ -6,6 +6,11 @@ step fails the run if `deploy:develop` ever stops targeting `--env develop`.
 
 ## How to run it
 
+GitHub only shows the **Run workflow** button for a `workflow_dispatch` workflow whose file exists on the default
+branch (`main`). Until this file reaches `main`, the button does not appear; `gh workflow run deploy-develop.yml
+--ref integration/r1-22` may be refused as "workflow not found" for the same reason (not verified here). Merging the
+workflow file to `main` is the reliable path, and it is safe: the workflow only ever deploys develop.
+
 GitHub → **Actions** → **deploy-develop** → **Run workflow** → pick the branch (for now `integration/r1-22`) → **Run**.
 The last step calls `https://waveai-orchestrator-develop.waveiamusic.workers.dev/health` and fails if it does not
 answer `{"status":"ok"}`.
