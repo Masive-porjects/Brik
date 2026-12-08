@@ -38,6 +38,8 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from audiomind.processing.separation_quality import bleed_estimate
+
 #: Loudness all sides of a song end up at must agree within this (LU).
 MATCH_TOLERANCE_LU = 0.1
 AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".aif", ".aiff", ".m4a", ".ogg")
@@ -169,9 +171,6 @@ def _slug(name: str) -> str:
 
 #: A sample at or above this magnitude counts as clipped.
 CLIP_LEVEL = 0.999
-#: A stem's energy in a time-frequency bin where another stem is this much
-#: louder is counted as leaked (faint residue under a dominant source).
-BLEED_MARGIN_DB = 15.0
 #: Below this (LUFS) a vocal stem is treated as empty.
 NO_VOICE_LUFS = -50.0
 #: A vocal stem this far below the instrumental (LU) or closer is a voice;
@@ -251,57 +250,6 @@ def measure(audio: np.ndarray, sr: int, genre: str | None) -> dict[str, Any]:
         "channels": int(audio.shape[1]),
         "duration_s": round(audio.shape[0] / sr, 1),
     }
-
-
-def _power_frames(mono: np.ndarray, start: int, count: int, n_fft: int, hop: int) -> np.ndarray:
-    window = np.hanning(n_fft).astype(np.float32)
-    frames = []
-    for k in range(start, start + count):
-        chunk = mono[k * hop : k * hop + n_fft]
-        if chunk.shape[0] < n_fft:
-            chunk = np.pad(chunk, (0, n_fft - chunk.shape[0]))
-        frames.append(chunk * window)
-    spectrum = np.fft.rfft(np.asarray(frames, dtype=np.float32), axis=1)
-    return (np.abs(spectrum) ** 2).astype(np.float32)
-
-
-def bleed_estimate(stems: dict[str, np.ndarray], sr: int, n_fft: int = 2048) -> dict[str, Any]:
-    """Share of each stem's energy that sits where another stem dominates.
-
-    An estimate of separation artifacts: energy of stem *i* in time-frequency
-    bins where some other stem is ``BLEED_MARGIN_DB`` louder is faint residue
-    of that other source (bleed). Disjoint sources score ~0 %. Stems are mono
-    arrays (or (samples, ch), averaged); processed in blocks to bound memory.
-    """
-    del sr  # the estimate is scale-free; kept for a uniform signature
-    hop = n_fft // 2
-    monos = {
-        name: (a.mean(axis=1) if a.ndim == 2 else a).astype(np.float32)
-        for name, a in stems.items()
-    }
-    length = max(m.shape[0] for m in monos.values())
-    n_frames = max(1, (length - n_fft) // hop + 1)
-    margin = np.float32(10 ** (BLEED_MARGIN_DB / 10))
-    leaked = dict.fromkeys(monos, 0.0)
-    total = dict.fromkeys(monos, 0.0)
-    for start in range(0, n_frames, 256):
-        count = min(256, n_frames - start)
-        power = {name: _power_frames(m, start, count, n_fft, hop) for name, m in monos.items()}
-        for name, p in power.items():
-            others = [q for other, q in power.items() if other != name]
-            if not others:
-                continue
-            loudest_other = np.maximum.reduce(others)
-            mask = loudest_other >= p * margin
-            leaked[name] += float(p[mask].sum())
-            total[name] += float(p.sum())
-    per_stem = {
-        name: round(100.0 * leaked[name] / total[name], 2) if total[name] > 0 else 0.0
-        for name in monos
-    }
-    energy = sum(total.values())
-    overall = 100.0 * sum(leaked.values()) / energy if energy > 0 else 0.0
-    return {"per_stem_pct": per_stem, "overall_pct": round(overall, 2)}
 
 
 def vocal_ratio_db(vocals: np.ndarray, instrumental: np.ndarray, sr: int) -> float | None:

@@ -200,6 +200,14 @@ def test_bleed_is_near_zero_for_disjoint_stems_and_grows_with_leakage() -> None:
     assert leaky["overall_pct"] > clean["overall_pct"]
 
 
+def test_the_bench_uses_the_engine_bleed_estimate_not_a_copy() -> None:
+    from audiomind.processing import separation_quality
+
+    # One implementation: the bench (and stems_6s_eval through it) imports it.
+    assert bench.bleed_estimate is separation_quality.bleed_estimate
+    assert "def bleed_estimate" not in _SCRIPT.read_text(encoding="utf-8")
+
+
 def test_a_missing_value_reads_as_a_dash() -> None:
     assert bench._fmt(None) == "—"
     assert "Ã" not in _SCRIPT.read_text(encoding="utf-8")  # no mojibake

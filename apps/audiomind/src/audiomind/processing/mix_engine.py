@@ -96,6 +96,7 @@ import soundfile as sf
 
 from audiomind.config import settings
 from audiomind.models.mix_metadata import MixMetadata
+from audiomind.processing import engineer_mix
 from audiomind.processing.adaptive_comp import AdaptiveCompressor
 from audiomind.processing.character import (
     CHARACTER_DEFAULT_SEED,
@@ -142,6 +143,7 @@ from audiomind.processing.render_versions import (
     render_version_buses,
 )
 from audiomind.processing.resample import resample_audio
+from audiomind.processing.separation_quality import bleed_estimate
 from audiomind.processing.spatial import mid_side_encode
 from audiomind.processing.splitter import STEM_NAMES, split_audio
 from audiomind.processing.stem_balance import compute_stem_balance
@@ -372,6 +374,20 @@ def _read_stem_channels(stem_path: str | Path) -> tuple[np.ndarray, int]:
         sr = int(f.samplerate)
         frames = f.read(dtype="float32", always_2d=True)
     return frames.T, sr
+
+
+def _read_engineer_source(input_path: str | Path, target_sr: int) -> np.ndarray | None:
+    """The source audio on the bus grid, for the engineer mix (Bloque 6 Q2).
+
+    Channels-first and resampled to the bus rate; ``None`` when the file
+    cannot be read (the engineer then skips the blend and the gain staging,
+    never a crash).
+    """
+    try:
+        audio, sr = _read_stem_channels(input_path)
+    except Exception:
+        return None
+    return resample_audio(audio, sr, target_sr)
 
 
 def _common_sr(stem_srs: list[int]) -> int:
@@ -741,6 +757,8 @@ def build_mix(
             "versions": {...},         # Paso 07, absent when with_versions=False
             "balance_report": {...}    # T4, absent unless auto_balance=True
             "trim_report": {...}       # T5, absent unless a manual trim ≠ 0 is set
+            "engineer_decisions": [...] # Bloque 6 Q2, absent unless
+                                        # settings.engineer_mix is on
         }``
         where each per-stem analysis dict carries ``integrated_lufs``,
         ``dynamic_range_db``, ``spectral_centroid`` and ``sample_rate``,
@@ -842,6 +860,14 @@ def build_mix(
 
     _report(25, "split")
 
+    # Bloque 6 Q2 — the ENGINEER MIX, behind ``settings.engineer_mix`` (read at
+    # call time). OFF: nothing below measures or changes anything and the
+    # payload gains no key (bit-identical routing). ON: every decision lands in
+    # ``engineer_decisions`` with its Spanish reason (the C3 change list).
+    engineer_decisions: list[dict[str, Any]] | None = (
+        [] if settings.engineer_mix else None
+    )
+
     # Read + resample every stem to the common bus rate. Paso 03 measures
     # the M/S position on the RESAMPLED stem (before any correction) and
     # applies the role PAN (vocals/bass/drums → center, other → inside the
@@ -890,7 +916,9 @@ def build_mix(
     # emphasis stage: one detection serves both when both are enabled.
     detected_genre = genre
     detected_confidence = genre_confidence
-    if (emphasis_enabled or auto_balance) and detected_genre is None:
+    if (
+        emphasis_enabled or auto_balance or engineer_decisions is not None
+    ) and detected_genre is None:
         detected_genre, detected_confidence = _measure_input_genre(input_path)
     if emphasis_enabled:
         emphasis_resolved = resolve_emphasis(
@@ -919,6 +947,14 @@ def build_mix(
         )
         for name in STEM_NAMES
     }
+
+    # S12 — how much of each stem is residue of another: a property of the
+    # separation, measured on the resampled stems before any routing.
+    engineer_bleed: dict[str, float] = {}
+    if engineer_decisions is not None:
+        engineer_bleed = bleed_estimate(
+            {name: resampled_stems[name].T for name in STEM_NAMES}, target_sr
+        )["per_stem_pct"]
 
     pan_report: dict[str, Any] | None = None
     if pan_profiles:
@@ -1015,6 +1051,25 @@ def build_mix(
         _report(40 + (stem_index + 1) * 8, "eq")
 
     _report(75, "dimension")
+
+    # Bloque 6 Q2 — the engineer's per-stem decisions (EQ, de-esser, centred
+    # lows, sidechain, masking, balance) on the processed stems, BEFORE the
+    # auto-balance and the manual faders (the human's trims stay on top). The
+    # stems dict and the bus list are updated together (same objects).
+    if engineer_decisions is not None:
+        engineered, stem_decisions = engineer_mix.engineer_stems(
+            processed_stems,
+            target_sr,
+            genre=detected_genre,
+            genre_confidence=detected_confidence,
+            presence=stem_presence,
+            bleed_pct=engineer_bleed,
+            bpm=bpm_used,
+        )
+        for stem_index, name in enumerate(STEM_NAMES):
+            processed_stems[name] = engineered[name]
+            bus_audio[stem_index] = engineered[name]
+        engineer_decisions.extend(stem_decisions)
 
     # T3/T4 — auto-balance: measure the processed stems and correct ONLY the
     # voice toward the genre target (emphasis weights), bounded by the
@@ -1188,6 +1243,13 @@ def build_mix(
                 BUS_COMPRESSOR_PROFILE["threshold_offset_db"]
             ):
                 bus_profile = scaled_bus
+    # Bloque 6 Q2 — the engineer glues the bus softly: the same profile at a
+    # gentler ratio, no makeup (the gain staging below sets the level).
+    if engineer_decisions is not None:
+        bus_profile = engineer_mix.soft_glue_profile(
+            bus_profile if bus_profile is not None else BUS_COMPRESSOR_PROFILE
+        )
+    if bus_profile is not None:
         bus, bus_stage_report = _apply_bus_profile(
             bus, target_sr, bpm_used, bus_profile
         )
@@ -1196,6 +1258,24 @@ def build_mix(
             "gr_ok": bus_stage_report["gr_ok"],
             "technique": bus_stage_report["technique"],
         }
+        if engineer_decisions is not None:
+            glue = engineer_mix.glue_decision(float(bus_stage_report["gr_db"]))
+            if glue is not None:
+                engineer_decisions.append(glue)
+
+    # Bloque 6 Q2/S12 — the engineer finishes the bus: a conservative parallel
+    # blend with the level-matched original when the separation bleeds, then
+    # gain staging to the source's loudness under the true-peak ceiling (F3).
+    engineer_stage_gain_db = 0.0
+    if engineer_decisions is not None:
+        bus, engineer_stage_gain_db, bus_decisions = engineer_mix.finish_bus(
+            bus,
+            target_sr,
+            _read_engineer_source(input_path, target_sr),
+            bleed_pct=engineer_bleed,
+            presence=stem_presence,
+        )
+        engineer_decisions.extend(bus_decisions)
 
     _report(82, "dynamics")
     _report(86, "emphasis")
@@ -1239,9 +1319,15 @@ def build_mix(
                     "description": VERSION_DESCRIPTIONS["principal"],
                 }
                 continue
-            if compressor_enabled and bus_profile is not None:
+            # ``bus_profile`` is set exactly when the compressors are enabled
+            # (or the engineer glues the bus).
+            if bus_profile is not None:
                 version_bus, _ = _apply_bus_profile(
                     version_bus, target_sr, bpm_used, bus_profile
+                )
+            if engineer_decisions is not None:
+                version_bus = engineer_mix.stage_version(
+                    version_bus, target_sr, engineer_stage_gain_db
                 )
             chosen_path = (version_paths or {}).get(version_name)
             version_path = (
@@ -1427,6 +1513,8 @@ def build_mix(
         build_result["trim_report"] = trim_report
     if character_report is not None:
         build_result["character_report"] = character_report
+    if engineer_decisions is not None:
+        build_result["engineer_decisions"] = engineer_decisions
 
     # Mix → Master handshake metadata (computed after all reports are built).
     # ``exclude_none=True`` is what keeps the neutral payload textually
