@@ -42,8 +42,9 @@ base viejos (las claves de `audio_assets` cambiaron de forma, ver "Despliegue").
   `AUDIOMIND_SUPABASE_ANON_KEY` (recomendado; hoy cae a la service role como clave del gateway).
 - ❌ CORS de `brikmaster-outputs`: orígenes `localhost`, `127.0.0.1` y `https://*.vercel.app`, métodos `GET, HEAD`. Falta
   `PUT` y los orígenes de `brikmusic.online`; sobra el comodín `*.vercel.app` (ver la regla de abajo).
-- ❌ Faltan en la base: `public.email_taken_by_other_user(text)` (migración `20261204130100`, la usa el login) y
-  `projects.deleted_at` (`20261204140000`). No verificables desde fuera: `20261204120000` y `20261204120100`.
+- ✅ 2026-12-08: aplicadas en producción `20261204130100` y `20261204140000`; datos de prueba borrados (usuarios de Auth,
+  tablas de `public` y objetos de Storage; se conservan esquema, políticas y buckets). El esquema coincide con develop salvo
+  los triggers de `supabase/pending-migrations/` (van después del deploy, paso 5) y el formato de `handle_new_user`.
 - ❌ `BRIK_AI_RECOMMEND` no está en las `vars` de producción de `wrangler.jsonc`: sin ella Brik IA no aparece.
 
 ## Datos y respaldo
