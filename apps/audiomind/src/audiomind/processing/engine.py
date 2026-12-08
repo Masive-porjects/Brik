@@ -1718,11 +1718,11 @@ def process_audio(
 
         # 2. Throttle stereo_imaging (Sprint 9, per-band width)
         if mix_meta.applied_spatial_width > 1.15 and adapted.stereo_imaging_enabled:
-            adapted.stereo_imaging_width_high = min(
-                getattr(adapted, 'stereo_imaging_width_high', 1.3), 1.15
+            adapted.stereo_imaging_high_width = min(
+                adapted.stereo_imaging_high_width, 1.15
             )
-            adapted.stereo_imaging_width_mid = min(
-                getattr(adapted, 'stereo_imaging_width_mid', 1.1), 1.05
+            adapted.stereo_imaging_mid_width = min(
+                adapted.stereo_imaging_mid_width, 1.05
             )
 
         # 3. Side HPF more aggressive if side energy high
