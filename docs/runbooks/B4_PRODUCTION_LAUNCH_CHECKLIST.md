@@ -29,6 +29,23 @@ base viejos (las claves de `audio_assets` cambiaron de forma, ver "Despliegue").
 4. `git push waveia develop:main` → Vercel Production (o promoción del preview verificado).
 5. Migraciones **después del deploy** (`supabase/pending-migrations/`) y la "Verificación posterior".
 
+## Estado verificado de producción (2026-12-08, solo lectura)
+
+- ✅ Worker `waveai-orchestrator` responde `/health` ok; el Studio de producción (`wave-ia-studio.vercel.app`)
+  llama a `https://waveai-orchestrator.waveiamusic.workers.dev/api`.
+- ✅ Supabase producción (`cugltenppujxjuesrqim`): Google, Discord, GitHub, Spotify y correo activos; registro abierto.
+- ✅ Ya en la base: `projects.bpm/musical_key`, `audio_assets.kind/stem_name/media_hash` (migración `20261203120000`).
+- ❌ Dominio `brikmusic.online` suspendido por Namecheap: nameservers `failed-whois-verification.namecheap.com` y
+  `verify-contact-details.namecheap.com` (falta verificar el correo de contacto del dominio). No responde por HTTPS.
+- ❌ Secreto `AUDIOMIND_OBJECT_KEY_SECRET` ausente en el Worker de producción: con R2 configurado el backend se niega a
+  construir claves de R2, así que toda subida y master fallaría con el código nuevo. También falta
+  `AUDIOMIND_SUPABASE_ANON_KEY` (recomendado; hoy cae a la service role como clave del gateway).
+- ❌ CORS de `brikmaster-outputs`: orígenes `localhost`, `127.0.0.1` y `https://*.vercel.app`, métodos `GET, HEAD`. Falta
+  `PUT` y los orígenes de `brikmusic.online`; sobra el comodín `*.vercel.app` (ver la regla de abajo).
+- ❌ Faltan en la base: `public.email_taken_by_other_user(text)` (migración `20261204130100`, la usa el login) y
+  `projects.deleted_at` (`20261204140000`). No verificables desde fuera: `20261204120000` y `20261204120100`.
+- ❌ `BRIK_AI_RECOMMEND` no está en las `vars` de producción de `wrangler.jsonc`: sin ella Brik IA no aparece.
+
 ## Datos y respaldo
 
 - [ ] Plan de Supabase decidido: Free no tiene backups; Pro trae backups diarios (backlog B4).
