@@ -133,6 +133,27 @@ def test_the_report_route_is_admin_only(bucket: dict[str, bytes]) -> None:
         app.dependency_overrides.pop(ab_review.caller_is_admin, None)
 
 
+def test_the_admin_report_is_empty_not_500_without_r2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bloque 6B S10: /admin/usage does not fail when R2 is not configured."""
+
+    def unconfigured(*_a: Any, **_k: Any) -> list[str]:
+        raise storage.StorageError("R2 is not configured")
+
+    monkeypatch.setattr(usage_meter, "_r2_ready", lambda: False)
+    monkeypatch.setattr(storage, "list_keys", unconfigured)
+    client = TestClient(app)
+    app.dependency_overrides[get_user_context] = lambda: UserContext(user_id="u1", token="t")
+    app.dependency_overrides[ab_review.caller_is_admin] = lambda: True
+    try:
+        res = client.get("/api/admin/usage?month=2026-12")
+    finally:
+        app.dependency_overrides.pop(get_user_context, None)
+        app.dependency_overrides.pop(ab_review.caller_is_admin, None)
+
+    assert res.status_code == 200
+    assert res.json() == {"month": "2026-12", "rows": [], "total_seconds": 0}
+
+
 # --- Wiring: every DSP execution point records its job (Bloque 5C E). ---
 
 

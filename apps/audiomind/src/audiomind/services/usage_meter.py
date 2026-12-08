@@ -118,7 +118,10 @@ def monthly_report(month: str) -> dict[str, Any]:
     totals: dict[tuple[str | None, str], dict[str, Any]] = defaultdict(
         lambda: {"jobs": 0, "seconds": 0.0, "auto_jobs": 0, "auto_seconds": 0.0}
     )
-    for key in storage.list_keys(f"{PREFIX}/{month}/"):
+    # Without R2 nothing was ever recorded (``_write`` skips): an empty month,
+    # not a listing error (Bloque 6B S10).
+    keys = storage.list_keys(f"{PREFIX}/{month}/") if _r2_ready() else []
+    for key in keys:
         try:
             entry = json.loads(storage.read_bytes(key))
         except Exception:
