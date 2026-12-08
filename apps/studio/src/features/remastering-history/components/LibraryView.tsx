@@ -122,6 +122,18 @@ export default function LibraryView({
     onTracksCountChange?.(totalCount);
   }, [totalCount, onTracksCountChange]);
 
+  // Escape closes the innermost layer: the delete confirmation first, then the library.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (trackToDelete) setTrackToDelete(null);
+      else onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, trackToDelete, onClose]);
+
   if (!isOpen) return null;
 
   const confirmDelete = async () => {
@@ -155,7 +167,9 @@ export default function LibraryView({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 backdrop-blur-xl bg-black/60"
+        // Above the Studio header (sticky z-[100]) and the agent chat (z-[101]),
+        // below ErrorModal (z-[130]): the header used to cover the close button.
+        className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 backdrop-blur-xl bg-black/60"
         role="dialog"
         aria-modal="true"
         aria-labelledby="library-modal-title"
@@ -656,7 +670,7 @@ export default function LibraryView({
         {/* Delete Confirmation Modal */}
         {trackToDelete && (
           <div
-            className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="delete-dialog-title"

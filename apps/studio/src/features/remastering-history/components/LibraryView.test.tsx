@@ -5,7 +5,7 @@
  * Without (the previous library), a track can still be deleted.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const TRACK = {
   id: "t-1",
@@ -106,5 +106,24 @@ describe("LibraryView", () => {
     expect(screen.queryByTestId("project-list")).toBeNull();
     expect(screen.getByTitle("Eliminar")).toBeTruthy();
     expect(screen.getByTitle("Continuar masterizando")).toBeTruthy();
+  });
+
+  // Beta feedback 2026-12-08: the Studio header (sticky, z-[100]) covered the
+  // top of this dialog, close button included.
+  it("opens above the Studio header so its close button can be reached", () => {
+    render(<LibraryView {...base} onOpenProject={vi.fn()} />);
+
+    const layer = /\bz-\[(\d+)\]/.exec(screen.getByRole("dialog").className);
+    expect(layer).not.toBeNull();
+    expect(Number(layer![1])).toBeGreaterThan(100);
+  });
+
+  it("closes with Escape", () => {
+    const onClose = vi.fn();
+    render(<LibraryView {...base} onClose={onClose} onOpenProject={vi.fn()} />);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
