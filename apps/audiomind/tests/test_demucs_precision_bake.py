@@ -37,16 +37,24 @@ class TestDockerfilePrewarm:
     """The build step that bakes the ONNX graph into the image."""
 
     def test_prewarm_bakes_the_model_the_app_actually_uses(self) -> None:
-        """prewarm() defaults to htdemucs_ft, which splitter.py never loads."""
-        match = re.search(r"prewarm\(\[(?P<model>'[^']+')\]", _dockerfile_text())
+        """prewarm() defaults to htdemucs_ft, which splitter.py never loads.
+
+        Both models splitter.py can load are baked: the four-stem default and
+        the six-stem one behind DEMUCS_6S (Bloque 6 Q1), so turning the flag
+        on never downloads a graph inside a request.
+        """
+        from audiomind.processing import splitter
+
+        match = re.search(r"prewarm\(\[(?P<models>'[^\]]+')\]", _dockerfile_text())
         assert match, "no prewarm([...]) call found in the Dockerfile"
 
-        baked = match.group("model").strip("'")
-        assert baked == BAKED_MODEL, (
-            f"Dockerfile bakes '{baked}' but processing/splitter.py calls "
-            f"separate(model='{BAKED_MODEL}'). The runtime would download the "
-            "other graph on first use."
-        )
+        baked = {m.strip().strip("'") for m in match.group("models").split(",")}
+        for model in (BAKED_MODEL, splitter.FOUR_STEM_MODEL, splitter.SIX_STEM_MODEL):
+            assert model in baked, (
+                f"Dockerfile bakes {sorted(baked)} but processing/splitter.py can "
+                f"call separate(model='{model}'). The runtime would download that "
+                "graph on first use."
+            )
 
     def test_baked_precision_matches_runtime_precision(self) -> None:
         """The invariant: bake and request must name the same precision."""
