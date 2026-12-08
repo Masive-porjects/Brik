@@ -8,6 +8,8 @@ import { speak, stopSpeaking } from "@/lib/voice/speak";
 import { useVoiceInput } from "@/lib/voice/useVoiceInput";
 import { BASE_PATH } from "@/lib/basePath";
 import { decodeAgentText } from "@/lib/voice/decodeAgentText";
+import { isDictationEnabled } from "@/lib/voice/dictation";
+import { useTranslation } from "@/i18n/useTranslation";
 
 import MicButton from "./MicButton";
 import PresetCards, { type Recommendation } from "./PresetCards";
@@ -188,6 +190,9 @@ export default function ChatPanel({
   );
 
   const mic = useVoiceInput({ onFinal: send });
+  // Dictation is off by default (D10): the microphone only shows when on.
+  const dictation = isDictationEnabled();
+  const { t } = useTranslation();
 
   return (
     <section
@@ -353,7 +358,7 @@ export default function ChatPanel({
 
       <div className="relative border-t px-6 py-4" style={{ borderColor: "var(--border-subtle)" }}>
 
-        <MicButton
+        {dictation && <MicButton
           supported={mic.supported}
           listening={mic.listening}
           transcribing={mic.transcribing}
@@ -368,7 +373,12 @@ export default function ChatPanel({
             mic.toggle();
           }}
           onCancel={mic.cancel}
-        />
+        />}
+        {dictation && (
+          <p className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
+            {t("privacy.dictationNotice")}
+          </p>
+        )}
 
         <form
           className="mt-2.5 flex gap-2"

@@ -119,9 +119,16 @@ propuesta de Brik IA son deterministas y no lo usan.
 a ElevenLabs Scribe para transcribirlo y, si Scribe falla, a Gemini como `inline_data`. La primera versión de esta
 decisión decía que Gemini nunca recibe audio; era falso para este camino. Que esos proveedores no entrenen con el clip
 depende de sus términos y del plan contratado (la API de Gemini en plan gratuito puede usar los datos para mejorar sus
-productos), y eso no está verificado aquí. **Decisión pendiente del owner:** quitar el respaldo de Gemini en el dictado,
-o confirmar planes y términos sin entrenamiento en ambos proveedores. La frase de la landing habla de la música, que no
-pasa por ninguno de los dos.
+productos), y eso no está verificado aquí. La frase de la landing habla de la música, que no pasa por ninguno de los
+dos.
+
+**Actualización (Bloque 6B, 2026-12-08, decisión del owner):** la música nunca sale a terceros. El dictado por voz queda
+APAGADO detrás de `NEXT_PUBLIC_VOICE_DICTATION` (solo `"true"` lo enciende; ausente en develop y producción): con el
+flag apagado `/voz/escuchar` responde 404 sin leer ni reenviar nada y el chat no muestra el micrófono
+(`apps/studio/src/lib/voice/dictation.ts`). La voz solo sale a un proveedor si el owner lo reactiva, y entonces la
+interfaz lo avisa junto al micrófono (`privacy.dictationNotice`: "Al dictar, tu voz (no tu música) se envía a un
+servicio externo para transcribirla."). Antes de reactivarlo sigue pendiente quitar el respaldo de Gemini o confirmar
+planes y términos sin entrenamiento en ambos proveedores.
 
 **Por qué:** la música es del artista. La promesa tiene que ser verdad en el código, no solo en el texto: cualquier
 cambio que envíe audio a un proveedor externo o lo guarde para entrenar contradice esta decisión y necesita una nueva.

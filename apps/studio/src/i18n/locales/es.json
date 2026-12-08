@@ -1236,7 +1236,8 @@
     }
   },
   "privacy": {
-    "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA."
+    "noTraining": "Tu música es tuya. Nunca la usamos para entrenar ninguna IA.",
+    "dictationNotice": "Al dictar, tu voz (no tu música) se envía a un servicio externo para transcribirla."
   },
   "abReview": {
     "title": "Comparación a ciegas",

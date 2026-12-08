@@ -11,7 +11,12 @@
  *
  * Vive bajo /voz/ y no /api/ porque next.config.ts reescribe todo /api/* hacia
  * AudioMind en :8000.
+ *
+ * Apagado por defecto (D10): sin NEXT_PUBLIC_VOICE_DICTATION="true" responde
+ * 404 y el clip no sale a ningún proveedor.
  */
+
+import { isDictationEnabled } from "@/lib/voice/dictation";
 
 /**
  * Vocabulario del dominio para sesgar la transcripción.
@@ -131,6 +136,11 @@ async function transcribeWithGemini(
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // Off by default (D10): nothing is read or forwarded while dictation is off.
+  if (!isDictationEnabled()) {
+    return new Response(null, { status: 404 });
+  }
+
   let audio: File | null = null;
   try {
     const form = await request.formData();
