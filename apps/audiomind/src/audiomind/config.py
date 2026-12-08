@@ -348,6 +348,15 @@ class Settings(BaseSettings):
             "MATCH_EQ_RELEASED_BASELINE", "AUDIOMIND_MATCH_EQ_RELEASED_BASELINE"
         ),
     )
+    # MASTER_ADAPTIVE_LIFT (Bloque 6 Q3): the loudness stage may lift a track
+    # past +6 dB (up to +12) when its recurring peaks tolerate it with at most
+    # 3 dB of limiting, and says so. OFF until the owner's blind test decides.
+    master_adaptive_lift: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "MASTER_ADAPTIVE_LIFT", "AUDIOMIND_MASTER_ADAPTIVE_LIFT"
+        ),
+    )
     # DEMUCS_6S (Bloque 6 Q1): separate with htdemucs_6s (adds guitar and
     # piano). The four canonical stems stay what the mix reads (``other`` =
     # guitar + piano + the rest); the instruments are kept apart for the

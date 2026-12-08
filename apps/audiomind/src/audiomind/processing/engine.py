@@ -689,12 +689,68 @@ def build_character_eq(
 # ── Final Stages ──────────────────────────────────────────────────────
 
 
+#: The loudness stage's usual lift cap (dB) and, behind MASTER_ADAPTIVE_LIFT,
+#: the most it may lift a track whose recurring peaks tolerate it (Bloque 6 Q3).
+BASE_LIFT_DB = 6.0
+MAX_LIFT_DB = 12.0
+#: How much limiting (dB) the recurring peaks may take for the extra lift.
+LIFT_LIMITING_BUDGET_DB = 3.0
+#: Recurring peaks: this percentile of the 50 ms block peaks, so one isolated
+#: transient does not decide, while hits that come back every beat do.
+_LIFT_BLOCK_SECONDS = 0.05
+_LIFT_PEAK_PERCENTILE = 99.0
+
+
+def lift_cap_db(audio: np.ndarray, sample_rate: int, ceiling_db: float) -> float:
+    """How far the loudness stage may lift this track (dB).
+
+    ``BASE_LIFT_DB`` unless ``settings.master_adaptive_lift`` is on. With it,
+    the lift the recurring peaks tolerate: lifted, they may go over the
+    ceiling by at most ``LIFT_LIMITING_BUDGET_DB`` (what the limiter then
+    takes back), never under the base and never over ``MAX_LIFT_DB``.
+    """
+    from audiomind.config import settings  # lazy: the engine runs without the app
+
+    if not settings.master_adaptive_lift:
+        return BASE_LIFT_DB
+    block = max(1, int(sample_rate * _LIFT_BLOCK_SECONDS))
+    peaks = np.max(np.abs(np.atleast_2d(audio)), axis=0)
+    usable = (len(peaks) // block) * block
+    if usable == 0:
+        return BASE_LIFT_DB
+    block_peaks = peaks[:usable].reshape(-1, block).max(axis=1)
+    recurring = float(np.percentile(block_peaks, _LIFT_PEAK_PERCENTILE))
+    if not np.isfinite(recurring) or recurring <= 0.0:
+        return BASE_LIFT_DB
+    recurring_db = 20.0 * np.log10(recurring)
+    tolerated = ceiling_db + LIFT_LIMITING_BUDGET_DB - recurring_db
+    return float(round(max(BASE_LIFT_DB, min(MAX_LIFT_DB, tolerated)), 2))
+
+
+def lift_note(gain: dict[str, float]) -> dict[str, float] | None:
+    """The lift past the usual cap, or ``None`` when it stayed within it."""
+    applied = gain.get("gain_applied_db")
+    if applied is None or applied <= BASE_LIFT_DB + 0.05:
+        return None
+    return {"gain_applied_db": applied, "cap_db": gain.get("gain_cap_db", BASE_LIFT_DB)}
+
+
+def lift_warning(lift: dict[str, float]) -> str:
+    applied = f"{lift['gain_applied_db']:.1f}".replace(".", ",")
+    return (
+        f"Brik subió la pista +{applied} dB, más que el tope habitual de +6 dB: "
+        f"sus picos tenían margen y el limitador recorta como mucho "
+        f"{LIFT_LIMITING_BUDGET_DB:.0f} dB en ellos."
+    )
+
+
 def target_lufs(
     audio: np.ndarray,
     sample_rate: int,
     target: float,
     loudness_delta_lu: float = 0.0,
     report: dict[str, float] | None = None,
+    max_gain_db: float = BASE_LIFT_DB,
 ) -> np.ndarray:
     """
     Adjust gain to hit target LUFS (BS.1770-4 measurement).
@@ -715,16 +771,20 @@ def target_lufs(
     ``report`` (Bloque 5B, IA5), when given, receives ``gain_needed_db`` and
     ``gain_applied_db`` so the caller can say the cap held the master under
     its target instead of hiding it. The audio is unchanged by it.
+
+    ``max_gain_db`` (Bloque 6 Q3) is the lift cap, ``lift_cap_db``'s answer;
+    the default is the usual +6 dB. It is reported as ``gain_cap_db``.
     """
     current = measure_lufs(audio, sample_rate)
     gain_db = target - (current - loudness_delta_lu)
     if not np.isfinite(gain_db):
         gain_db = 6.0  # never emit NaN gain
     needed_db = float(gain_db)
-    gain_db = max(-12, min(6, gain_db))
+    gain_db = max(-12, min(max_gain_db, gain_db))
     if report is not None:
         report["gain_needed_db"] = round(needed_db, 2)
         report["gain_applied_db"] = round(float(gain_db), 2)
+        report["gain_cap_db"] = round(float(max_gain_db), 2)
     gain_linear = 10 ** (gain_db / 20)
     return audio * gain_linear
 
@@ -1102,15 +1162,19 @@ def _process_transparent(
     codec_pre_matching = False
     did_loudness = False
     if params.target_lufs_db is not None:
+        user_ceiling = _user_limiter_ceiling(
+            params.limiter_ceiling_db, already_mastered
+        )
         audio = target_lufs(
-            audio, sr, params.target_lufs_db, loudness_delta_lu=loudness_delta_lu
+            audio,
+            sr,
+            params.target_lufs_db,
+            loudness_delta_lu=loudness_delta_lu,
+            max_gain_db=lift_cap_db(audio, sr, user_ceiling),
         )
         report(55)
 
         crest_factor_db = calculate_crest_factor(audio)
-        user_ceiling = _user_limiter_ceiling(
-            params.limiter_ceiling_db, already_mastered
-        )
         safe_ceiling = compute_codec_safe_ceiling(
             target_lufs=params.target_lufs_db,
             crest_factor_db=crest_factor_db,
@@ -1874,6 +1938,11 @@ def process_audio(
         target_lufs_val,
         loudness_delta_lu=loudness_delta_lu,
         report=loudness_gain,
+        max_gain_db=lift_cap_db(
+            effected,
+            sr,
+            _user_limiter_ceiling(params.limiter_ceiling_db, already_mastered),
+        ),
     )
     if texture_adaptation is not None and loudness_delta_lu != 0.0:
         # S5: normalise the PROGRAM, not the noise. The consequence is stated,
@@ -1991,6 +2060,11 @@ def process_audio(
     if shortfall is not None:
         result["loudness_shortfall"] = shortfall
         warnings.append(shortfall_warning(shortfall))
+    # Bloque 6 Q3: a lift past the usual +6 dB is said, never silent.
+    lift = lift_note(loudness_gain)
+    if lift is not None:
+        result["loudness_lift"] = lift
+        warnings.append(lift_warning(lift))
     # S3: the report gains ``texture_adaptation`` ONLY when a recipe was read.
     # No recipe ⇒ no key ⇒ every key of the returned dict is exactly today's.
     if texture_adaptation is not None:
