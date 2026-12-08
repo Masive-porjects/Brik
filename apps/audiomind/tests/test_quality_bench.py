@@ -200,9 +200,16 @@ def test_bleed_is_near_zero_for_disjoint_stems_and_grows_with_leakage() -> None:
     assert leaky["overall_pct"] > clean["overall_pct"]
 
 
+def test_a_missing_value_reads_as_a_dash() -> None:
+    assert bench._fmt(None) == "—"
+    assert "Ã" not in _SCRIPT.read_text(encoding="utf-8")  # no mojibake
+
+
 def test_a_faint_vocal_stem_is_bleed_not_a_voice() -> None:
     assert bench.has_voice(None) is False
     assert bench.has_voice(-27.8) is False  # a lead synth leaking into "vocals"
+    assert bench.has_voice(-9.1) is False  # bench beats: leads leak at -8..-14 LU
+    assert bench.has_voice(-1.8) is True  # bench songs with a voice: -2..+3 LU
     assert bench.has_voice(-4.0) is True
 
 

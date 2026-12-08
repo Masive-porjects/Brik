@@ -175,9 +175,10 @@ BLEED_MARGIN_DB = 15.0
 #: Below this (LUFS) a vocal stem is treated as empty.
 NO_VOICE_LUFS = -50.0
 #: A vocal stem this far below the instrumental (LU) or closer is a voice;
-#: further down it is a lead or pad leaking into "vocals". Assumption, to be
-#: recalibrated on the bench inventory.
-VOICE_PRESENT_LU = -15.0
+#: further down it is a lead or pad leaking into "vocals". Calibrated on the
+#: first bench run: songs with a voice sit at -2..+3 LU, beats whose leads leak
+#: at -8..-14 LU. Still an assumption between -6 and -8.
+VOICE_PRESENT_LU = -6.0
 
 
 def has_voice(vocal_ratio: float | None) -> bool:
@@ -465,7 +466,7 @@ def _save_json(path: Path, data: Any) -> None:
 
 
 def _fmt(value: Any) -> str:
-    return "â€”" if value is None else str(value)
+    return "—" if value is None else str(value)
 
 
 def write_report(metrics: dict[str, Any], path: Path) -> None:
@@ -602,7 +603,7 @@ def inventory(songs: list[Path], private: Path, work: Path,
             f"{r['lufs']} | {r['true_peak_db']} | {_fmt(r['lra'])} | {r['crest_db']} | "
             f"{r['genre']} ({r['genre_confidence']}) | {r['state']} | {r['route']} | "
             f"{_fmt(r.get('has_voice'))} | {_fmt(r.get('vocal_ratio_db'))} | "
-            f"{', '.join(r['tone_issues']) or 'â€”'} |"
+            f"{', '.join(r['tone_issues']) or '—'} |"
         )
     (private / "inventory.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return rows
