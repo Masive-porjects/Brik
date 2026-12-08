@@ -13,7 +13,7 @@ import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 
 /* ── Types ───────────────────────────────────────────── */
 
-import { STEMS, type StemInfo, type StemName } from "./stemCatalog";
+import { STEMS, panelStems, type PanelStemInfo, type PanelStemName, type StemName } from "./stemCatalog";
 
 export { STEMS, type StemInfo, type StemName } from "./stemCatalog";
 
@@ -25,11 +25,15 @@ export interface StemState {
 
 export interface StemSplitterState {
   enabled: boolean;
-  stems: Record<StemName, StemState>;
+  /** The four stems always; guitar, piano and rest once a six-stem split
+   *  (Bloque 6 Q1) gave them. */
+  stems: Record<StemName, StemState> & Partial<Record<PanelStemName, StemState>>;
   splitting: boolean;
   splitDone: boolean;
   result: StemSplitResult | null;
 }
+
+const NEUTRAL_STEM: StemState = { gain: 0, mute: false, solo: false };
 
 export function createDefaultStemState(): StemSplitterState {
   const stems = {} as Record<StemName, StemState>;
@@ -178,7 +182,7 @@ function StemCard({
   onChange,
   disabled,
 }: {
-  stem: StemInfo;
+  stem: PanelStemInfo;
   stemState: StemState;
   stemUrl?: MediaLocator;
   onChange: (updates: Partial<StemState>) => void;
@@ -331,10 +335,10 @@ export default function StemSplitter({
   const { t } = useTranslation();
 
   const updateStem = useCallback(
-    (name: StemName, updates: Partial<StemState>) => {
+    (name: PanelStemName, updates: Partial<StemState>) => {
       onChange({
         ...state,
-        stems: { ...state.stems, [name]: { ...state.stems[name], ...updates } },
+        stems: { ...state.stems, [name]: { ...(state.stems[name] ?? NEUTRAL_STEM), ...updates } },
       });
     },
     [state, onChange],
@@ -389,11 +393,11 @@ export default function StemSplitter({
 
       {/* Stem cards */}
       <div className="space-y-2">
-        {STEMS.map((stem) => (
+        {panelStems(state.result?.instruments).map((stem) => (
           <StemCard
             key={stem.name}
             stem={stem}
-            stemState={state.stems[stem.name]}
+            stemState={state.stems[stem.name] ?? NEUTRAL_STEM}
             stemUrl={
               state.splitDone && studio ? studio.stemMedia(stem.name) : undefined
             }
@@ -420,7 +424,11 @@ export default function StemSplitter({
           <div className="flex items-center justify-center gap-2">
             <CheckCircle2 size={14} className="text-[#30d158]" />
             <p className="text-xs text-[var(--text-secondary)]">
-              {t("splitter.splitDoneCount", "Separación completa — 4 stems generados")}
+              {t(
+                "splitter.splitDoneCount",
+                { count: panelStems(state.result?.instruments).length },
+                "Separación completa — {count} stems generados",
+              )}
             </p>
           </div>
           <p className="text-xs text-[var(--text-muted)] text-center">
