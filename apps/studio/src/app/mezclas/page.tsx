@@ -820,10 +820,14 @@ function MezclasContent() {
               type="button"
               data-testid="brik-open"
               onClick={() => setBrikOpen(true)}
-              initial={{ opacity: 0, y: -6 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              className="fixed right-4 top-20 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
+              exit={{ opacity: 0, y: 6 }}
+              // Beta feedback 2026-12-08: at the top it sat under the sticky
+              // header. Bottom-left: the bottom-right corner holds the chat
+              // ghost and the delivery panel; bottom-20 clears the global
+              // player bar (h-14).
+              className="fixed left-4 bottom-20 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
             >
               {t("brik.open")}
             </motion.button>
