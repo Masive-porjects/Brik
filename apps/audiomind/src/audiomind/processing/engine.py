@@ -38,6 +38,7 @@ from audiomind.processing.adaptive_comp import (
 from audiomind.processing.clipper import soft_clip
 from audiomind.processing.deesser import DeesserParams, deesser
 from audiomind.processing.delay import DelayParams, delay_pass
+from audiomind.processing.delivery_qc import run_delivery_qc
 from audiomind.processing.dither import apply_dither_noise_shaping
 from audiomind.processing.dyn_eq import (
     DynEqBandParams,
@@ -836,6 +837,13 @@ def shortfall_warning(shortfall: dict[str, Any]) -> str:
     )
 
 
+def _delivery_qc_enabled() -> bool:
+    """Bloque 6 Q4: check the master before delivery (``DELIVERY_QC``)."""
+    from audiomind.config import settings  # lazy: the engine runs without the app
+
+    return bool(settings.delivery_qc)
+
+
 def final_limit(
     audio: np.ndarray, sample_rate: int, ceiling_db: float = -1.0
 ) -> np.ndarray:
@@ -1150,6 +1158,9 @@ def _process_transparent(
         # that tiny overshoot without otherwise touching the samples.
         audio = np.clip(audio, -1.0, 1.0)
     report(30)
+    # Bloque 6 Q4: the master is checked against its input after SRC. Held
+    # only when the check runs, so the flag off keeps today's memory profile.
+    qc_reference = audio if _delivery_qc_enabled() else None
 
     loudness_delta_lu = (
         texture_recipe["measured"]["loudness_delta_lu"]
@@ -1198,6 +1209,13 @@ def _process_transparent(
             audio, target_bit_depth=16, sample_rate=sr
         )
 
+    qc_report: dict[str, Any] | None = None
+    if qc_reference is not None:
+        audio, qc_report, qc_warnings = run_delivery_qc(
+            qc_reference, audio, sr, safe_ceiling
+        )
+        warnings.extend(qc_warnings)
+
     report(85)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1243,6 +1261,9 @@ def _process_transparent(
         if loudness_delta_lu != 0.0 and did_loudness:
             texture_adaptation["loudness_compensation_lu"] = loudness_delta_lu
         result["texture_adaptation"] = texture_adaptation
+    # Bloque 6 Q4: the key exists only when the check ran (flag on).
+    if qc_report is not None:
+        result["delivery_qc"] = qc_report
     return result
 
 
@@ -2002,6 +2023,17 @@ def process_audio(
 
     report(88)
 
+    # 12b. Pre-delivery QC (Bloque 6 Q4, ``DELIVERY_QC``): clipping / a true
+    #      peak over the ceiling are limited again at the same ceiling; the
+    #      rest (spectral change, dynamics loss, estimated artifacts) leaves
+    #      the sound alone and is said in ``warnings``.
+    qc_report: dict[str, Any] | None = None
+    if _delivery_qc_enabled():
+        effected, qc_report, qc_warnings = run_delivery_qc(
+            audio, effected, sr, safe_ceiling
+        )
+        warnings.extend(qc_warnings)
+
     # 13. Dynamic range validation (Phase A — A3)
     #     Measured so the Layer 2 gate can judge the delivered master
     #     against the input dynamics (absolute floor + collapse ratio).
@@ -2069,6 +2101,9 @@ def process_audio(
     # No recipe ⇒ no key ⇒ every key of the returned dict is exactly today's.
     if texture_adaptation is not None:
         result["texture_adaptation"] = texture_adaptation
+    # Bloque 6 Q4: the key exists only when the check ran (flag on).
+    if qc_report is not None:
+        result["delivery_qc"] = qc_report
     return result
     
 

@@ -654,6 +654,35 @@ class LoudnessShortfall(BaseModel):
     reason: Literal["gain_capped", "limiter"]
 
 
+class DeliveryQcCheck(BaseModel):
+    """One pre-delivery check of the master (Bloque 6 Q4).
+
+    ``value`` is what the delivered master measures, ``limit`` the threshold
+    it is held to (``None`` value: not measurable, e.g. silence);
+    ``corrected``: Brik changed the audio to fix this check before delivery.
+    """
+
+    name: Literal[
+        "clipping",
+        "true_peak",
+        "spectral_balance",
+        "dynamics",
+        "limiter_pinned",
+        "hf_hash",
+    ]
+    passed: bool
+    value: float | None = None
+    limit: float
+    corrected: bool = False
+
+
+class DeliveryQc(BaseModel):
+    """Pre-delivery quality check (Bloque 6 Q4, behind ``DELIVERY_QC``)."""
+
+    checks: list[DeliveryQcCheck]
+    passed: bool
+
+
 class MasteringReport(BaseModel):
     """Delivery compliance report (Compliance Phase 1).
 
@@ -685,6 +714,8 @@ class MasteringReport(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     #: Set only when the master landed clearly under target_lufs (Bloque 5B).
     loudness_shortfall: LoudnessShortfall | None = None
+    #: Set only when the pre-delivery check ran (Bloque 6 Q4, flag on).
+    delivery_qc: DeliveryQc | None = None
 
 
 class ValidationIssue(BaseModel):

@@ -858,6 +858,7 @@ def _mastering_report_from_engine(result: dict[str, Any]) -> MasteringReport:
         target_lufs=result.get("target_lufs"),
         warnings=result.get("warnings", []),
         loudness_shortfall=result.get("loudness_shortfall"),
+        delivery_qc=result.get("delivery_qc"),
     )
 
 
