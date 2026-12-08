@@ -169,6 +169,12 @@ export default function BrikRecommendationCard({
   const signed = (v: number) => `${v > 0 ? "+" : ""}${num(v)}`;
   const hz = (v: number) => v.toLocaleString(locale === "en" ? "en-US" : "es-419");
   const changeText = (c: ChangeItem): string => {
+    if (c.scope === "track" && c.key === "engineer") {
+      return t("brik.changes.track.engineer", {
+        stem: t(`brik.instruments.${c.stem}`),
+        reason: c.params.reason,
+      });
+    }
     if (c.scope === "track") {
       return t(`brik.changes.track.${c.key}`, {
         stem: t(`brik.instruments.${c.stem}`),

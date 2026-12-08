@@ -65,6 +65,47 @@ describe("buildChangeList", () => {
     expect(items.every((i) => i.scope === "master")).toBe(true);
   });
 
+  it("lists the engineer's decisions (Bloque 6 Q2) with their reason, in order", () => {
+    const mix = {
+      engineer_decisions: [
+        { stem: "vocals", action: "eq_cut", amount_db: -2.54, freq_hz: 310, reason: "Bajé 2,5 dB en 310 Hz: la voz tenía barro." },
+        { stem: "mix", action: "parallel_blend", value: 0.35, reason: "La separación dejó sangrado en la batería." },
+      ],
+    };
+
+    const tracks = buildChangeList(brikRecommendation(MIX_ROUTE), RESULT, mix).filter((i) => i.scope === "track");
+
+    expect(tracks).toEqual([
+      {
+        scope: "track",
+        stem: "vocals",
+        key: "engineer",
+        params: { action: "eq_cut", db: -2.5, reason: "Bajé 2,5 dB en 310 Hz: la voz tenía barro." },
+      },
+      {
+        scope: "track",
+        stem: "mix",
+        key: "engineer",
+        params: { action: "parallel_blend", db: null, reason: "La separación dejó sangrado en la batería." },
+      },
+    ]);
+  });
+
+  it("skips engineer decisions without a known stem or a reason", () => {
+    const mix = {
+      engineer_decisions: [
+        { stem: "piano", action: "gain", amount_db: 1, reason: "x" },
+        { stem: "bass", action: "gain", amount_db: 1 },
+        { stem: "bass", action: "gain", amount_db: 1, reason: "" },
+        "nope",
+      ],
+    };
+
+    const items = buildChangeList(brikRecommendation(MIX_ROUTE), RESULT, mix);
+
+    expect(items.filter((i) => i.scope === "track")).toEqual([]);
+  });
+
   it("survives a mix report without the optional sections", () => {
     const items = buildChangeList(brikRecommendation(MIX_ROUTE), RESULT, {});
 

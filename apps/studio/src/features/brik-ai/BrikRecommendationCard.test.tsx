@@ -297,6 +297,38 @@ describe("BrikRecommendationCard", () => {
       expect(h.onDownload).toHaveBeenCalledOnce();
     });
 
+    it("shows each engineer decision of the mix with its reason (Bloque 6 Q2)", () => {
+      const mixAnalysis = {
+        engineer_decisions: [
+          { stem: "bass", action: "sidechain", amount_db: -3, reason: "El bajo baja con cada golpe del bombo." },
+          { stem: "mix", action: "gain_staging", amount_db: 4.3, reason: "Ajusté el volumen de la mezcla." },
+        ],
+      };
+      render(
+        <BrikRecommendationCard
+          record={brikRecord({
+            recommendation: brikRecommendation(MIX_ROUTE),
+            decision: "approved",
+            result: { ...RESULT, source: "mix" },
+          })}
+          phase="done"
+          progress={100}
+          error={null}
+          mixAnalysis={mixAnalysis}
+          onApprove={vi.fn()}
+          onAdjust={vi.fn()}
+          onDiscard={vi.fn()}
+          onRefresh={vi.fn()}
+          onCompare={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+
+      const list = screen.getByTestId("brik-changes");
+      expect(list.textContent).toContain("brik.changes.track.engineer brik.instruments.bass El bajo baja con cada golpe del bombo.");
+      expect(list.textContent).toContain("brik.changes.track.engineer brik.instruments.mix Ajusté el volumen de la mezcla.");
+    });
+
     it("neither changes nor a next step before the plan finished or after Deshacer", () => {
       renderCard(brikRecord({ decision: "approved" }), "mastering");
       expect(screen.queryByTestId("brik-changes")).toBeNull();

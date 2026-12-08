@@ -1154,7 +1154,8 @@
       "masterTitle": "On the master",
       "track": {
         "level": "{stem}: {db} dB of level",
-        "eq": "{stem}: {db} dB at {hz} Hz"
+        "eq": "{stem}: {db} dB at {hz} Hz",
+        "engineer": "{stem}: {reason}"
       },
       "master": {
         "loudness": "Loudness: target {target} LUFS, landed at {reached} LUFS with peaks at {peak} dBTP",
@@ -1223,7 +1224,8 @@
       "drums": "drums",
       "bass": "bass",
       "vocals": "vocals",
-      "other": "other instruments"
+      "other": "other instruments",
+      "mix": "mix"
     }
   },
   "privacy": {

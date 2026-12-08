@@ -1154,7 +1154,8 @@
       "masterTitle": "En el master",
       "track": {
         "level": "{stem}: {db} dB de volumen",
-        "eq": "{stem}: {db} dB en {hz} Hz"
+        "eq": "{stem}: {db} dB en {hz} Hz",
+        "engineer": "{stem}: {reason}"
       },
       "master": {
         "loudness": "Volumen: objetivo {target} LUFS, quedó en {reached} LUFS con picos de {peak} dBTP",
@@ -1223,7 +1224,8 @@
       "drums": "batería",
       "bass": "bajo",
       "vocals": "voz",
-      "other": "otros instrumentos"
+      "other": "otros instrumentos",
+      "mix": "mezcla"
     }
   },
   "privacy": {

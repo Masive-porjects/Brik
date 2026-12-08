@@ -2,13 +2,18 @@
  * The concrete changes an approved plan made (Bloque 5C, C3): per track (the
  * mix's level and EQ moves, from the mix report) and on the master (loudness,
  * brightness, compression, transients, ceiling, from the values that ran).
- * Pure: the card renders the items with i18n, in neutral Spanish.
+ * Pure: the card renders the items with i18n, in neutral Spanish. With the
+ * engineer mix on (Bloque 6 Q2), each decision of the mix arrives with its own
+ * Spanish reason and is listed with it.
  */
 import type { BrikRecommendation, BrikRecommendationResult } from "./api";
 import { brikMasterParams } from "./applyRecommendation";
 
 export type ChangeStem = "vocals" | "drums" | "bass" | "other";
 const STEMS: readonly ChangeStem[] = ["vocals", "drums", "bass", "other"];
+/** Who an engineer decision touched: a stem or the whole mix bus. */
+export type EngineerStem = ChangeStem | "mix";
+const ENGINEER_STEMS: readonly string[] = [...STEMS, "mix"];
 
 /** The master's clarity shelf sits at 8 kHz (``processing/engine.py``). */
 export const CLARITY_SHELF_HZ = 8000;
@@ -18,6 +23,7 @@ const MIN_DB = 0.1;
 export type ChangeItem =
   | { scope: "track"; stem: ChangeStem; key: "level"; params: { db: number } }
   | { scope: "track"; stem: ChangeStem; key: "eq"; params: { db: number; hz: number } }
+  | { scope: "track"; stem: EngineerStem; key: "engineer"; params: { action: string; db: number | null; reason: string } }
   | { scope: "master"; key: "loudness"; params: { target: number; reached: number | null; peak: number | null } }
   | { scope: "master"; key: "brightness" | "transients" | "ceiling"; params: { db: number; hz?: number } }
   | { scope: "master"; key: "compression"; params: { ratio: number } };
@@ -60,6 +66,22 @@ function trackItems(mix: unknown): ChangeItem[] {
   return items;
 }
 
+/** The engineer mix's decisions (`engineer_decisions`), each with its reason. */
+function engineerItems(mix: unknown): ChangeItem[] {
+  const decisions = record(mix).engineer_decisions;
+  if (!Array.isArray(decisions)) return [];
+  const items: ChangeItem[] = [];
+  for (const raw of decisions) {
+    const d = record(raw);
+    const { stem, action, reason } = d;
+    if (typeof stem !== "string" || !ENGINEER_STEMS.includes(stem)) continue;
+    if (typeof action !== "string" || typeof reason !== "string" || !reason) continue;
+    const db = typeof d.amount_db === "number" && Number.isFinite(d.amount_db) ? round1(d.amount_db) : null;
+    items.push({ scope: "track", stem: stem as EngineerStem, key: "engineer", params: { action, db, reason } });
+  }
+  return items;
+}
+
 function masterItems(rec: BrikRecommendation, result: BrikRecommendationResult): ChangeItem[] {
   const params = brikMasterParams(rec);
   const items: ChangeItem[] = [
@@ -90,6 +112,6 @@ export function buildChangeList(
   result: BrikRecommendationResult,
   mixAnalysis: unknown,
 ): ChangeItem[] {
-  const tracks = result.source === "mix" ? trackItems(mixAnalysis) : [];
+  const tracks = result.source === "mix" ? [...trackItems(mixAnalysis), ...engineerItems(mixAnalysis)] : [];
   return [...tracks, ...masterItems(rec, result)];
 }
