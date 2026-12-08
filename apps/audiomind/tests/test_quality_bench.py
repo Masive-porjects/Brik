@@ -210,7 +210,8 @@ def test_the_bench_uses_the_engine_bleed_estimate_not_a_copy() -> None:
 
 def test_a_missing_value_reads_as_a_dash() -> None:
     assert bench._fmt(None) == "—"
-    assert "Ã" not in _SCRIPT.read_text(encoding="utf-8")  # no mojibake
+    text = _SCRIPT.read_text(encoding="utf-8")
+    assert "Ã" not in text and "â”" not in text  # no mojibake
 
 
 def test_a_faint_vocal_stem_is_bleed_not_a_voice() -> None:
@@ -319,3 +320,45 @@ def test_main_refuses_a_private_folder_inside_the_upload_folder(tmp_path: Path) 
     with pytest.raises(SystemExit):
         bench.main(["render", "--source", str(source), "--out", str(out),
                     "--private", str(out / "private")])
+
+
+def test_a_variant_side_renders_brik_with_its_flags_on_and_restores_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bloque 6 T8: the Q2-Q4 flags as one more blind side, next to today's Brik."""
+    from audiomind.config import settings
+
+    source, out, private = _bench_dirs(tmp_path)
+    seen: list[tuple[str, bool, bool]] = []
+
+    def brik(song: Path, work: Path) -> tuple[Path, dict[str, Any]]:
+        seen.append((work.name, settings.engineer_mix, settings.delivery_qc))
+        work.mkdir(parents=True, exist_ok=True)
+        return _fake_brik(song, work)
+
+    stems = private / "work" / "bench-one" / "stems"
+    stems.mkdir(parents=True)
+    (stems / "vocals.wav").write_bytes(b"cached")
+
+    bench.render(bench.list_songs(source)[:1], out, private, moi_roots=[], brik=brik,
+                 separate=None, rng=random.Random(1),
+                 variants={"brik_q6": ("engineer_mix", "delivery_qc")})
+
+    assert seen == [("work", False, False), ("brik_q6", True, True)]
+    assert settings.engineer_mix is False and settings.delivery_qc is False
+    key = json.loads((private / "key.json").read_text(encoding="utf-8"))
+    assert sorted(key["01"]["sides"].values()) == ["brik", "brik_q6", "original"]
+    # The variant reuses the separated stems instead of running Demucs again.
+    assert (private / "work" / "brik_q6" / "bench-one" / "stems" / "vocals.wav").exists()
+    metrics = json.loads((private / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["one.wav"]["variants"]["brik_q6"]["flags"] == ["engineer_mix", "delivery_qc"]
+    assert "| one.wav | brik_q6 |" in (private / "report.md").read_text(encoding="utf-8")
+
+
+def test_the_cli_refuses_an_unknown_variant_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        bench.main(["render", "--source", str(tmp_path), "--private", str(tmp_path / "p"),
+                    "--out", str(tmp_path / "o"), "--variant", "brik_q6=no_such_flag"])
+    assert "unknown flag: no_such_flag" in capsys.readouterr().err

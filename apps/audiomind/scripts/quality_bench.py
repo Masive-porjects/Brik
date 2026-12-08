@@ -26,11 +26,13 @@ A test pins the ported presets to the Studio's ``PRESETS``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import secrets
+import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -46,7 +48,7 @@ AUDIO_EXTENSIONS = (".wav", ".flac", ".mp3", ".aif", ".aiff", ".m4a", ".ogg")
 MOI_SUFFIX = "_moi"
 LETTERS = "ABCDEFGH"
 
-# â”€â”€ the Studio's presets and proposal mapping, ported â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── the Studio's presets and proposal mapping, ported ──────────────────────
 
 #: ``DEFAULT_PARAMS`` (studio ``adapters/api/client.ts``).
 DEFAULT_PARAMS: dict[str, Any] = {
@@ -125,7 +127,7 @@ def brik_mix_options(rec: Any) -> dict[str, Any] | None:
     return {"auto_balance": rec.mix.auto_balance, "stem_trims": trims}
 
 
-# â”€â”€ files â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── files ──────────────────────────────────────────────────────────────────
 
 
 def _is_audio(path: Path) -> bool:
@@ -167,7 +169,7 @@ def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "song"
 
 
-# â”€â”€ metrics â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── metrics ────────────────────────────────────────────────────────────────
 
 #: A sample at or above this magnitude counts as clipped.
 CLIP_LEVEL = 0.999
@@ -289,7 +291,7 @@ def demucs_separate(path: Path, stems_dir: Path) -> dict[str, str]:
     return dict(split_audio(path, output_dir=stems_dir)["stems"])
 
 
-# â”€â”€ Brik's automatic route, in process â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── Brik's automatic route, in process ─────────────────────────────────────
 
 BrikRoute = Callable[[Path, Path], tuple[Path, dict[str, Any]]]
 
@@ -368,7 +370,7 @@ def brik_route(song: Path, work: Path) -> tuple[Path, dict[str, Any]]:
     }
 
 
-# â”€â”€ the blind render â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── the blind render ───────────────────────────────────────────────────────
 
 
 def match_loudness(
@@ -425,10 +427,11 @@ def write_report(metrics: dict[str, Any], path: Path) -> None:
              "Listen blind first: this table names the sides.", "", head,
              "|" + "---|" * 12]
     for song, entry in metrics.items():
-        brik = entry.get("brik", {})
+        routes = {"brik": entry.get("brik", {}), **entry.get("variants", {})}
         for side, m in entry["results"].items():
+            brik = routes.get(side)
             note = (f"{brik.get('route')} / {brik.get('mix_state')} / {brik.get('preset_id')}"
-                    if side == "brik" else "")
+                    if brik else "")
             bleed = (m.get("bleed") or {}).get("overall_pct")
             lines.append(
                 f"| {song} | {side} | {_fmt(m['lufs'])} | {_fmt(m['true_peak_db'])} | "
@@ -438,6 +441,29 @@ def write_report(metrics: dict[str, Any], path: Path) -> None:
             )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@contextlib.contextmanager
+def _flags_on(flags: Sequence[str]) -> Iterator[None]:
+    """Turn the given ``settings`` flags on, and back to what they were."""
+    from audiomind.config import settings
+
+    before = {flag: getattr(settings, flag) for flag in flags}
+    try:
+        for flag in flags:
+            setattr(settings, flag, True)
+        yield
+    finally:
+        for flag, value in before.items():
+            setattr(settings, flag, value)
+
+
+def _seed_stems(work: Path, variant_work: Path) -> None:
+    """Copy the separated stems into a variant's work folder (no new Demucs run)."""
+    for session in work.glob("bench-*"):
+        target = variant_work / session.name
+        if (session / "stems").is_dir() and not target.exists():
+            shutil.copytree(session, target)
 
 
 def render(
@@ -450,8 +476,14 @@ def render(
     brik: BrikRoute = brik_route,
     separate: Separator | None = demucs_separate,
     rng: Any = None,
+    variants: Mapping[str, Sequence[str]] | None = None,
 ) -> None:
-    """Render, letter and measure every song; resumable after a cut."""
+    """Render, letter and measure every song; resumable after a cut.
+
+    ``variants`` (Bloque 6 T8) adds one blind side per entry: the Brik route
+    rendered again with those ``settings`` flags on, e.g.
+    ``{"brik_q6": ("engineer_mix", "delivery_qc")}``.
+    """
     rng = rng or secrets.SystemRandom()
     work = work or private / "work"
     pairs_dir = out / "pairs"
@@ -477,6 +509,14 @@ def render(
             continue
         brik_path, info = brik(song, work)
         paths = {"original": song, "brik": brik_path}
+        variant_info: dict[str, Any] = {}
+        for side, flags in (variants or {}).items():
+            variant_work = work / side
+            variant_work.mkdir(parents=True, exist_ok=True)
+            _seed_stems(work, variant_work)
+            with _flags_on(flags):
+                paths[side], variant_info[side] = brik(song, variant_work)
+            variant_info[side]["flags"] = list(flags)
         moi = find_moi(song, moi_roots)
         if moi is not None:
             paths["moi"] = moi
@@ -497,6 +537,8 @@ def render(
                          "genre": info.get("genre"), "sides": list(letters)})
         metrics[song.name] = {"pair": pair, "brik": info, "results": results,
                               "sources": {n: str(p) for n, p in paths.items()}}
+        if variant_info:
+            metrics[song.name]["variants"] = variant_info
         _save_json(key_path, key)
         _save_json(manifest_path, {"kind": "bench", "pairs": manifest})
         _save_json(metrics_path, metrics)
@@ -505,7 +547,7 @@ def render(
     print(f"key -> {key_path} (keep it apart; never upload it)")
 
 
-# â”€â”€ inventory â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── inventory ──────────────────────────────────────────────────────────────
 
 
 def inventory(songs: list[Path], private: Path, work: Path,
@@ -578,6 +620,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--no-separate", action="store_true")
     ren.add_argument("--out", type=Path, required=True)
     ren.add_argument("--moi-root", type=Path, action="append", default=[])
+    ren.add_argument("--variant", action="append", default=[], metavar="SIDE=FLAG[,FLAG]",
+                     help="one more blind side: Brik with these settings flags on")
     up = sub.add_parser("upload")
     up.add_argument("--out", type=Path, required=True)
     up.add_argument("--batch", required=True)
@@ -588,6 +632,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--batch must match the A/B page's batch pattern")
         upload(args.out, args.batch)
         return 0
+    variants: dict[str, tuple[str, ...]] = {}
+    if args.command == "render":
+        from audiomind.config import settings
+
+        for spec in args.variant:
+            side, _, names = spec.partition("=")
+            flags = tuple(f for f in names.split(",") if f)
+            if not re.fullmatch(r"[a-z0-9_]{1,30}", side) or side in ("original", "brik", "moi"):
+                parser.error(f"bad variant side: {side!r}")
+            for flag in flags:
+                if not isinstance(getattr(settings, flag, None), bool):
+                    parser.error(f"unknown flag: {flag}")
+            variants[side] = flags
     separate = None if args.no_separate else demucs_separate
     work = args.work or args.private / "work"
     songs = list_songs(args.source)
@@ -598,7 +655,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Everything under --out/pairs is uploadable: key and report live apart.
         parser.error("--private must be outside --out, so the key is never uploaded")
     roots = [*args.moi_root, args.source, args.source.parent]
-    render(songs, args.out, args.private, moi_roots=roots, work=work, separate=separate)
+    render(songs, args.out, args.private, moi_roots=roots, work=work, separate=separate,
+           variants=variants)
     return 0
 
 
