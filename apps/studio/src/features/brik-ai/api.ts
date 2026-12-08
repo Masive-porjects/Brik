@@ -101,7 +101,8 @@ export interface BrikWarning {
 export interface BrikMasterRecommendation {
   preset_id: BrikPresetId;
   preset_name: string;
-  destination: "streaming";
+  /** "club" and "cd" only behind MASTER_GENRE_TARGETS (Bloque 6 Q3). */
+  destination: BrikDestination;
   target_lufs_db: number;
   limiter_ceiling_db: number;
   preset_explanation: string;
@@ -190,11 +191,17 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
   };
 }
 
+export type BrikDestination = "streaming" | "club" | "cd";
+
 /** What the user corrected or confirmed in "Lo que escuché" (5C, C1). */
 export interface BrikCreateBody {
   genre?: BrikGenreChoice;
   mix_state?: BrikMixState | "auto";
   confirmed?: boolean;
+  /** Bloque 6 Q3 (MASTER_GENRE_TARGETS): where the master goes, and the
+   *  "más fuerte" option for urban genres. For this proposal only. */
+  destination?: BrikDestination;
+  louder?: boolean;
 }
 
 /** Measure the project's audio and keep a new (pending) proposal. */

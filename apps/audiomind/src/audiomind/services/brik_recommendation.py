@@ -25,7 +25,7 @@ from audiomind.analysis.recommendation import build_recommendation
 from audiomind.analysis.verdict import build_verdict
 from audiomind.config import settings
 from audiomind.models.audio import AnalysisResult, AudioVerdict, SessionData
-from audiomind.models.brik import BrikRecommendation, MixState
+from audiomind.models.brik import BrikRecommendation, Destination, MixState
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +171,8 @@ def recommendation_for(
     mix_state_override: MixState | None = None,
     key: KeyEstimate | None = None,
     instruments: list[str] | None = None,
+    destination: Destination | None = None,
+    louder: bool = False,
 ) -> BrikRecommendation:
     """The rules' proposal, reworded by the LLM only when ``BRIK_AI_LLM`` is on."""
     rec = build_recommendation(
@@ -183,6 +185,8 @@ def recommendation_for(
         mix_state_override=mix_state_override,
         key=key,
         instruments=instruments,
+        destination=destination,
+        louder=louder,
     )
     if llm_enabled():
         rec = polish(rec, transport)
@@ -208,6 +212,8 @@ def recommend_for_session(
     transport: Any | None = None,
     genre: str | None = None,
     mix_state: MixState | None = None,
+    destination: Destination | None = None,
+    louder: bool = False,
 ) -> BrikRecommendation:
     """Build (and keep on the session) the verdict, then the proposal.
 
@@ -242,4 +248,6 @@ def recommend_for_session(
         mix_state_override=mix_state,
         key=key,
         instruments=_instruments(session),
+        destination=destination,
+        louder=louder,
     )

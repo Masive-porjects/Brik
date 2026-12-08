@@ -34,6 +34,7 @@ from audiomind.api.projects import (
 from audiomind.models.audio import SessionData
 from audiomind.models.brik import (
     BrikRecommendationRecord,
+    Destination,
     GenreId,
     MixState,
     RecommendationResult,
@@ -68,6 +69,10 @@ class CreateIn(BaseModel):
     #: "Corregir" (Bloque 5C, C1): the track's state, or ``"auto"`` to follow
     #: the analysis again. Kept on the project like the genre.
     mix_state: MixState | Literal["auto"] | None = None
+    #: Bloque 6 Q3 (MASTER_GENRE_TARGETS): where the master goes and the
+    #: "más fuerte" option for urban genres. For this proposal only.
+    destination: Destination | None = None
+    louder: bool = False
     #: The user confirmed "Lo que escuché" with these values.
     confirmed: bool = False
 
@@ -130,7 +135,12 @@ async def create_recommendation(
             marked = saved.brik_mix_state
     try:
         recommendation = await asyncio.to_thread(
-            brik_recommendation.recommend_for_session, session, genre=picked, mix_state=marked
+            brik_recommendation.recommend_for_session,
+            session,
+            genre=picked,
+            mix_state=marked,
+            destination=payload.destination if payload is not None else None,
+            louder=payload.louder if payload is not None else False,
         )
     except brik_recommendation.AnalysisMissingError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, NO_ANALYSIS) from exc

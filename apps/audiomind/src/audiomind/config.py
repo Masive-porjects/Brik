@@ -372,6 +372,16 @@ class Settings(BaseSettings):
         default=False,
         validation_alias=AliasChoices("DELIVERY_QC", "AUDIOMIND_DELIVERY_QC"),
     )
+    # MASTER_GENRE_TARGETS (Bloque 6 Q3): the proposal's loudness target
+    # follows the genre and the destination (streaming, club, CD), and urban
+    # genres may ask for a louder master (-8/-9 LUFS) when the transients
+    # survive it. OFF until the owner decides.
+    master_genre_targets: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "MASTER_GENRE_TARGETS", "AUDIOMIND_MASTER_GENRE_TARGETS"
+        ),
+    )
     # DEMUCS_6S (Bloque 6 Q1): separate with htdemucs_6s (adds guitar and
     # piano). The four canonical stems stay what the mix reads (``other`` =
     # guitar + piano + the rest); the instruments are kept apart for the

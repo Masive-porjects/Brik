@@ -36,6 +36,7 @@ from __future__ import annotations
 from typing import Final
 
 from audiomind.analysis.key import KeyEstimate
+from audiomind.analysis.master_targets import master_target
 from audiomind.analysis.tonal_balance import (
     TONE_THRESHOLD_DB,
     ToneDeviation,
@@ -47,6 +48,7 @@ from audiomind.models.audio import AnalysisResult, AudioVerdict
 from audiomind.models.brik import (
     AdjustableParam,
     BrikRecommendation,
+    Destination,
     MasterRecommendation,
     MixRecommendation,
     MixState,
@@ -225,6 +227,12 @@ def choose_preset(
         f"Proponemos {name} porque es el preset pensado para {GENRE_LABEL[genre]} "
         f"(género detectado con {_percent(analysis.genre_confidence)} de confianza).",
     )
+
+
+def _genre_targets_on() -> bool:
+    from audiomind.config import settings  # lazy: the rules stay pure
+
+    return bool(settings.master_genre_targets)
 
 
 def _target_explanation(target: float) -> str:
@@ -669,6 +677,8 @@ def build_recommendation(
     mix_state_override: MixState | None = None,
     key: KeyEstimate | None = None,
     instruments: list[str] | None = None,
+    destination: Destination | None = None,
+    louder: bool = False,
 ) -> BrikRecommendation:
     """The proposal for one measured track. Pure; see the module docstring.
 
@@ -688,6 +698,10 @@ def build_recommendation(
             and the route follows it.
         key: The estimated key (``analysis.key``), shown, never acted on.
         instruments: The stems that carry sound, once separated.
+        destination: Where the master goes (Bloque 6 Q3); read only with
+            ``MASTER_GENRE_TARGETS`` on. ``None`` is streaming.
+        louder: The "más fuerte" option for urban genres (Bloque 6 Q3); read
+            only with ``MASTER_GENRE_TARGETS`` on.
     """
     heard_state = detected_mix_state(analysis, verdict)
     if mix_state_override is not None:
@@ -706,6 +720,24 @@ def build_recommendation(
     chain = PRESET_CHAINS[preset_id]
     target = float(chain["target_lufs"])
     ceiling = float(chain.get("limiter_ceiling_db", -1.0))
+    target_text = _target_explanation(target)
+    goes_to: Destination = "streaming"
+    if _genre_targets_on() and measurable:
+        goes_to = destination or "streaming"
+        # An already-mastered track keeps the light preset's target unless
+        # the user asks for another destination or for more loudness.
+        if goes_to != "streaming" or louder or not analysis.is_already_mastered:
+            chosen_target = master_target(
+                genre if confident else "other",
+                goes_to,
+                louder=louder,
+                lufs=float(analysis.integrated_lufs),
+                peak_db=float(analysis.true_peak_db),
+                fallback=target,
+            )
+            target = chosen_target.target_lufs
+            ceiling = chosen_target.ceiling_db
+            target_text = chosen_target.explanation
 
     quality = _quality_reasons(analysis, deviations)
     adjustments: list[ParameterAdjustment] = []
@@ -769,10 +801,11 @@ def build_recommendation(
         master=MasterRecommendation(
             preset_id=preset_id,
             preset_name=chain["display_name"],
+            destination=goes_to,
             target_lufs_db=target,
             limiter_ceiling_db=ceiling,
             preset_explanation=preset_explanation,
-            target_explanation=_target_explanation(target),
+            target_explanation=target_text,
             adjustments=adjustments,
             notes=_master_notes(deviations, mixing) if measurable else [],
         ),

@@ -68,7 +68,8 @@ WarningCode = Literal[
     "recording_quality",
 ]
 
-Destination = Literal["streaming"]
+#: "club" and "cd" only behind MASTER_GENRE_TARGETS (Bloque 6 Q3).
+Destination = Literal["streaming", "club", "cd"]
 
 TextSource = Literal["rules", "llm"]
 

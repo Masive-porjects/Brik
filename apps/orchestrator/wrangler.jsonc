@@ -81,6 +81,7 @@
         "DEMUCS_6S": "false",
         "ENGINEER_MIX": "false",
         "MASTER_ADAPTIVE_LIFT": "false",
+        "MASTER_GENRE_TARGETS": "false",
         "DELIVERY_QC": "false"
       },
       "containers": [

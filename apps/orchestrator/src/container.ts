@@ -38,6 +38,7 @@ const FORWARDED_ENV_KEYS = [
   "DEMUCS_6S",
   "ENGINEER_MIX",
   "MASTER_ADAPTIVE_LIFT",
+  "MASTER_GENRE_TARGETS",
   "DELIVERY_QC",
 ] as const satisfies readonly (keyof Env)[];
 

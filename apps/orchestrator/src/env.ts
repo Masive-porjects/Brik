@@ -53,5 +53,7 @@ export interface Env {
   // past +6 dB when the peaks tolerate it, QC before delivery.
   ENGINEER_MIX?: string;
   MASTER_ADAPTIVE_LIFT?: string;
+  // Bloque 6 Q3: master targets by genre/destination and the louder option.
+  MASTER_GENRE_TARGETS?: string;
   DELIVERY_QC?: string;
 }
