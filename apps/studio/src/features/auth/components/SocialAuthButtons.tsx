@@ -6,8 +6,14 @@ import type { Provider } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { getURL } from "@/lib/auth/getURL";
 import { useTranslation } from "@/i18n/useTranslation";
-import { GoogleIcon, SpotifyIcon, DiscordIcon, GitHubIcon } from "./SocialIcons";
+import {
+  GoogleIcon,
+  SpotifyIcon,
+  DiscordIcon,
+  GitHubIcon,
+} from "./SocialIcons";
 import SocialStatusModal, { type SocialProvider } from "./SocialStatusModal";
+import { useEnabledOAuthProviders } from "../hooks/useEnabledOAuthProviders";
 
 const PROVIDER_SCOPES: Record<SocialProvider, string> = {
   spotify: "user-read-email user-read-private",
@@ -28,7 +34,14 @@ export default function SocialAuthButtons({
   onContinueWithEmail,
 }: SocialAuthButtonsProps) {
   const { t } = useTranslation();
-  const [loadingProvider, setLoadingProvider] = useState<SocialProvider | null>(null);
+  const isOffered = useEnabledOAuthProviders();
+  const showGoogle = isOffered("google");
+  const showDiscord = isOffered("discord");
+  const showGithub = isOffered("github");
+  const showSocial = showGoogle || showDiscord || showGithub;
+  const [loadingProvider, setLoadingProvider] = useState<SocialProvider | null>(
+    null,
+  );
   const [modalState, setModalState] = useState<{
     isOpen: boolean;
     provider: SocialProvider | null;
@@ -78,7 +91,8 @@ export default function SocialAuthButtons({
           options: {
             redirectTo: redirectUrl,
             scopes: PROVIDER_SCOPES[provider],
-            queryParams: provider === "spotify" ? { show_dialog: "true" } : undefined,
+            queryParams:
+              provider === "spotify" ? { show_dialog: "true" } : undefined,
           },
         });
 
@@ -99,12 +113,12 @@ export default function SocialAuthButtons({
           status: "error",
           errorMessage: t(
             "auth.oauthErrorGeneric",
-            "Error al iniciar sesión con el proveedor seleccionado."
+            "Error al iniciar sesión con el proveedor seleccionado.",
           ),
         });
       }
     },
-    [redirectTo, supabase.auth, t]
+    [redirectTo, supabase.auth, t],
   );
 
   const handleCloseModal = () => {
@@ -126,66 +140,82 @@ export default function SocialAuthButtons({
   return (
     <>
       <div className="space-y-3">
-        {/* Primary Social Options */}
-        <div className="space-y-2">
-          {/* Google */}
-          <button
-            type="button"
-            disabled={!!loadingProvider}
-            onClick={() => handleOAuthSignIn("google")}
-            className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-xs font-semibold text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50 shadow-sm"
-          >
-            {loadingProvider === "google" ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <GoogleIcon className="size-4 shrink-0" />
+        {/* Primary Social Options: only the providers Supabase has turned on */}
+        {showSocial && (
+          <div className="space-y-2">
+            {/* Google */}
+            {showGoogle && (
+              <button
+                type="button"
+                disabled={!!loadingProvider}
+                onClick={() => handleOAuthSignIn("google")}
+                className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-xs font-semibold text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50 shadow-sm"
+              >
+                {loadingProvider === "google" ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <GoogleIcon className="size-4 shrink-0" />
+                )}
+                <span>
+                  {t("auth.continueWithGoogle", "Continuar con Google")}
+                </span>
+              </button>
             )}
-            <span>{t("auth.continueWithGoogle", "Continuar con Google")}</span>
-          </button>
 
-          {/* Secondary Social Options (Discord & GitHub) */}
-          <div className="grid grid-cols-2 gap-2">
-            {/* Discord */}
-            <button
-              type="button"
-              disabled={!!loadingProvider}
-              onClick={() => handleOAuthSignIn("discord")}
-              className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[#5865F2] text-xs font-medium text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
-            >
-              {loadingProvider === "discord" ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <DiscordIcon className="size-4 shrink-0" />
-              )}
-              <span>Discord</span>
-            </button>
+            {/* Secondary Social Options (Discord & GitHub) */}
+            {(showDiscord || showGithub) && (
+              <div
+                className={`grid gap-2 ${showDiscord && showGithub ? "grid-cols-2" : "grid-cols-1"}`}
+              >
+                {/* Discord */}
+                {showDiscord && (
+                  <button
+                    type="button"
+                    disabled={!!loadingProvider}
+                    onClick={() => handleOAuthSignIn("discord")}
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[#5865F2] text-xs font-medium text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {loadingProvider === "discord" ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <DiscordIcon className="size-4 shrink-0" />
+                    )}
+                    <span>Discord</span>
+                  </button>
+                )}
 
-            {/* GitHub */}
-            <button
-              type="button"
-              disabled={!!loadingProvider}
-              onClick={() => handleOAuthSignIn("github")}
-              className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-xs font-medium text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
-            >
-              {loadingProvider === "github" ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <GitHubIcon className="size-4 shrink-0" />
-              )}
-              <span>GitHub</span>
-            </button>
+                {/* GitHub */}
+                {showGithub && (
+                  <button
+                    type="button"
+                    disabled={!!loadingProvider}
+                    onClick={() => handleOAuthSignIn("github")}
+                    className="flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-xs font-medium text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {loadingProvider === "github" ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <GitHubIcon className="size-4 shrink-0" />
+                    )}
+                    <span>GitHub</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Divider */}
-        <div className="relative my-3 flex items-center justify-center">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-[var(--border-subtle)]" />
+        {showSocial && (
+          <div className="relative my-3 flex items-center justify-center">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-[var(--border-subtle)]" />
+            </div>
+            <span className="relative px-2 bg-[var(--surface-elevated)] text-[10px] uppercase font-bold tracking-wider text-[var(--text-muted)] rounded-full border border-[var(--border-subtle)]">
+              {t("auth.orContinueWith", "o continúa con")}
+            </span>
           </div>
-          <span className="relative px-2 bg-[var(--surface-elevated)] text-[10px] uppercase font-bold tracking-wider text-[var(--text-muted)] rounded-full border border-[var(--border-subtle)]">
-            {t("auth.orContinueWith", "o continúa con")}
-          </span>
-        </div>
+        )}
 
         {/* Switch to email form button */}
         <button
@@ -197,7 +227,10 @@ export default function SocialAuthButtons({
           <span>
             {mode === "login"
               ? t("auth.continueWithEmail", "Ingresar con Correo y Contraseña")
-              : t("auth.registerWithEmail", "Registrarse con Correo Electrónico")}
+              : t(
+                  "auth.registerWithEmail",
+                  "Registrarse con Correo Electrónico",
+                )}
           </span>
         </button>
       </div>
