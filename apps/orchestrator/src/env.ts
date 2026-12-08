@@ -45,4 +45,8 @@ export interface Env {
   // the LLM reword it. Both off unless set.
   BRIK_AI_RECOMMEND?: string;
   BRIK_AI_LLM?: string;
+
+  // Bloque 6 Q1: "true" separates with htdemucs_6s (adds guitar and piano).
+  // Off until the owner's blind test decides.
+  DEMUCS_6S?: string;
 }

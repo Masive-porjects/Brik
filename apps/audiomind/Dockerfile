@@ -52,7 +52,7 @@ RUN pip install --no-cache-dir --no-deps -e .
 # it as `from demucs.onnx import prewarm`, which no package provides, so the
 # image build died here on every deploy from 2026-10-22 on, while CI stayed
 # green because CI never builds the image.
-RUN python -c "from demucs_onnx import prewarm; baked = prewarm(['htdemucs'], precision='fp16weights'); print('baked:', {k: str(v) for k, v in baked.items()})"
+RUN python -c "from demucs_onnx import prewarm; baked = prewarm(['htdemucs', 'htdemucs_6s'], precision='fp16weights'); print('baked:', {k: str(v) for k, v in baked.items()})"
 
 # Create necessary directories. samples/ is gitignored and excluded by
 # .dockerignore (fixtures come from scripts/generate_samples.py), so it is

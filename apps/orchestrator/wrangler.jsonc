@@ -76,7 +76,9 @@
         // Bloque 5: "Brik IA recomienda, tu apruebas" on in develop; the LLM
         // wording stays off (BRIK_AI_LLM) until the owner loads the key.
         "BRIK_AI_RECOMMEND": "true",
-        "BRIK_AI_LLM": "false"
+        "BRIK_AI_LLM": "false",
+        // Bloque 6 Q1: six stems stay off until the owner's blind test.
+        "DEMUCS_6S": "false"
       },
       "containers": [
         {
