@@ -742,3 +742,49 @@ def test_session_keys_include_stems():
     session = SessionData(session_id="s1", mix_r2_key="m", stem_r2_keys={"bass": "b", "vocals": "v"})
 
     assert session_keys(session) == {"m", "b", "v"}
+
+
+# ── Bloque 6B S11: an undo point ("Deshacer") is a reference ─────────────────
+
+
+def test_a_master_held_only_by_an_undo_checkpoint_is_referenced():
+    session = SessionData(
+        session_id="s1",
+        master_r2_key=_OTHER_KEY,
+        brik_checkpoints={"rec1": {"master_r2_key": _KEY, "mix_r2_key": None, "taken_at": "x"}},
+    )
+
+    verdict = _evaluate(sessions=_sessions(session))
+
+    assert verdict.status is ReferenceStatus.REFERENCED
+    assert _locators(verdict) == (
+        (ReferenceSource.SESSIONS, "brik_checkpoints[rec1].master_r2_key"),
+    )
+
+
+def test_a_preset_master_held_by_an_undo_checkpoint_is_referenced():
+    session = SessionData(
+        session_id="s1",
+        brik_checkpoints={"rec1": {"preset_masters": {"warm": {"r2_key": _KEY}}}},
+    )
+
+    verdict = _evaluate(sessions=_sessions(session))
+
+    assert _locators(verdict) == (
+        (ReferenceSource.SESSIONS, "brik_checkpoints[rec1].preset_masters[warm].r2_key"),
+    )
+
+
+def test_an_unreadable_checkpoint_keeps_the_key_protected():
+    session = SimpleNamespace(
+        session_id="s1",
+        original_r2_key=None,
+        master_r2_key=None,
+        mix_r2_key=None,
+        preset_masters={},
+        brik_checkpoints={"rec1": "not a snapshot"},
+    )
+
+    verdict = _evaluate(sessions=_sessions(session))  # type: ignore[arg-type]
+
+    assert verdict.status is ReferenceStatus.UNKNOWN

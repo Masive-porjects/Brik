@@ -253,3 +253,16 @@ def test_unexpected_ledger_error_never_fails_a_reset(
     result = asyncio.run(mastering.reset_session_master(session.session_id, session))
 
     assert result.master_r2_key is None
+
+
+def test_a_key_an_undo_checkpoint_still_holds_is_not_superseded() -> None:
+    """Bloque 6B S11: "Deshacer" needs the previous master; it is still in use."""
+    session = _session(
+        master_r2_key="new/master.wav",
+        brik_checkpoints={"rec1": {"master_r2_key": OLD_MASTER, "preset_masters": {"warm": {"r2_key": OLD_PRESET}}}},
+    )
+
+    assert {OLD_MASTER, OLD_PRESET} <= r2_ledger.session_keys(session)
+    assert r2_ledger.record_superseded(
+        session, [OLD_MASTER, OLD_PRESET, OLD_MIX], replaced_by="new/master.wav", reason="test"
+    ) == [OLD_MIX]

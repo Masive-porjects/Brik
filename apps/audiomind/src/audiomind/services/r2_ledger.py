@@ -146,6 +146,19 @@ def session_keys(session: Any) -> set[str]:
     for value in stems.values():
         if isinstance(value, str) and value:
             keys.add(value)
+    # Undo points (Bloque 6B S11): "Deshacer" restores these pointers, so the
+    # objects they name are still in use. Snapshots are plain JSON dicts.
+    for snapshot in (getattr(session, "brik_checkpoints", None) or {}).values():
+        if not isinstance(snapshot, dict):
+            continue
+        for field in ("original_r2_key", "master_r2_key", "mix_r2_key"):
+            value = snapshot.get(field)
+            if isinstance(value, str) and value:
+                keys.add(value)
+        for entry in (snapshot.get("preset_masters") or {}).values():
+            value = entry.get("r2_key") if isinstance(entry, dict) else None
+            if isinstance(value, str) and value:
+                keys.add(value)
     return keys
 
 

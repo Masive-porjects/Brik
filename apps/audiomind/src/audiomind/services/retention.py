@@ -299,7 +299,34 @@ def _session_references(session: SessionRef) -> Iterable[tuple[str, str]]:
         stem_key = _key_value(stems[stem])
         if stem_key is not None:
             yield (f"stem_r2_keys.{stem}", stem_key)
-    presets = _optional_mapping(session.preset_masters, "preset_masters")
+    yield from _preset_references(
+        _optional_mapping(session.preset_masters, "preset_masters"), "preset_masters"
+    )
+    # Undo points ("Deshacer", Bloque 5): what a session had before a Brik
+    # plan ran. Undo restores those pointers, so their objects are still in
+    # use (Bloque 6B S11). Absent on records that predate them.
+    checkpoints = (
+        _optional_mapping(getattr(session, "brik_checkpoints", None), "brik_checkpoints") or {}
+    )
+    for record_id in sorted(checkpoints):
+        snapshot = checkpoints[record_id]
+        where = f"brik_checkpoints[{record_id}]"
+        if not isinstance(snapshot, Mapping):
+            raise _MalformedRecordError(f"{where} of type {type(snapshot).__name__}")
+        for field in ("original_r2_key", "master_r2_key", "mix_r2_key"):
+            key = _key_value(snapshot.get(field))
+            if key is not None:
+                yield (f"{where}.{field}", key)
+        yield from _preset_references(
+            _optional_mapping(snapshot.get("preset_masters"), f"{where}.preset_masters"),
+            f"{where}.preset_masters",
+        )
+
+
+def _preset_references(
+    presets: Mapping[str, Any] | None, where: str
+) -> Iterable[tuple[str, str]]:
+    """``(locator, key)`` for every per-preset master in ``presets``."""
     if presets is None:
         return
     # Sorted so the output order does not depend on dict insertion order.
@@ -312,12 +339,10 @@ def _session_references(session: SessionRef) -> Iterable[tuple[str, str]]:
         else:
             # A bare string, a number or an object without ``r2_key`` cannot be
             # read as a preset entry -- and may literally be the key.
-            raise _MalformedRecordError(
-                f"preset_masters[{preset_id}] of type {type(entry).__name__}"
-            )
+            raise _MalformedRecordError(f"{where}[{preset_id}] of type {type(entry).__name__}")
         key = _key_value(raw)
         if key is not None:
-            yield (f"preset_masters[{preset_id}].r2_key", key)
+            yield (f"{where}[{preset_id}].r2_key", key)
 
 
 def _asset_references(row: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
