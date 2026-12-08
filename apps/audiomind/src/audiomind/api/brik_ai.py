@@ -31,6 +31,7 @@ from audiomind.api.projects import (
     mutate_document,
     read_document,
 )
+from audiomind.config import settings
 from audiomind.models.audio import SessionData
 from audiomind.models.brik import (
     BrikRecommendationRecord,
@@ -52,6 +53,8 @@ NOT_FOUND = "No existe esa propuesta en este proyecto."
 class BrikFeaturesOut(BaseModel):
     brik_ai_recommend: bool
     brik_ai_llm: bool
+    #: Bloque 6 Q3: the card offers destination and the louder option.
+    master_genre_targets: bool = False
 
 
 class LatestRecommendationOut(BaseModel):
@@ -96,6 +99,7 @@ def brik_features() -> BrikFeaturesOut:
     return BrikFeaturesOut(
         brik_ai_recommend=brik_recommendation.recommend_enabled(),
         brik_ai_llm=brik_recommendation.llm_enabled(),
+        master_genre_targets=bool(settings.master_genre_targets),
     )
 
 

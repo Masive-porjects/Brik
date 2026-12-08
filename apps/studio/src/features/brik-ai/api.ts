@@ -32,6 +32,8 @@ export type BrikDecision = "pending" | "approved" | "adjusted" | "discarded";
 export interface BrikFeatures {
   brik_ai_recommend: boolean;
   brik_ai_llm: boolean;
+  /** Bloque 6 Q3: the card offers destination and the louder option. */
+  master_genre_targets?: boolean;
 }
 
 export interface BrikDeficiency {
@@ -188,6 +190,7 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
   return {
     brik_ai_recommend: body.brik_ai_recommend === true,
     brik_ai_llm: body.brik_ai_llm === true,
+    master_genre_targets: body.master_genre_targets === true,
   };
 }
 

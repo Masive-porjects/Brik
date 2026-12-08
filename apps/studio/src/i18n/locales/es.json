@@ -1226,6 +1226,13 @@
       "vocals": "voz",
       "other": "otros instrumentos",
       "mix": "mezcla"
+    },
+    "destination": {
+      "title": "Destino del master",
+      "streaming": "Streaming",
+      "club": "Club",
+      "cd": "CD / descarga",
+      "louder": "Más fuerte (urbano)"
     }
   },
   "privacy": {

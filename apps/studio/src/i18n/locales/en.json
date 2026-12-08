@@ -1226,6 +1226,13 @@
       "vocals": "vocals",
       "other": "other instruments",
       "mix": "mix"
+    },
+    "destination": {
+      "title": "Master destination",
+      "streaming": "Streaming",
+      "club": "Club",
+      "cd": "CD / download",
+      "louder": "Louder (urban)"
     }
   },
   "privacy": {

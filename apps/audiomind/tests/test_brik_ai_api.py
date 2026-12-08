@@ -88,7 +88,11 @@ def test_features_report_both_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     resp = client.get("/api/brik/features")
 
     assert resp.status_code == 200
-    assert resp.json() == {"brik_ai_recommend": True, "brik_ai_llm": False}
+    assert resp.json() == {
+        "brik_ai_recommend": True,
+        "brik_ai_llm": False,
+        "master_genre_targets": False,
+    }
 
 
 def test_project_routes_are_404_while_the_flag_is_off(

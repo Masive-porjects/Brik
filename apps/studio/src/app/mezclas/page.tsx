@@ -808,6 +808,7 @@ function MezclasContent() {
                 onDownload={() => void workflow.handleDownload("wav")}
                 mixAnalysis={workflow.session?.mix_analysis ?? null}
                 mixSkipped={brik.mixSkipped}
+                targetOptions={brikFeatures.master_genre_targets === true}
                 onCompare={() => setCompareSignal((n) => n + 1)}
                 onClose={() => setBrikOpen(false)}
               />

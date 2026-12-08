@@ -17,7 +17,7 @@ import {
   Headphones,
 } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
-import type { BrikCreateBody, BrikRecommendationRecord } from "./api";
+import type { BrikCreateBody, BrikDestination, BrikRecommendationRecord } from "./api";
 import HeardPanel from "./HeardPanel";
 import { buildChangeList, type ChangeItem } from "./changeList";
 import { nextStep } from "./nextStep";
@@ -48,8 +48,14 @@ export interface BrikRecommendationCardProps {
   mixAnalysis?: unknown;
   /** The user chose "Masterizar igual" for this run. */
   mixSkipped?: boolean;
+  /** Bloque 6 Q3: the backend proposes targets by destination and a louder
+   *  urban option (MASTER_GENRE_TARGETS); the card then offers them. */
+  targetOptions?: boolean;
   onClose: () => void;
 }
+
+const DESTINATIONS: BrikDestination[] = ["streaming", "club", "cd"];
+const URBAN = new Set(["hip_hop", "reggaeton"]);
 
 const RUNNING: BrikPhase[] = ["splitting", "mixing", "mastering"];
 
@@ -111,6 +117,7 @@ export default function BrikRecommendationCard({
   onDownload,
   mixAnalysis = null,
   mixSkipped = false,
+  targetOptions = false,
 }: BrikRecommendationCardProps) {
   const { t, locale } = useTranslation();
   // Mobile bottom sheet: half height until the user expands it.
@@ -119,6 +126,7 @@ export default function BrikRecommendationCard({
   const rec = record?.recommendation ?? null;
   const running = RUNNING.includes(phase);
   const decision = record?.decision ?? "pending";
+  const [louder, setLouder] = useState(false);
   // A failed approval can be tried again: it was approved but has no result.
   // "Lo que escuché" comes first (5C C1): the proposal waits for the user to
   // confirm or correct what Brik heard.
@@ -369,6 +377,40 @@ export default function BrikRecommendationCard({
                   </li>
                 ))}
               </ul>
+              {targetOptions && decision === "pending" && !running && onCorrect && (
+                <div data-testid="brik-destination" className="space-y-1.5 pt-1">
+                  <div role="group" aria-label={t("brik.destination.title")} className="flex gap-1">
+                    {DESTINATIONS.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        aria-pressed={rec.master.destination === d}
+                        onClick={() => onCorrect({ destination: d, louder })}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                          rec.master.destination === d
+                            ? "border-[var(--accent-primary)] text-[var(--accent-primary)]"
+                            : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {t(`brik.destination.${d}`)}
+                      </button>
+                    ))}
+                  </div>
+                  {URBAN.has(rec.input.genre) && (
+                    <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={louder}
+                        onChange={(e) => {
+                          setLouder(e.target.checked);
+                          onCorrect({ destination: rec.master.destination, louder: e.target.checked });
+                        }}
+                      />
+                      {t("brik.destination.louder")}
+                    </label>
+                  )}
+                </div>
+              )}
             </section>
 
             <p className="text-[11px] text-[var(--text-muted)]" data-testid="brik-input">

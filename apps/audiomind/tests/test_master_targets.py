@@ -152,3 +152,16 @@ def test_the_api_passes_the_destination_and_the_louder_option(
     assert louder.json()["recommendation"]["master"]["target_lufs_db"] == -8.0
     assert club.json()["recommendation"]["master"]["destination"] == "club"
     assert club.json()["recommendation"]["master"]["target_lufs_db"] == -9.0
+
+
+def test_the_features_route_tells_the_studio_whether_targets_are_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from audiomind.main import app
+
+    client = TestClient(app)
+    assert client.get("/api/brik/features").json()["master_genre_targets"] is False
+    monkeypatch.setattr(settings, "master_genre_targets", True)
+    assert client.get("/api/brik/features").json()["master_genre_targets"] is True

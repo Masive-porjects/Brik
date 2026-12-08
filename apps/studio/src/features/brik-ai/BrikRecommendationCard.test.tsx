@@ -18,7 +18,12 @@ import { brikRecord, brikRecommendation, MIX_ROUTE } from "./testFixtures";
 import type { BrikPhase } from "./useBrikRecommendation";
 import type { BrikRecommendationRecord } from "./api";
 
-function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = "ready", error: string | null = null) {
+function renderCard(
+  record: BrikRecommendationRecord | null,
+  phase: BrikPhase = "ready",
+  error: string | null = null,
+  targetOptions = false,
+) {
   const handlers = {
     onApprove: vi.fn(),
     onAdjust: vi.fn(),
@@ -33,7 +38,14 @@ function renderCard(record: BrikRecommendationRecord | null, phase: BrikPhase = 
     onDownload: vi.fn(),
   };
   render(
-    <BrikRecommendationCard record={record} phase={phase} progress={40} error={error} {...handlers} />,
+    <BrikRecommendationCard
+      record={record}
+      phase={phase}
+      progress={40}
+      error={error}
+      targetOptions={targetOptions}
+      {...handlers}
+    />,
   );
   return handlers;
 }
@@ -366,6 +378,38 @@ describe("BrikRecommendationCard", () => {
       renderCard(brikRecord({ heard_confirmed_at: undefined, decision: "approved" }), "done");
 
       expect(screen.getByTestId("brik-summary")).toBeTruthy();
+    });
+  });
+
+  describe("destination and louder (Bloque 6 Q3, MASTER_GENRE_TARGETS)", () => {
+    it("are hidden while the backend flag is off", () => {
+      renderCard(brikRecord());
+      expect(screen.queryByTestId("brik-destination")).toBeNull();
+    });
+
+    it("recalculate the proposal for another destination", () => {
+      const h = renderCard(brikRecord(), "ready", null, true);
+
+      fireEvent.click(screen.getByRole("button", { name: "brik.destination.club" }));
+
+      expect(h.onCorrect).toHaveBeenCalledWith({ destination: "club", louder: false });
+    });
+
+    it("offer the louder option for an urban genre", () => {
+      const h = renderCard(brikRecord(), "ready", null, true);
+
+      fireEvent.click(screen.getByRole("checkbox", { name: "brik.destination.louder" }));
+
+      expect(h.onCorrect).toHaveBeenCalledWith({ destination: "streaming", louder: true });
+    });
+
+    it("do not offer the louder option outside urban genres", () => {
+      const jazz = brikRecommendation();
+      jazz.input = { ...jazz.input, genre: "jazz" };
+      renderCard(brikRecord({ recommendation: jazz }), "ready", null, true);
+
+      expect(screen.getByTestId("brik-destination")).toBeTruthy();
+      expect(screen.queryByRole("checkbox", { name: "brik.destination.louder" })).toBeNull();
     });
   });
 });
