@@ -77,8 +77,11 @@
         // wording stays off (BRIK_AI_LLM) until the owner loads the key.
         "BRIK_AI_RECOMMEND": "true",
         "BRIK_AI_LLM": "false",
-        // Bloque 6 Q1: six stems stay off until the owner's blind test.
-        "DEMUCS_6S": "false"
+        // Bloque 6: quality flags stay off until the owner's blind test.
+        "DEMUCS_6S": "false",
+        "ENGINEER_MIX": "false",
+        "MASTER_ADAPTIVE_LIFT": "false",
+        "DELIVERY_QC": "false"
       },
       "containers": [
         {

@@ -357,6 +357,21 @@ class Settings(BaseSettings):
             "MASTER_ADAPTIVE_LIFT", "AUDIOMIND_MASTER_ADAPTIVE_LIFT"
         ),
     )
+    # ENGINEER_MIX (Bloque 6 Q2): the stem mix decides per stem from what it
+    # measures (balance, subtractive EQ, de-esser, sidechain, masking, width,
+    # parallel blend when the separation bleeds) and records each decision
+    # with its reason. OFF until the owner's blind test decides.
+    engineer_mix: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ENGINEER_MIX", "AUDIOMIND_ENGINEER_MIX"),
+    )
+    # DELIVERY_QC (Bloque 6 Q4): the master is checked before delivery
+    # (clipping, true peak, spectral change, dynamics loss, artifacts); a
+    # failure is corrected or said. OFF until the owner decides.
+    delivery_qc: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("DELIVERY_QC", "AUDIOMIND_DELIVERY_QC"),
+    )
     # DEMUCS_6S (Bloque 6 Q1): separate with htdemucs_6s (adds guitar and
     # piano). The four canonical stems stay what the mix reads (``other`` =
     # guitar + piano + the rest); the instruments are kept apart for the

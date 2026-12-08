@@ -49,4 +49,9 @@ export interface Env {
   // Bloque 6 Q1: "true" separates with htdemucs_6s (adds guitar and piano).
   // Off until the owner's blind test decides.
   DEMUCS_6S?: string;
+  // Bloque 6 Q2-Q4, "true" to turn on: engineer-style stem mix, master lift
+  // past +6 dB when the peaks tolerate it, QC before delivery.
+  ENGINEER_MIX?: string;
+  MASTER_ADAPTIVE_LIFT?: string;
+  DELIVERY_QC?: string;
 }
