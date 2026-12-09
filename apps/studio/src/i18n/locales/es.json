@@ -936,23 +936,23 @@
       }
     },
     "brikIA": {
-      "badge": "BrikIA · Productor Conversacional",
-      "title": "Pídele el sonido que imaginas. BrikIA construye la ruta.",
-      "subtitle": "No estás atado a un botón fijo. Escríbele una instrucción y BrikIA traduce tu intención en miles de combinaciones posibles de stems, mezcla y masterización.",
-      "bullet1": "Detecta si tu pista necesita separar voces, bajo o batería antes de tocar el master.",
-      "bullet2": "Combina saturación, imagen estéreo, control dinámico y balance por canal a partir de tus palabras.",
-      "intrigue": "¿Qué pasa cuando le pides algo que ningún preset estándar tiene? Entra al estudio y descúbrelo con tu propia pista.",
+      "badge": "BrikIA · Asistente de producción",
+      "title": "Brik escucha tu audio y te sugiere cómo llevarlo más lejos.",
+      "subtitle": "Al cargar tu pista, Brik la analiza y diagnostica su estado. Luego te sugiere cambios de stems, mezcla y master, y tú decides cuáles aplicar.",
+      "bullet1": "Diagnostica tu pista al cargarla: detecta si conviene separar voces, bajo o batería antes del master.",
+      "bullet2": "Sugiere saturación, imagen estéreo, control dinámico y balance por canal. Nada se aplica sin tu aprobación.",
+      "intrigue": "¿Buscas un sonido que ningún preset estándar tiene? Cuéntale a Brik qué quieres, revisa su sugerencia y aplícala con un toque.",
       "chatHeader": "BrikIA",
-      "chatStatus": "Escuchando intención · Miles de rutas DSP",
-      "tryPromptsLabel": "Prueba una instrucción",
-      "agentReplyLabel": "Diagnóstico y ruta generada",
-      "inputPlaceholder": "Escribe cómo quieres que suene tu mezcla en el estudio…",
+      "chatStatus": "Analiza · Diagnostica · Sugiere",
+      "tryPromptsLabel": "Prueba una petición",
+      "agentReplyLabel": "Diagnóstico y sugerencia",
+      "inputPlaceholder": "Cuéntale a Brik cómo quieres que suene tu pista…",
       "openChatCta": "Probar en Studio",
       "scenarios": {
         "prompt1": {
           "chip": "Voz al frente + subgrave firme",
           "userPrompt": "Siento la voz enterrada cuando entra el bajo. Quiero la voz íntima al frente y el subgrave firme sin saturar.",
-          "agentReply": "Detecté enmascaramiento entre 180 Hz y 320 Hz. Separé tu pista en 4 stems, despejé el canal instrumental, subí +1.5 dB la presencia vocal y cerré el master a -14.0 LUFS.",
+          "agentReply": "Detecto enmascaramiento entre 180 Hz y 320 Hz. Te sugiero separar tu pista en 4 stems, despejar el canal instrumental, subir +1.5 dB la presencia vocal y cerrar el master en -14.0 LUFS. ¿Lo aplico?",
           "tag1": "Stems: 4 canales",
           "tag2": "Voz +1.5 dB · Desenmascarado",
           "tag3": "Master -14.0 LUFS"
@@ -960,7 +960,7 @@
         "prompt2": {
           "chip": "Calidez de cinta + amplitud estéreo",
           "userPrompt": "Suena demasiado frío y digital. Dale calidez analógica en medios y abre los sintetizadores a los lados.",
-          "agentReply": "Apliqué saturación armónica de segundo orden tipo cinta en el bus central, expandí la imagen estéreo en sintetizadores (+140% Haas) manteniendo el subgrave en mono.",
+          "agentReply": "Te sugiero saturación armónica de segundo orden tipo cinta en el bus central y abrir la imagen estéreo de los sintetizadores (+140% Haas), con el subgrave en mono. ¿Lo aplico?",
           "tag1": "Saturación Cinta +2.5 dB",
           "tag2": "Estéreo Haas 140%",
           "tag3": "Subgrave Mono"
@@ -968,7 +968,7 @@
         "prompt3": {
           "chip": "Pegada de club sin perder dinámica",
           "userPrompt": "Necesito que los golpes de batería atraviesen la mezcla con fuerza de club, pero sin aplastar los silencios.",
-          "agentReply": "Aumenté el ataque de transientes en el stem de batería (+3.0 dB), ajusté compresión paralela rápida y fijé el techo True Peak en -1.0 dBTP para máxima pegada limpia.",
+          "agentReply": "Te sugiero subir el ataque de transientes del stem de batería (+3.0 dB), sumar compresión paralela rápida y fijar el techo True Peak en -1.0 dBTP para una pegada limpia. ¿Lo aplico?",
           "tag1": "Transientes +3.0 dB",
           "tag2": "Compresión Paralela",
           "tag3": "Techo -1.0 dBTP"

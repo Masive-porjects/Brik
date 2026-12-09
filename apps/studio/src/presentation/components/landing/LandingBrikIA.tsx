@@ -44,20 +44,20 @@ export default function LandingBrikIA() {
         <div className="flex flex-col gap-5 lg:col-span-5">
           <span className="inline-flex w-fit items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-widest text-primary">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("landing.brikIA.badge", "BrikIA · Productor Conversacional")}
+            {t("landing.brikIA.badge", "BrikIA · Asistente de producción")}
           </span>
 
           <h2 className="text-balance text-3xl font-bold leading-tight tracking-tight text-[var(--text-primary)] sm:text-4xl">
             {t(
               "landing.brikIA.title",
-              "Pídele el sonido que imaginas. BrikIA construye la ruta."
+              "Brik escucha tu audio y te sugiere cómo llevarlo más lejos."
             )}
           </h2>
 
           <p className="text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
             {t(
               "landing.brikIA.subtitle",
-              "No estás atado a un botón fijo. Escríbele una instrucción y BrikIA traduce tu intención en miles de combinaciones posibles de stems, mezcla y masterización."
+              "Al cargar tu pista, Brik la analiza y diagnostica su estado. Luego te sugiere cambios de stems, mezcla y master, y tú decides cuáles aplicar."
             )}
           </p>
 
@@ -67,7 +67,7 @@ export default function LandingBrikIA() {
               <span>
                 {t(
                   "landing.brikIA.bullet1",
-                  "Detecta si tu pista necesita separar voces, bajo o batería antes de tocar el master."
+                  "Diagnostica tu pista al cargarla: detecta si conviene separar voces, bajo o batería antes del master."
                 )}
               </span>
             </li>
@@ -76,7 +76,7 @@ export default function LandingBrikIA() {
               <span>
                 {t(
                   "landing.brikIA.bullet2",
-                  "Combina saturación, imagen estéreo, control dinámico y balance por canal a partir de tus palabras."
+                  "Sugiere saturación, imagen estéreo, control dinámico y balance por canal. Nada se aplica sin tu aprobación."
                 )}
               </span>
             </li>
@@ -85,7 +85,7 @@ export default function LandingBrikIA() {
           <p className="text-xs italic text-[var(--text-muted)]">
             {t(
               "landing.brikIA.intrigue",
-              "¿Qué pasa cuando le pides algo que ningún preset estándar tiene? Entra al estudio y descúbrelo con tu propia pista."
+              "¿Buscas un sonido que ningún preset estándar tiene? Cuéntale a Brik qué quieres, revisa su sugerencia y aplícala con un toque."
             )}
           </p>
         </div>
@@ -111,13 +111,13 @@ export default function LandingBrikIA() {
                   </span>
                   <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-primary">
                     <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-                    {t("landing.brikIA.chatStatus", "Escuchando intención · Miles de rutas DSP")}
+                    {t("landing.brikIA.chatStatus", "Analiza · Diagnostica · Sugiere")}
                   </span>
                 </div>
               </div>
 
               <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--surface-hover)] px-2.5 py-1 text-[10px] font-medium text-[var(--text-muted)]">
-                {t("landing.brikIA.tryPromptsLabel", "Prueba una instrucción")}
+                {t("landing.brikIA.tryPromptsLabel", "Prueba una petición")}
               </span>
             </div>
 
@@ -162,7 +162,7 @@ export default function LandingBrikIA() {
                 <div className="mr-auto flex max-w-[92%] flex-col gap-2.5 rounded-2xl rounded-bl-sm border border-[var(--border-subtle)] bg-[var(--bg-glass-elevated)] px-4 py-3.5 text-left backdrop-blur-xl">
                   <div className="flex items-center gap-2 text-[11px] font-semibold text-primary">
                     <GhostIcon size={14} />
-                    <span>{t("landing.brikIA.agentReplyLabel", "Diagnóstico y ruta generada")}</span>
+                    <span>{t("landing.brikIA.agentReplyLabel", "Diagnóstico y sugerencia")}</span>
                   </div>
                   <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-secondary)]">
                     {t(`landing.brikIA.scenarios.${activeScenario}.agentReply`)}
@@ -186,7 +186,7 @@ export default function LandingBrikIA() {
               <span className="truncate text-xs text-[var(--text-muted)]">
                 {t(
                   "landing.brikIA.inputPlaceholder",
-                  "Escribe cómo quieres que suene tu mezcla en el estudio…"
+                  "Cuéntale a Brik cómo quieres que suene tu pista…"
                 )}
               </span>
               <Link
