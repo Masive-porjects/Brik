@@ -24,6 +24,9 @@ from audiomind.services import supabase_client
 from audiomind.services.job_store import JobStatus
 
 client = TestClient(app)
+
+#: Brik IA and downloads are admin-only (S2/S3); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
 USER_A = "owner-a"
 USER_B = "owner-b"
 

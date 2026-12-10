@@ -35,6 +35,9 @@ from audiomind.session_store import load_sessions, save_sessions
 
 client = TestClient(app)
 
+#: Agent chat and Brik IA are admin-only (S2); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
+
 SESSION_ID = "chat-api-session"
 CHAT_PATH = "/api/agent/chat"
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Profile access without reading other users' profiles (Bloque 3B S3).
  *
  * The SELECT policy on `public.profiles` is going to be restricted to the
@@ -15,7 +15,7 @@ export interface RpcClient {
   ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
 }
 
-export type ProfileRole = "admin" | "user";
+export type ProfileRole = "user" | "admin";
 
 /** Role written by a client-side profile auto-provision: never more than a user. */
 export const PROVISIONED_ROLE: ProfileRole = "user";
@@ -27,7 +27,21 @@ export const PROVISIONED_ROLE: ProfileRole = "user";
  */
 export function deriveRole(profileRole: unknown, appMetadataRole: unknown): ProfileRole {
   const raw = (typeof profileRole === "string" && profileRole) || appMetadataRole;
-  return typeof raw === "string" && raw.trim().toLowerCase() === "admin" ? "admin" : "user";
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (normalized === "admin") return "admin";
+  return "user";
+}
+
+export interface RoleAccess {
+  /** Full access to the app: AI features and audio downloads. */
+  isAdmin: boolean;
+}
+
+/** What a role unlocks in the UI. */
+export function roleAccess(role: ProfileRole): RoleAccess {
+  return {
+    isAdmin: role === "admin",
+  };
 }
 
 /**

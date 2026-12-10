@@ -244,3 +244,18 @@ def _r2_ledger_never_leaves_tmp_path(
     path = tmp_path / r2_ledger.LEDGER_FILENAME
     monkeypatch.setattr(r2_ledger, "ledger_path", lambda: path)
     yield
+
+
+@pytest.fixture
+def as_admin() -> Iterator[None]:
+    """Let the caller through the admin-only gate (AI and downloads, S2/S3).
+
+    ``tests/test_role_gating.py`` proves the gate itself; tests of what those
+    routes do run as an admin through this override.
+    """
+    from audiomind.api import ab_review
+    from audiomind.main import app
+
+    app.dependency_overrides[ab_review.caller_is_admin] = lambda: True
+    yield
+    app.dependency_overrides.pop(ab_review.caller_is_admin, None)

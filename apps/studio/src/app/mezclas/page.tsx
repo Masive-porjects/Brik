@@ -35,7 +35,9 @@ import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { fetchUserTracks, renameTrackDraft } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
+import { gateBrikFeatures } from "@/features/brik-ai/gateBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
@@ -71,7 +73,9 @@ function MezclasContent() {
   const modeParam = searchParams.get("mode");
   const isMobile = useIsMobile();
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
+  // AI (Brik IA, the agent chat) is for admins only (role gating S2).
+  const hasFullAccess = useHasFullAccess();
 
   const workflow = useMastering();
   const playerSrc = workflow.session
@@ -101,7 +105,12 @@ function MezclasContent() {
      "Brik IA te recomienda" in the mode window lands here with ?mode=ai: the
      studio opens in its normal (manual) layout with the proposal card open.
      A saved proposal reopens with the project unless it was discarded. */
-  const brikFeatures = useBrikFeatures();
+  const brikFeatures = gateBrikFeatures(useBrikFeatures(), hasFullAccess, authLoading);
+  // A common user never enters Brik IA: `?mode=ai` falls back to the manual
+  // studio once the role is known.
+  if (!authLoading && !hasFullAccess && masteringMode === "ai") {
+    setMasteringMode("manual");
+  }
   const { brikOn, brikOpen, setBrikOpen, showUnavailable, showComingSoon, showManual } = useBrikEntry(
     masteringMode,
     setMasteringMode,

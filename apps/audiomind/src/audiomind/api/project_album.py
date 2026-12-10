@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from audiomind.api import batch, mastering
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.project_sessions import _owned_original, resolve_project_session
@@ -116,7 +117,10 @@ async def process_project_album(
     return _by_asset(result, by_session)
 
 
-@router.get("/{project_id}/album/download/{asset_id}/{fmt}")
+@router.get(
+    "/{project_id}/album/download/{asset_id}/{fmt}",
+    dependencies=[Depends(require_full_access)],
+)
 async def download_project_album_track(
     project_id: str,
     asset_id: str,

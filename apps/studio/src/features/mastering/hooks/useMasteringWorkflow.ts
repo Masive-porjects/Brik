@@ -91,7 +91,9 @@ export function useMasteringWorkflow(
       : optionsOrCallback?.onSessionLoaded;
 
   const { t } = useTranslation();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, isAdmin } = useAuth();
+  // Downloads are for admins only (role gating S3).
+  const canDownload = isAdmin === true;
   // Guest (anonymous-demo) reads are chosen only after Auth has settled and
   // found no user. While Auth loads, reads stay authenticated, and a token
   // failure never selects the demo identity.
@@ -808,8 +810,9 @@ export function useMasteringWorkflow(
 
   /**
    * Keeps the active preset's master as the project's master (decision 3:
-   * only the chosen master is durable) and downloads it. Returns no record:
-   * the project's assets are the record.
+   * only the chosen master is durable) and, for an admin, downloads it (a
+   * common user keeps it without a download, role gating S3). Returns no
+   * record: the project's assets are the record.
    */
   const handleConsolidateMaster = useCallback(
     async (options?: { name?: string; format?: "wav" | "mp3" }): Promise<MasterRecord | null> => {
@@ -827,6 +830,7 @@ export function useMasteringWorkflow(
       setError(null);
       try {
         await chooseMaster(session.project_id, activePresetId, hasMix ? "mix" : "original");
+        if (!canDownload) return null;
         const blob = await studio.download(format, activePresetId);
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -853,7 +857,7 @@ export function useMasteringWorkflow(
         setIsConsolidating(false);
       }
     },
-    [session, studio, activePresetId, hasMix, t],
+    [session, studio, activePresetId, hasMix, canDownload, t],
   );
 
   /* ── Open a project (URL `?project=`, library) ─────── */

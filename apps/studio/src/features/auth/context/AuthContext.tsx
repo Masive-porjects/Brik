@@ -1,16 +1,15 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
+import React, { useContext, useEffect, useState, useCallback, useRef } from "react";
 import type { User, AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { audioEngine } from "@/adapters/audio/engine";
 import { purgeUserScopedState } from "@/lib/purgeUserState";
 import { setKnownUserId } from "@/adapters/api/knownUser";
 import type { AuthContextType, UserProfile } from "../types";
-import { deriveRole, PROVISIONED_ROLE } from "../services/profileAccess";
+import { deriveRole, PROVISIONED_ROLE, roleAccess } from "../services/profileAccess";
 import SignOutModal from "../components/SignOutModal";
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+import { AuthContext } from "./authContextValue";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -226,7 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [supabase]);
 
   const role: UserProfile["role"] = deriveRole(profile?.role, user?.app_metadata?.role);
-  const isAdmin = role === "admin";
+  const { isAdmin } = roleAccess(role);
 
   const activeDisplayName =
     profile?.display_name ||

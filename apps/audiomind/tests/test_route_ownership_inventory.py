@@ -163,7 +163,8 @@ OWNED: dict[str, str] = {
 PUBLIC_ALLOWLIST: dict[str, str] = {
     "POST /api/agent/rag/search": (
         "book_ids select books of the shared, curated Knowledge Core "
-        "(intelligence/rag); no user data is addressed by id."
+        "(intelligence/rag); no user data is addressed by id. Admins only "
+        "(require_full_access), like every AI route."
     ),
 }
 
@@ -300,10 +301,18 @@ class _FakeAuth:
         return SimpleNamespace(user=SimpleNamespace(id=user_id))
 
 
+def _is_admin_rpc(name: str) -> Any:
+    """Both users are admins, so the AI and download gates let them through and
+    ownership alone decides who reaches the session (tests/test_role_gating.py
+    covers the gate itself)."""
+    assert name == "is_admin"
+    return SimpleNamespace(execute=lambda: SimpleNamespace(data=True))
+
+
 @pytest.fixture
 def owned_by_a(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """A session owned by user A, with two real users and no license gate."""
-    fake = SimpleNamespace(auth=_FakeAuth())
+    fake = SimpleNamespace(auth=_FakeAuth(), rpc=_is_admin_rpc)
     monkeypatch.setattr(
         supabase_client, "get_supabase_client", lambda *_a, **_k: fake
     )
@@ -343,6 +352,12 @@ assert all(_session_scoped(key) for key in _CROSS_ROUTES)
 
 _AUTH_ROUTES = [k for k, m in OWNED.items() if m == OWNED_AUTH_SESSION]
 
+#: Admin-only routes (AI, downloads): the gate needs a signed-in caller, so an
+#: anonymous caller gets 401 before ownership is looked at.
+_SIGN_IN_ROUTES = set(_AUTH_ROUTES) | {
+    key for key in _CROSS_ROUTES if "require_full_access" in ID_ROUTES[key]
+}
+
 
 @pytest.mark.parametrize("key", _CROSS_ROUTES)
 @pytest.mark.parametrize("intruder", ["tok-b", None], ids=["user-b", "anonymous"])
@@ -355,7 +370,7 @@ def test_only_the_owner_reaches_the_session(
     intruder_status, intruder_detail = _call(key, owned_by_a, intruder)
     owner_status, owner_detail = _call(key, owned_by_a, "tok-a")
 
-    expected = 401 if intruder is None and key in _AUTH_ROUTES else 404
+    expected = 401 if intruder is None and key in _SIGN_IN_ROUTES else 404
     assert intruder_status == expected, intruder_detail
     assert (owner_status, owner_detail) != (intruder_status, intruder_detail)
 
@@ -372,7 +387,7 @@ def test_legacy_unowned_session_is_closed_on_every_route(
 
     status, detail = _call(key, legacy, caller)
 
-    if caller is None and key in _AUTH_ROUTES:
+    if caller is None and key in _SIGN_IN_ROUTES:
         assert status == 401, detail
     else:
         assert (status, detail) == (404, {"detail": "Session not found"})

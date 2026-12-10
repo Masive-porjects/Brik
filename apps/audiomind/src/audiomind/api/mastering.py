@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.license import require_license
 from audiomind.api.session_access import OwnedSession, owned_session
 from audiomind.api.upload import sessions
@@ -2477,7 +2478,7 @@ async def get_session_metrics(
     }
 
 
-@router.get("/session/{session_id}/raw")
+@router.get("/session/{session_id}/raw", dependencies=[Depends(require_full_access)])
 async def get_raw_audio(session_id: str, session: OwnedSession) -> dict[str, Any]:
     """Return raw PCM audio data as JSON for Web Audio API.
 
@@ -2507,7 +2508,7 @@ async def get_raw_audio(session_id: str, session: OwnedSession) -> dict[str, Any
     }
 
 
-@router.get("/session/{session_id}/raw-mastered")
+@router.get("/session/{session_id}/raw-mastered", dependencies=[Depends(require_full_access)])
 async def get_raw_mastered_audio(
     session_id: str,
     session: OwnedSession,
@@ -2541,7 +2542,7 @@ async def get_raw_mastered_audio(
     }
 
 
-@router.get("/session/{session_id}/download/{format}")
+@router.get("/session/{session_id}/download/{format}", dependencies=[Depends(require_full_access)])
 async def download_audio(
     session_id: str,
     session: OwnedSession,

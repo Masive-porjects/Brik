@@ -16,6 +16,7 @@
  * 404 y el clip no sale a ningún proveedor.
  */
 
+import { requireAdmin } from "@/lib/access/requireAdmin";
 import { isDictationEnabled } from "@/lib/voice/dictation";
 
 /**
@@ -140,6 +141,9 @@ export async function POST(request: Request): Promise<Response> {
   if (!isDictationEnabled()) {
     return new Response(null, { status: 404 });
   }
+  // Transcription goes to AI providers: admins only (role gating S2).
+  const denied = await requireAdmin();
+  if (denied) return denied;
 
   let audio: File | null = null;
   try {

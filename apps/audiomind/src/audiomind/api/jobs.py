@@ -29,6 +29,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.session_access import AuthenticatedOwnedSession
@@ -402,6 +403,7 @@ class AgentRunRequest(BaseModel):
 @router.post(
     "/agent/{session_id}",
     summary="Submit an agentic mix+master job and return immediately (202)",
+    dependencies=[Depends(require_full_access)],
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def submit_agent(
@@ -462,6 +464,7 @@ async def submit_agent(
 @router.post(
     "/agent/{session_id}/analyze",
     summary="Analyze a session and return Brik's verdict + routes (202)",
+    dependencies=[Depends(require_full_access)],
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def submit_agent_analyze(
@@ -506,6 +509,7 @@ async def submit_agent_analyze(
 @router.get(
     "/agent/{job_id}",
     summary="Query status and result of an agentic mix+master job",
+    dependencies=[Depends(require_full_access)],
 )
 async def get_agent_job(
     job_id: str,
@@ -534,6 +538,7 @@ async def get_agent_job(
 @router.get(
     "/agent/{job_id}/events",
     summary="Stream agent job state and completed stems as server-sent events",
+    dependencies=[Depends(require_full_access)],
 )
 def stream_agent_job(
     job_id: str,

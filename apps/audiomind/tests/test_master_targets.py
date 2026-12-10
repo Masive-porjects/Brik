@@ -133,6 +133,7 @@ from tests.test_brik_ai_api import brik_on, session_holder  # noqa: E402,F401
 from tests.test_projects_api import _auth, fake_db  # noqa: E402,F401
 
 
+@pytest.mark.usefixtures("as_admin")  # Brik IA routes are admin-only (S2)
 def test_the_api_passes_the_destination_and_the_louder_option(
     targets_on: None, brik_on: None, session_holder, fake_db  # noqa: F811
 ) -> None:

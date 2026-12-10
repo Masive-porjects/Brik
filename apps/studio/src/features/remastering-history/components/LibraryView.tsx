@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { PRESET_INFO } from "@/core/presets";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { useTrackHistory } from "../hooks/useTrackHistory";
 import ProjectList from "@/features/projects/components/ProjectList";
 import Pagination from "@/presentation/components/ui/Pagination";
@@ -80,6 +81,8 @@ export default function LibraryView({
 }: LibraryViewProps) {
   const legacyReadOnly = Boolean(onOpenProject);
   const { t } = useTranslation();
+  // Downloads are for admins only (role gating S3).
+  const canDownload = useHasFullAccess();
   const {
     tracks,
     totalCount,
@@ -476,8 +479,8 @@ export default function LibraryView({
 
                       {/* Actions */}
                       <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                        {/* Download Master Button if mastered */}
-                        {hasMasters && (
+                        {/* Download Master Button if mastered (admins only) */}
+                        {canDownload && hasMasters && (
                           <button
                             type="button"
                             onClick={() => handleDownload(track)}

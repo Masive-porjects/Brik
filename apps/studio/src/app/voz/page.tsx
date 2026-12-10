@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Music4 } from "lucide-react";
+import { Lock, Music4 } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import DropZone from "@/presentation/components/DropZone";
@@ -11,6 +11,8 @@ import ChatPanel, {
 } from "@/presentation/components/chat/ChatPanel";
 import { speak } from "@/lib/voice/speak";
 import { VIEW_TRANSITION } from "@/shared/motion";
+import { useFullAccessState } from "@/features/auth/hooks/useHasFullAccess";
+import { useTranslation } from "@/i18n/useTranslation";
 
 /**
  * Flujo de intención: subir el track y después contarle al agente cómo quieres
@@ -29,6 +31,39 @@ function bienvenida(fileName: string): string {
 }
 
 export default function VozPage() {
+  // The voice agent is AI: admins only (role gating S2). The /voz/* routes
+  // enforce it on the server; this only spares a common user a dead flow.
+  const { hasFullAccess, loading } = useFullAccessState();
+  if (loading) return <main className="h-[100dvh]" aria-busy="true" />;
+  if (!hasFullAccess) return <VoiceAdminOnlyNotice />;
+  return <VoiceFlow />;
+}
+
+function VoiceAdminOnlyNotice() {
+  const { t } = useTranslation();
+  return (
+    <main className="mx-auto flex h-[100dvh] min-h-0 max-w-xl flex-col items-center justify-center p-4 sm:p-8">
+      <motion.div
+        {...VIEW_TRANSITION}
+        className="w-full rounded-3xl border p-7 text-center backdrop-blur-2xl"
+        style={{
+          background: "var(--bg-glass-elevated)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <Lock size={22} className="mx-auto" style={{ color: "var(--accent-primary)" }} aria-hidden="true" />
+        <h1 className="mt-4 text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+          {t("access.voiceAdminOnlyTitle")}
+        </h1>
+        <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>
+          {t("access.voiceAdminOnlyBody")}
+        </p>
+      </motion.div>
+    </main>
+  );
+}
+
+function VoiceFlow() {
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
   const [profile, setProfile] = useState<Profile>(NEUTRAL_PROFILE);

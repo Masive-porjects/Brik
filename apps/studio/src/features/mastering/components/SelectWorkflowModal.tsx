@@ -16,6 +16,7 @@ import { GhostIcon } from "@/presentation/components/ThemeToggle";
 import { MusicNote } from "@/presentation/components/Player";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useAuth } from "@/features/auth";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 interface SelectWorkflowModalProps {
   isOpen: boolean;
@@ -54,10 +55,14 @@ export default function SelectWorkflowModal({
     : !brikFeatures.loaded
       ? "workflow.brikLoadingBadge"
       : "workflow.brikUnavailableBadge";
-  const aiModeDisabled = !brikEnabled || !user;
+  // Brik IA is for admins only (role gating S2): a signed-in common user is
+  // not offered the second option at all.
+  const hasFullAccess = useHasFullAccess();
+  const aiHiddenForRole = Boolean(user) && !hasFullAccess;
+  const aiModeDisabled = !brikEnabled || !user || aiHiddenForRole;
 
   // Título para el botón de confirmación según el estado del usuario
-  const buttonTitle = aiModeDisabled
+  const buttonTitle = aiModeDisabled && !aiHiddenForRole
     ? t("workflow.aiTitle", "Asistente IA Autónomo") + " - " + t("workflow.lockedNoticeMessage", "Módulo actualmente apagado: La red de inferencia acústica se integrará en la fase de Agentes Inteligentes.")
     : t("workflow.continueManual", "Continuar al Estudio en Modo Manual");
 
@@ -259,7 +264,7 @@ export default function SelectWorkflowModal({
                   </div>
                 </div>
               )} {
-                aiModeDisabled && (
+                aiModeDisabled && !aiHiddenForRole && (
                   <div
                     className="relative flex flex-col justify-between p-5 rounded-2xl border border-white/5 bg-[var(--surface-elevated)]/20 opacity-60 text-left cursor-not-allowed select-none"
                     role="radio"

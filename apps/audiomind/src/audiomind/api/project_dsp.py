@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from audiomind.api import mastering
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.project_sessions import find_project_session, owned_project_session
@@ -230,7 +231,7 @@ async def render_project_reference(
     )
 
 
-@router.get("/{project_id}/dsp/download/{fmt}")
+@router.get("/{project_id}/dsp/download/{fmt}", dependencies=[Depends(require_full_access)])
 async def download_project(
     project_id: str,
     fmt: str,

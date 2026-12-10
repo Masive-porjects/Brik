@@ -23,7 +23,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from audiomind.api import ab_review
 from audiomind.api import jobs as jobs_api
+from audiomind.api.admin_gate import ensure_admin, require_full_access
 from audiomind.api.agent import ChatRequest, ChatResponse, chat_with_brik
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
@@ -34,6 +36,9 @@ from audiomind.services.job_store import get_job_store, is_stale, public_view
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 _JOB_NOT_FOUND = "Job not found"
+
+#: Job kinds of the agent (Brik IA): their status is for admins only (S2).
+_AGENT_KINDS = ("agent", "agent_analyze")
 
 
 class ProjectJobOut(BaseModel):
@@ -129,7 +134,11 @@ async def submit_project_mix(
     return _submitted(body, project_id)
 
 
-@router.post("/{project_id}/jobs/agent", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{project_id}/jobs/agent",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_full_access)],
+)
 async def submit_project_agent(
     project_id: str,
     session: ProjectSession,
@@ -146,7 +155,11 @@ async def submit_project_agent(
     return _submitted(body, project_id)
 
 
-@router.post("/{project_id}/jobs/agent/analyze", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{project_id}/jobs/agent/analyze",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_full_access)],
+)
 async def submit_project_agent_analyze(
     project_id: str,
     session: ProjectSession,
@@ -197,17 +210,25 @@ def get_project_job(
         or meta.get("user_id") != ctx.user_id
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, _JOB_NOT_FOUND)
+    if record.kind in _AGENT_KINDS:
+        # Only agent jobs are gated: mix polling stays open to every owner, and
+        # asking Supabase here keeps the is_admin round trip off every mix poll.
+        ensure_admin(ab_review.caller_is_admin(ctx))
     view = public_view(record)
     if is_stale(record):
         view = {**view, "status": "error", "error": "The job was interrupted"}
     elif record.kind == "mix":
         view = {**view, **jobs_api._fresh_download(record)}
-    elif record.kind in ("agent", "agent_analyze"):
+    elif record.kind in _AGENT_KINDS:
         view = {**view, **jobs_api._fresh_agent_assets(record)}
     return dict(_without_session(view, record.session_id))
 
 
-@router.post("/{project_id}/agent/chat", response_model=ChatResponse)
+@router.post(
+    "/{project_id}/agent/chat",
+    response_model=ChatResponse,
+    dependencies=[Depends(require_full_access)],
+)
 async def chat_by_project(
     project_id: str,
     payload: ProjectChatRequest,

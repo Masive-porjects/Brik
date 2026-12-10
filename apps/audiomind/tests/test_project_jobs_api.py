@@ -8,6 +8,7 @@ status read only jobs of that project and owner, and never name the session.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import audiomind.api.jobs as jobs_api
 import audiomind.api.project_jobs_api as project_jobs_api
+from audiomind.api import admin_gate
 from audiomind.main import app
 from audiomind.services import job_store as job_store_mod
 from audiomind.services.job_store import InMemoryJobStore, JobStatus
@@ -43,6 +45,33 @@ def _jobs(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemoryJobStore]:
     yield store
 
 
+def _set_admin(monkeypatch: pytest.MonkeyPatch, db: _FakeClient, admin: bool) -> None:  # noqa: F811
+    """Make ``public.is_admin()`` answer ``admin`` for every caller of the fake."""
+
+    def rpc(name: str) -> Any:
+        assert name == "is_admin"
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=admin))
+
+    monkeypatch.setattr(db, "rpc", rpc, raising=False)
+
+
+@pytest.fixture
+def admin(monkeypatch: pytest.MonkeyPatch, db: _FakeClient) -> None:  # noqa: F811
+    """Every caller is an admin: the agent routes behave as before the gate (S2)."""
+    _set_admin(monkeypatch, db, True)
+
+
+@pytest.fixture
+def common_user(monkeypatch: pytest.MonkeyPatch, db: _FakeClient) -> None:  # noqa: F811
+    """Every caller is a common user (``is_admin()`` is false)."""
+    _set_admin(monkeypatch, db, False)
+
+
+ADMIN_REQUIRED = {
+    "detail": {"code": "admin_required", "message": admin_gate.ADMIN_REQUIRED_MESSAGE}
+}
+
+
 def _walk_keys(node: Any) -> Iterator[str]:
     if isinstance(node, dict):
         for key, value in node.items():
@@ -65,7 +94,7 @@ def _walk_items(node: Any) -> Iterator[tuple[str | None, Any]]:
 
 @pytest.mark.parametrize("route", SUBMIT_ROUTES)
 def test_submit_stamps_the_project_and_names_no_session(
-    route: str, db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+    route: str, db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, admin: None  # noqa: F811
 ) -> None:
     session = _open(db, r2)
 
@@ -129,7 +158,7 @@ def test_job_of_another_project_or_owner_is_404(
 
 
 def test_foreign_project_is_404_on_every_route(
-    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, admin: None  # noqa: F811
 ) -> None:
     _open(db, r2)
     for route in SUBMIT_ROUTES:
@@ -142,7 +171,7 @@ def test_foreign_project_is_404_on_every_route(
 
 
 def test_chat_by_project_uses_the_project_session(
-    db: _FakeClient, r2: _R2, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    db: _FakeClient, r2: _R2, monkeypatch: pytest.MonkeyPatch, admin: None  # noqa: F811
 ) -> None:
     session = _open(db, r2)
     seen: list[str] = []
@@ -161,7 +190,7 @@ def test_chat_by_project_uses_the_project_session(
 
 
 def test_agent_result_names_no_session_and_no_local_path(
-    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, admin: None  # noqa: F811
 ) -> None:
     """An agent job's result (Bloque 3B S5): no session id, no disk path, at any depth."""
     session = _open(db, r2)
@@ -202,7 +231,7 @@ def test_agent_result_names_no_session_and_no_local_path(
 
 
 def test_project_job_names_no_storage_key(
-    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore  # noqa: F811
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, admin: None  # noqa: F811
 ) -> None:
     """Bloque 3B F8: a project job's result carries no storage key, at any depth."""
     session = _open(db, r2)
@@ -230,3 +259,51 @@ def test_project_job_names_no_storage_key(
     # The key is never a field of its own; a signed URL carries it in its path.
     assert key not in [v for _k, v in _walk_items(resp.json())]
     assert resp.json()["result"]["audio"]["mix"]["url"].startswith("https://")
+
+
+# ── role gating (S2): agent routes are for admins, mix stays open ──────────
+
+AGENT_ROUTES = [
+    (f"{BASE}/jobs/agent", {}),
+    (f"{BASE}/jobs/agent/analyze", None),
+    (f"{BASE}/agent/chat", {"message": "hola"}),
+]
+
+
+@pytest.mark.parametrize(("route", "body"), AGENT_ROUTES)
+def test_a_common_user_gets_admin_required_on_agent_routes(
+    route: str, body: Any, db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, common_user: None  # noqa: F811
+) -> None:
+    _open(db, r2)
+
+    resp = client.post(route, headers=_auth("tok_a"), json=body)
+
+    assert (resp.status_code, resp.json()) == (403, ADMIN_REQUIRED)
+    assert _jobs._jobs == {}
+
+
+@pytest.mark.parametrize("kind", ["agent", "agent_analyze"])
+def test_a_common_user_cannot_poll_an_agent_job(
+    kind: str, db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, common_user: None  # noqa: F811
+) -> None:
+    session = _open(db, r2)
+    record = _jobs.create(
+        kind, session_id=session.session_id, meta={"user_id": session.owner_id, "project_id": PROJECT}
+    )
+
+    resp = client.get(f"{BASE}/jobs/{record.job_id}", headers=_auth("tok_a"))
+
+    assert (resp.status_code, resp.json()) == (403, ADMIN_REQUIRED)
+
+
+def test_a_common_user_still_submits_and_polls_the_mix(
+    db: _FakeClient, r2: _R2, _jobs: InMemoryJobStore, common_user: None  # noqa: F811
+) -> None:
+    _open(db, r2)
+    submitted = client.post(f"{BASE}/jobs/session-mix", headers=_auth("tok_a"), json={})
+    assert submitted.status_code == 202, submitted.text
+
+    resp = client.get(f"{BASE}/jobs/{submitted.json()['job_id']}", headers=_auth("tok_a"))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kind"] == "mix"

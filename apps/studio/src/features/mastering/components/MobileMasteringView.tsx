@@ -13,6 +13,7 @@ import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
 import FloatingReportCard from "@/presentation/components/FloatingReportCard";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 interface MobileMasteringViewProps {
   session: SessionData | null;
@@ -50,6 +51,8 @@ export default function MobileMasteringView({
   mixGate,
 }: MobileMasteringViewProps) {
   const { t } = useTranslation();
+  // Downloads are for admins only (role gating S3); playback stays for everyone.
+  const canDownload = useHasFullAccess();
   const sources = session ? playerSources(session, activePresetId) : null;
 
   return (
@@ -151,7 +154,7 @@ export default function MobileMasteringView({
           </button>
 
           {/* Botones de descarga */}
-          {session?.mastered_path && (
+          {canDownload && session?.mastered_path && (
             <div className="mt-4 space-y-2">
               <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-widest text-center">
                 {t("mastering.downloadMaster", "Descargar master")}

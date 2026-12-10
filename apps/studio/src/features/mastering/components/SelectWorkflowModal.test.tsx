@@ -11,6 +11,9 @@ const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, 
 vi.mock("@/features/brik-ai/useBrikFeatures", () => ({ useBrikFeatures: () => flags }));
 const auth = vi.hoisted(() => ({ user: { id: "u-1" } as { id: string } | null }));
 vi.mock("@/features/auth", () => ({ useAuth: () => auth }));
+// Brik IA is for admins (role gating S2); every case below is an admin unless it says otherwise.
+const access = vi.hoisted(() => ({ full: true }));
+vi.mock("@/features/auth/hooks/useHasFullAccess", () => ({ useHasFullAccess: () => access.full }));
 vi.mock("@/i18n/useTranslation", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -23,6 +26,7 @@ describe("SelectWorkflowModal", () => {
     flags.loaded = true;
     flags.failed = false;
     auth.user = { id: "u-1" };
+    access.full = true;
   });
   afterEach(() => cleanup());
 
@@ -71,6 +75,20 @@ describe("SelectWorkflowModal", () => {
 
     expect(screen.getByText("workflow.brikAccountBadge")).toBeTruthy();
     expect(screen.getByText("workflow.brikAccountMessage")).toBeTruthy();
+    expect(screen.queryByText("workflow.continueBrik")).toBeNull();
+
+    fireEvent.click(screen.getByText("workflow.continueManual"));
+    expect(onConfirm).toHaveBeenCalledWith("manual");
+  });
+
+  it("does not offer Brik IA to a signed-in common user (role gating S2)", () => {
+    flags.brik_ai_recommend = true;
+    access.full = false;
+    const onConfirm = vi.fn();
+    render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
+
+    expect(screen.queryByText("workflow.brikTitle")).toBeNull();
+    expect(screen.queryByText("workflow.aiTitle")).toBeNull();
     expect(screen.queryByText("workflow.continueBrik")).toBeNull();
 
     fireEvent.click(screen.getByText("workflow.continueManual"));

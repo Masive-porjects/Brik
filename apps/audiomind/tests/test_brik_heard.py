@@ -87,7 +87,10 @@ def test_key_and_instruments_ride_along_when_known() -> None:
 
 
 @pytest.fixture
-def api(brik_on: None, session_holder: dict[str, Any], fake_db: _FakeClient) -> Any:  # noqa: F811
+def api(
+    brik_on: None, session_holder: dict[str, Any], fake_db: _FakeClient, as_admin: None  # noqa: F811
+) -> Any:
+    """Brik IA routes are admin-only (S2): the caller is an admin."""
     from tests.test_brik_ai_api import _project
 
     return TestClient(app), _project(), fake_db

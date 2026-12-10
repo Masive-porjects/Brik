@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { requireAdmin } from "@/lib/access/requireAdmin";
+
 /**
  * Sintesis de voz para las respuestas del agente.
  *
@@ -17,6 +19,10 @@ const CACHE_DIR = path.join(process.cwd(), ".tts-cache");
 const MAX_CHARS = 400;
 
 export async function POST(request: Request): Promise<Response> {
+  // Speech for the agent's replies: admins only (role gating S2).
+  const denied = await requireAdmin();
+  if (denied) return denied;
+
   let text: string;
   try {
     ({ text } = (await request.json()) as { text: string });

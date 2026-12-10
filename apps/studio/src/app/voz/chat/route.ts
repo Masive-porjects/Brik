@@ -7,6 +7,8 @@ import {
   type TrackAnalysis,
 } from "@midimastering/agent";
 
+import { requireAdmin } from "@/lib/access/requireAdmin";
+
 /**
  * Puente entre el chat y el agente de interpretacion.
  * interpretIntent es una funcion pura sobre (historial, perfil, analisis).
@@ -21,6 +23,10 @@ interface ChatRequest {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  // The agent is AI: admins only, checked on the server (role gating S2).
+  const denied = await requireAdmin();
+  if (denied) return denied;
+
   let body: ChatRequest;
   try {
     body = (await request.json()) as ChatRequest;

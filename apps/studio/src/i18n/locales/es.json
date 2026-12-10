@@ -1278,5 +1278,10 @@
       "mix": "Mezcla",
       "album": "Álbum"
     }
+  },
+  "access": {
+    "aiAdminOnly": "Las funciones de IA están disponibles solo para cuentas de administrador.",
+    "voiceAdminOnlyTitle": "El asistente de voz no está disponible",
+    "voiceAdminOnlyBody": "Esta función de IA está disponible solo para cuentas de administrador. Puedes seguir cargando, analizando y masterizando tu audio en el estudio."
   }
 }

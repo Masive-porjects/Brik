@@ -213,6 +213,7 @@ class TestDemoMultiPreset:
 # ── Download serves correct preset ───────────────────────────────────
 
 
+@pytest.mark.usefixtures("as_admin")  # downloads are admin-only (S3)
 class TestDemoDownload:
     def test_download_matches_processed_preset(self, monkeypatch):
         """GET /download/wav?preset_id=fuego serves fuego's file, not cinta's."""

@@ -1278,5 +1278,10 @@
       "mix": "Mix",
       "album": "Album"
     }
+  },
+  "access": {
+    "aiAdminOnly": "AI features are available to admin accounts only.",
+    "voiceAdminOnlyTitle": "The voice assistant is not available",
+    "voiceAdminOnlyBody": "This AI feature is available to admin accounts only. You can still upload, analyze and master your audio in the studio."
   }
 }

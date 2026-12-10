@@ -13,6 +13,7 @@ import { STEMS, type StemName } from "@/presentation/components/stemCatalog";
 import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 import { useShallow } from "zustand/react/shallow";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 /**
  * Las pistas separadas, pintadas con su forma de onda REAL.
@@ -94,8 +95,8 @@ interface StemLaneProps {
   isActive: boolean;
   onToggle: (name: StemName) => void;
   onLoaded: (index: number) => void;
-  /** Descarga el stem individual. */
-  onDownload: (name: StemName) => void;
+  /** Descarga el stem individual. Sin él (usuario sin acceso total) no hay botón. */
+  onDownload?: (name: StemName) => void;
   /** Está descargando este stem en este momento. */
   downloading: StemName | null;
 }
@@ -238,6 +239,7 @@ function StemLane({
         {isActive ? <Pause size={12} /> : <Play size={12} />}
       </motion.button>
 
+      {onDownload && (
       <motion.button
         type="button"
         onClick={() => onDownload(stem.name)}
@@ -256,6 +258,7 @@ function StemLane({
           <Download size={12} />
         )}
       </motion.button>
+      )}
 
       <span className="flex w-[68px] min-w-[44px] shrink items-center gap-1 sm:w-[86px] sm:shrink-0">
         <stem.icon size={12} />
@@ -425,6 +428,8 @@ export default function AgentStemStack({
   }, [playGlobalAudio, studio]);
 
   const [downloading, setDownloading] = useState<StemName | null>(null);
+  // Downloads are for admins only (role gating S3); playback stays for everyone.
+  const canDownload = useHasFullAccess();
 
   const handleDownload = useCallback(
     async (name: StemName) => {
@@ -515,7 +520,7 @@ export default function AgentStemStack({
             isActive={active === stem.name}
             onToggle={handleToggle}
             onLoaded={handleLoaded}
-            onDownload={handleDownload}
+            onDownload={canDownload ? handleDownload : undefined}
             downloading={downloading === stem.name ? stem.name : null}
           />
         ))}

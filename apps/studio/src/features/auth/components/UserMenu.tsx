@@ -213,7 +213,9 @@ export default function UserMenu({ onOpenLibrary }: UserMenuProps = {}) {
                       : "bg-[var(--accent-primary)]/15 border-[var(--accent-primary)]/30 text-[var(--accent-primary)]"
                   }`}
                 >
-                  {isAdmin ? t("auth.roleAdmin", "Admin") : t("auth.roleUser", "Usuario")}
+                  {isAdmin
+                    ? t("auth.roleAdmin", "Admin")
+                    : t("auth.roleUser", "Usuario")}
                 </span>
               </div>
             </div>

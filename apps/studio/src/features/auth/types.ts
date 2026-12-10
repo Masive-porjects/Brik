@@ -16,6 +16,7 @@ export interface AuthContextType {
   user: User | null;
   profile: UserProfile | null;
   role: UserRole;
+  /** Full access (AI features, audio downloads, role management): admin. */
   isAdmin: boolean;
   isLoading: boolean;
   isSigningOut: boolean;

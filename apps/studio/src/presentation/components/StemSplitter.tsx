@@ -9,6 +9,7 @@ import WaveSurfer from "wavesurfer.js";
 import type { StemSplitResult } from "@/lib/api";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 
 /* ── Types ───────────────────────────────────────────── */
@@ -188,6 +189,7 @@ function StemCard({
   onChange: (updates: Partial<StemState>) => void;
   disabled?: boolean;
 }) {
+  const canDownload = useHasFullAccess();
   const { playing, toggle, setVolume, containerRef, src: stemHref } = useStemPlayer(
     stemUrl ?? null,
     stem.color,
@@ -307,8 +309,8 @@ function StemCard({
           </button>
         </div>
 
-        {/* Download */}
-        {stemHref && (
+        {/* Download: admins only (role gating S3) */}
+        {canDownload && stemHref && (
           <a
             href={stemHref}
             download={`${stem.name}.wav`}

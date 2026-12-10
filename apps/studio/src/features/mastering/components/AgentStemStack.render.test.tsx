@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StudioBackend } from "@/features/mastering/studioBackend";
+import { AuthRoleProvider } from "@/features/auth/testing/AuthRoleProvider";
 
 const LABELS: Record<string, string> = {
   "productor.stemsNotSeparated": "Esta pista aún no está separada en stems.",
@@ -105,5 +106,28 @@ describe("AgentStemStack on a project with stems", () => {
     const asked = new Set((mediaRequests as { stem: string }[]).map((m) => m.stem));
     expect([...asked].every((stem) => ["vocals", "drums"].includes(stem))).toBe(true);
     expect(screen.queryByText(LABELS["productor.stemsNotSeparated"])).toBeNull();
+  });
+});
+
+describe("AgentStemStack stem downloads by role (role gating S3)", () => {
+  it("a common user can play the stems but gets no download button", async () => {
+    render(
+      <AuthRoleProvider role="user">
+        <AgentStemStack studio={fakeStudio(["vocals", "drums"])} />
+      </AuthRoleProvider>
+    );
+
+    await waitFor(() => expect(screen.getAllByLabelText("productor.stemPlay").length).toBe(2));
+    expect(screen.queryAllByLabelText("productor.downloadStem")).toHaveLength(0);
+  });
+
+  it("an admin gets a download button per stem", async () => {
+    render(
+      <AuthRoleProvider role="admin">
+        <AgentStemStack studio={fakeStudio(["vocals", "drums"])} />
+      </AuthRoleProvider>
+    );
+
+    await waitFor(() => expect(screen.getAllByLabelText("productor.downloadStem")).toHaveLength(2));
   });
 });

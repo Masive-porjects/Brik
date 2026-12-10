@@ -17,6 +17,7 @@ vi.mock("@/presentation/components/MobilePresetStrip", () => ({ default: () => n
 vi.mock("@/features/mastering/studioBackend", () => ({ playerSources: () => ({ original: null, mastered: null }) }));
 
 import MobileMasteringView from "./MobileMasteringView";
+import { AuthRoleProvider } from "@/features/auth/testing/AuthRoleProvider";
 
 afterEach(cleanup);
 
@@ -70,5 +71,43 @@ describe("MobileMasteringView master report (Bloque 5B review H1)", () => {
 
     expect(screen.getByTestId("loudness-shortfall")).toBeTruthy();
     expect(screen.getByRole("button", { name: "report.showFullReport" })).toBeTruthy();
+  });
+});
+
+describe("MobileMasteringView master download by role (role gating S3)", () => {
+  const mastered = { session_id: "s-1", mastered_path: "/m.wav" };
+  const viewAs = (role: "user" | "admin") =>
+    render(
+      <AuthRoleProvider role={role}>
+        <MobileMasteringView
+          session={mastered as never}
+          currentTab={null}
+          sheetTab={null}
+          setCurrentTab={vi.fn()}
+          activePresetId={null}
+          processing={false}
+          masterBurst={0}
+          error={null}
+          onPresetSelect={vi.fn()}
+          onProcess={vi.fn()}
+          onDownload={vi.fn()}
+          isDownloading={false}
+          renderTabContent={() => null}
+        />
+      </AuthRoleProvider>,
+    );
+
+  it("a common user keeps the player and gets no download buttons", () => {
+    viewAs("user");
+    expect(screen.getByTestId("player")).toBeTruthy();
+    expect(screen.queryByText("WAV (24-bit)")).toBeNull();
+    expect(screen.queryByText("MP3 (320kbps)")).toBeNull();
+    expect(screen.queryByText("Descargar master")).toBeNull();
+  });
+
+  it("an admin gets the WAV and MP3 downloads", () => {
+    viewAs("admin");
+    expect(screen.getByText("WAV (24-bit)")).toBeTruthy();
+    expect(screen.getByText("MP3 (320kbps)")).toBeTruthy();
   });
 });

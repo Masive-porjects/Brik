@@ -16,6 +16,7 @@ import type { MasteringParameters, SessionData, StemSplitResult } from "@/lib/ap
 import { hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { playerSources, studioForSession } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { DiscardMastersButton } from "./DiscardMastersButton";
 import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
 
@@ -71,6 +72,7 @@ function MasteringCanvasContent({
   onOpenProject,
 }: MasteringCanvasProps) {
   const { t } = useTranslation();
+  const hasFullAccess = useHasFullAccess();
 
   switch (tab) {
     case "modules":
@@ -236,6 +238,14 @@ function MasteringCanvasContent({
       );
 
     case "productor":
+      // The agent is AI: admins only (role gating S2).
+      if (!hasFullAccess) {
+        return (
+          <p className="text-[var(--text-muted)] text-sm" data-testid="ai-admin-only">
+            {t("access.aiAdminOnly")}
+          </p>
+        );
+      }
       if (!session) {
         return (
           <p className="text-[var(--text-muted)] text-sm">

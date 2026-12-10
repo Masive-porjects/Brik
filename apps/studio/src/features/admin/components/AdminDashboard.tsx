@@ -28,6 +28,7 @@ import FloatingNotes from "@/presentation/components/FloatingNotes";
 import Pagination from "@/presentation/components/ui/Pagination";
 import {
   checkIsAdmin,
+
   fetchAdminUsers,
   fetchAdminStats,
   updateUserRole,
@@ -150,8 +151,9 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (profileLoading || !currentUserId) return;
     let alive = true;
-    void checkIsAdmin().then((verdict) => {
-      if (alive) setServerAdmin(verdict);
+    void checkIsAdmin().then((admin) => {
+      if (!alive) return;
+      setServerAdmin(admin);
     });
     return () => {
       alive = false;
@@ -159,6 +161,8 @@ export default function AdminDashboard() {
   }, [profileLoading, currentUserId]);
   const authLoading = profileLoading || (currentUserId !== null && serverAdmin === null);
   const isAdmin = serverAdmin === true;
+  // An admin can manage roles (two roles only: admin and user).
+  const canManageRoles = isAdmin;
   const { t } = useTranslation();
 
   const [activeTab, setActiveTab] = useState<"users" | "audit">("users");
@@ -665,6 +669,8 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+
+
             {/* Users Table */}
             <div
               className="rounded-3xl border backdrop-blur-2xl shadow-xl"
@@ -685,16 +691,18 @@ export default function AdminDashboard() {
                         {t("admin.thCreated", "Fecha Registro")}
                       </th>
                       <th className="py-3.5 px-4">{t("admin.thRole", "Rol Actual")}</th>
-                      <th className="py-3.5 px-4 sm:px-6 text-right">
-                        {t("admin.thAction", "Acción de Rol")}
-                      </th>
+                      {canManageRoles && (
+                        <th className="py-3.5 px-4 sm:px-6 text-right">
+                          {t("admin.thAction", "Acción de Rol")}
+                        </th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border-subtle)]">
                     {users.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={5}
+                          colSpan={canManageRoles ? 5 : 4}
                           className="py-12 text-center text-xs text-[var(--text-muted)]"
                         >
                           {t("admin.noUsersFound", "No se encontraron usuarios.")}
@@ -767,6 +775,7 @@ export default function AdminDashboard() {
                               </span>
                             </td>
 
+                            {canManageRoles && (
                             <td className="py-3.5 px-4 sm:px-6 text-right">
                               {isSelf ? (
                                 <div
@@ -787,6 +796,7 @@ export default function AdminDashboard() {
                                 />
                               )}
                             </td>
+                            )}
                           </tr>
                         );
                       })

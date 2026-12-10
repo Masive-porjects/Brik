@@ -273,7 +273,7 @@ describe("signed-in user: the workflow works on a project", () => {
     );
   });
 
-  it("P4: keeping the master chooses it in the project and downloads it", async () => {
+  async function keepMaster() {
     vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(
       dsp({
         status: "completed",
@@ -296,9 +296,23 @@ describe("signed-in user: the workflow works on a project", () => {
     await act(async () => {
       await result.current.handleConsolidateMaster({ format: "wav" });
     });
+  }
+
+  it("P4: keeping the master chooses it in the project and an admin downloads it", async () => {
+    mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false, isAdmin: true });
+    await keepMaster();
 
     expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
     expect(projects.downloadProjectMaster).toHaveBeenCalledWith(PID, "wav", "fuego");
+  });
+
+  it("P4: a common user keeps the master without downloading it (role gating S3)", async () => {
+    mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false, isAdmin: false });
+    await keepMaster();
+
+    expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
+    expect(projects.downloadProjectMaster).not.toHaveBeenCalled();
+    expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled();
   });
 });
 

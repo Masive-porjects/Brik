@@ -25,6 +25,9 @@ from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401  (
 
 client = TestClient(app)
 
+#: Brik IA and downloads are admin-only (S2/S3); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
+
 BASE = f"/api/projects/{PROJECT}/album"
 ASSET_2 = "33333333-3333-4333-8333-333333333333"
 OTHER_PROJECT = "44444444-4444-4444-8444-444444444444"

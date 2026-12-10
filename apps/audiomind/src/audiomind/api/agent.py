@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.session_access import session_for
 from audiomind.api.upload import sessions
@@ -309,7 +310,11 @@ def _effective_mode(
 # ── Endpoint ──────────────────────────────────────────────────────────────
 
 
-@router.post("/agent/rag/search", response_model=RagSearchResponse)
+@router.post(
+    "/agent/rag/search",
+    response_model=RagSearchResponse,
+    dependencies=[Depends(require_full_access)],
+)
 def rag_search(payload: RagSearchRequest) -> RagSearchResponse:
     """Busca evidencia en los manuales de mezcla y devuelve fragmentos citables.
 
@@ -597,7 +602,11 @@ def _append_to_transcript(
 # ── Endpoint CHAT (T3) ──────────────────────────────────────────────────────
 
 
-@router.post("/agent/chat", response_model=ChatResponse)
+@router.post(
+    "/agent/chat",
+    response_model=ChatResponse,
+    dependencies=[Depends(require_full_access)],
+)
 def chat_with_brik(
     payload: ChatRequest,
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],

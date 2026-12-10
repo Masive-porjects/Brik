@@ -46,6 +46,9 @@ from audiomind.services import storage
 
 client = TestClient(app)
 
+#: Brik IA and downloads are admin-only (S2/S3); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
+
 _SR = 44100
 # A real preset id (used by test_demo_mode.py too), so the on-demand path runs
 # instead of the no-preset branch.

@@ -28,6 +28,9 @@ from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401
 
 client = TestClient(app)
 
+#: Brik IA and downloads are admin-only (S2/S3); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
+
 
 @pytest.fixture(autouse=True)
 def _no_disk(monkeypatch: pytest.MonkeyPatch) -> None:

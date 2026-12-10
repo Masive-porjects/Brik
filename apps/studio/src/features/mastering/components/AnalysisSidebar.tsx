@@ -10,6 +10,7 @@ import { playerSources } from "@/features/mastering/studioBackend";
 import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 // Loaded on demand like the canvas panels (Bloque 5C F).
 const AnalysisPanel = dynamic(() => import("@/presentation/components/AnalysisPanel"), {
@@ -44,6 +45,8 @@ export default function AnalysisSidebar({
   isDownloading,
 }: AnalysisSidebarProps) {
   const { t } = useTranslation();
+  // Downloads are for admins only (role gating S3); the share card stays.
+  const canDownload = useHasFullAccess();
 
   return (
     <aside
@@ -80,10 +83,14 @@ export default function AnalysisSidebar({
               {/* Botones de Descarga */}
               {session?.mastered_path && (
                 <div className="space-y-2">
+                  {canDownload && (
                   <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-widest">
                     {t("common.download", "Descargar")}
                   </p>
+                  )}
                   <div className="flex gap-2">
+                    {canDownload && (
+                    <>
                     <button
                       onClick={() => onDownload("wav")}
                       disabled={isDownloading}
@@ -140,6 +147,8 @@ export default function AnalysisSidebar({
                         "MP3"
                       )}
                     </button>
+                    </>
+                    )}
                     <ShareCard
                       sessionId={session.session_id}
                       originalPath={session.original_path}

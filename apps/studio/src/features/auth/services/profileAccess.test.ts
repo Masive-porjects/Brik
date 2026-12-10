@@ -5,6 +5,7 @@ import {
   isAdminOnServer,
   isEmailTakenByOtherUser,
   PROVISIONED_ROLE,
+  roleAccess,
 } from '@/features/auth/services/profileAccess';
 
 /** Minimal stand-in for the slice of the Supabase client these helpers use. */
@@ -71,5 +72,15 @@ describe('isAdminOnServer (Bloque 3B S3)', () => {
   it('is false on any error or non-boolean answer', async () => {
     await expect(isAdminOnServer(rpcClient({ data: null, error: { message: 'x' } }))).resolves.toBe(false);
     await expect(isAdminOnServer(rpcClient({ data: 'yes', error: null }))).resolves.toBe(false);
+  });
+});
+
+describe('role access (two roles)', () => {
+  it('an admin has full access', () => {
+    expect(roleAccess('admin')).toEqual({ isAdmin: true });
+  });
+
+  it('a user has no admin access', () => {
+    expect(roleAccess('user')).toEqual({ isAdmin: false });
   });
 });

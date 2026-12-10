@@ -14,6 +14,7 @@ import { createProject } from "@/lib/api";
 import { useTranslation } from "@/i18n/useTranslation";
 import { MAX_UPLOAD_MB, isUploadTooLarge } from "@/shared/config/upload";
 import JSZip from "jszip";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 type NegotiatedTrack = Omit<AlbumNegotiationTrack, "session_id">;
 type MasteredTrack = Omit<AlbumProcessTrack, "session_id">;
@@ -42,6 +43,8 @@ interface AlbumMasteringProps {
 
 export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps) {
   const { t } = useTranslation();
+  // Downloads are for admins only (role gating S3).
+  const canDownload = useHasFullAccess();
   const [tracks, setTracks] = useState<AlbumTrackState[]>([]);
   const [albumTargetLufs, setAlbumTargetLufs] = useState<number | null>(null);
   const [preserveDynamics, setPreserveDynamics] = useState(true);
@@ -615,6 +618,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
                 {albumReport.tracks.length} tracks · Album LUFS target: {albumReport.target_base_lufs_db?.toFixed(1) ?? "—"} · LRA mediana: {albumReport.lra_median_lu?.toFixed(1) ?? "—"}
               </p>
             </div>
+            {canDownload && (
             <button
               onClick={handleDownload}
               className="px-6 py-3 bg-[var(--accent-primary)] text-[var(--bg-primary)] font-semibold rounded-lg hover:brightness-110 transition-all flex items-center gap-2"
@@ -622,6 +626,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
               <Download size={18} />
               Descargar ZIP
             </button>
+            )}
           </div>
 
           {/* Results Table */}

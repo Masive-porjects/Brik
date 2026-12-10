@@ -39,6 +39,8 @@ export async function checkIsAdmin(): Promise<boolean> {
   return isAdminOnServer(createClient());
 }
 
+
+
 /**
  * Scalable paginated user query leveraging Supabase .range() and exact row count.
  */

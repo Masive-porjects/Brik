@@ -27,6 +27,9 @@ from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401
 
 client = TestClient(app)
 
+#: Agent chat and Brik IA are admin-only (S2); these tests run as an admin.
+pytestmark = pytest.mark.usefixtures("as_admin")
+
 #: Real measurements (owner test, 2026-12-06).
 ATLANTA = [69.9, 62.6, 62.2, 56.6, 48.1, 41.6, 37.9, 29.9]  # mixed beat
 TRAP = [73.3, 62.8, 57.1, 54.2, 42.3, 37.2, 34.4, 27.1]  # phone vocal, raw

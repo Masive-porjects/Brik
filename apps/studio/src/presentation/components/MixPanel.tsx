@@ -24,6 +24,7 @@ import { MIX_STATUS_STAGES } from "@/presentation/components/mixI18n";
 import AgentStemStack from "@/features/mastering/components/AgentStemStack";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { useTranslation } from "@/i18n";
+import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 /* ── Módulo: tokens semánticos de globals.css (dark por defecto,
    light con html[data-theme="light"]). Los acentos de marca (verde
@@ -527,6 +528,8 @@ export default function MixPanel({
     : null;
   // The file behind the download button: a blob (guest) or a signed URL.
   const mixDownloadHref = useMediaSrc(audioSrc).src;
+  // Downloads are for admins only (role gating S3); playback stays.
+  const canDownload = useHasFullAccess();
   const analysis = mixResult ?? sessionMixAnalysis ?? null;
 
   // Etapas del feed de progreso: la cadena DSP real de ``build_mix``,
@@ -1159,7 +1162,7 @@ export default function MixPanel({
             <X size={13} strokeWidth={2.5} />
             {t("mezcla.cancelMixLabel")}
           </button>
-          {hasMixed && mixDownloadHref && studioKey && (
+          {canDownload && hasMixed && mixDownloadHref && studioKey && (
             <a
               href={mixDownloadHref}
               download="mix.wav"

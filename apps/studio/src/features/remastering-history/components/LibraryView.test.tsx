@@ -7,6 +7,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { AuthRoleProvider } from "@/features/auth/testing/AuthRoleProvider";
+
 const TRACK = {
   id: "t-1",
   user_id: "u-1",
@@ -125,5 +127,34 @@ describe("LibraryView", () => {
     fireEvent.keyDown(document, { key: "Escape" });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("LibraryView master download by role (role gating S3)", () => {
+  afterEach(() => cleanup());
+  beforeEach(() => {
+    legacy.tracks = [
+      { ...TRACK, masters: [{ id: "m-1", storage_path: "u-1/m.wav", preset_name: "pop", created_at: TRACK.created_at }] },
+    ];
+    legacy.totalCount = 1;
+  });
+
+  it("a common user gets no master download button", () => {
+    render(
+      <AuthRoleProvider role="user">
+        <LibraryView {...base} />
+      </AuthRoleProvider>
+    );
+    expect(screen.getByText("Toma vieja")).toBeTruthy();
+    expect(screen.queryByTitle("Descargar Master")).toBeNull();
+  });
+
+  it("an admin gets the master download button", () => {
+    render(
+      <AuthRoleProvider role="admin">
+        <LibraryView {...base} />
+      </AuthRoleProvider>
+    );
+    expect(screen.getByTitle("Descargar Master")).toBeTruthy();
   });
 });
