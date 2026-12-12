@@ -1191,6 +1191,65 @@ describe('apiRequest — Authorization header y 401', () => {
     await expect(apiRequest(`${API}/projects`)).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('preserva el detail string del backend en un 422 (cap de duración)', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: null } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: async () => ({ detail: 'Demo: carga hasta 240 segundos de audio.' }),
+      }),
+    );
+
+    const error = await apiRequest(`${API}/projects/p-1/dsp/process`).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(422);
+    expect(error.hasDetail).toBe(true);
+    expect(error.message).toBe('Demo: carga hasta 240 segundos de audio.');
+  });
+
+  it('aplana el detail de validación de FastAPI (lista de {msg}) en un 422', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: null } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          detail: [
+            { loc: ['body', 'target_lufs'], msg: 'Input should be a valid number' },
+            { loc: ['body', 'ceiling_db'], msg: 'Input should be less than or equal to 0' },
+          ],
+        }),
+      }),
+    );
+
+    const error = await apiRequest(`${API}/projects/p-1/dsp/process`).catch((e) => e);
+    expect(error.message).toBe(
+      'Input should be a valid number; Input should be less than or equal to 0',
+    );
+    expect(error.hasDetail).toBe(true);
+  });
+
+  it('sin cuerpo JSON conserva el mensaje genérico y hasDetail=false (error de transporte)', async () => {
+    mockGetSession.mockResolvedValueOnce({ data: { session: null } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('no JSON');
+        },
+      }),
+    );
+
+    const error = await apiRequest(`${API}/projects`).catch((e) => e);
+    expect(error.message).toBe('Request failed with status 502');
+    expect(error.hasDetail).toBe(false);
+  });
+
   it('reintenta una vez un GET que falla por arranque en frío (500) y devuelve el segundo intento', async () => {
     vi.useFakeTimers();
     mockGetSession.mockResolvedValue({ data: { session: { access_token: 'tok-abc' } } });

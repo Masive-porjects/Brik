@@ -754,6 +754,23 @@ async function fetchWithAuthHeaders(
  *
  * Úsalo en lugar de `fetch` directo para todas las llamadas al backend.
  */
+/** A readable message from a FastAPI `detail`: string, string or `msg` list, or JSON. */
+function detailMessage(raw: unknown): string | null {
+  if (typeof raw === "string" && raw.trim().length > 0) return raw;
+  if (Array.isArray(raw)) {
+    const messages = raw
+      .map((item) =>
+        item && typeof item === "object" && typeof (item as { msg?: unknown }).msg === "string"
+          ? (item as { msg: string }).msg
+          : null,
+      )
+      .filter((msg): msg is string => Boolean(msg));
+    if (messages.length > 0) return messages.join("; ");
+  }
+  return raw != null ? JSON.stringify(raw) : null;
+}
+
+/** Single GET/POST helper: auth headers, then the backend's `detail` on failure. */
 export async function apiRequest(
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -761,10 +778,17 @@ export async function apiRequest(
   const res = await fetchWithAuthHeaders(input, init, true);
 
   if (!res.ok) {
+    // Preserve the backend's `detail` so a rejected request (422 duration cap,
+    // 409 session state, 403 licence…) reaches the user as the message the API
+    // wrote, never a bare "Request failed with status N". A non-JSON body (a
+    // proxy error page, a CORS rejection) leaves `hasDetail` false so callers
+    // can show a transport-level message instead.
+    const body = await res.json().catch(() => null);
+    const detail = detailMessage((body as { detail?: unknown } | null)?.detail);
     throw new ApiError(
-      `Request failed with status ${res.status}`,
+      detail ?? `Request failed with status ${res.status}`,
       res.status,
-      false,
+      detail !== null,
     );
   }
 
