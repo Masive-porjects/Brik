@@ -1,7 +1,8 @@
 /**
  * Brik IA in the studio is for admins only (role gating S2): a common user sees
- * no proposal card, no "open Brik" button, no agent chat, and the studio never
- * asks the backend for a recommendation. An admin keeps all of it.
+ * no proposal card and no "open Brik" button, only a LOCKED agent entry point
+ * that explains the restriction, and the studio never asks the backend for a
+ * recommendation. An admin keeps all of it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -43,7 +44,9 @@ vi.mock("@/features/mastering", () => ({
   MobileMasteringView: () => null,
   ConsolidateMasterModal: () => null,
   SelectWorkflowModal: () => null,
-  AgentSidebar: () => <div data-testid="agent-sidebar" />,
+  AgentSidebar: ({ locked }: { locked?: boolean }) => (
+    <div data-testid="agent-sidebar" data-locked={locked ? "true" : "false"} />
+  ),
 }));
 vi.mock("@/features/remastering-history", () => ({ LibraryView: () => null }));
 vi.mock("@/features/mastering/components/AgentStemStack", () => ({ default: () => null }));
@@ -92,13 +95,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("/mezclas Brik IA by role", () => {
-  it("a common user sees no Brik IA and the studio never asks for a recommendation", () => {
+  it("a common user sees no Brik IA proposal but a locked chat entry point, and the studio never asks for a recommendation", () => {
     access.full = false;
     render(<MezclasPage />);
 
     expect(screen.queryByTestId("brik-open")).toBeNull();
     expect(screen.queryByTestId("brik-card")).toBeNull();
-    expect(screen.queryByTestId("agent-sidebar")).toBeNull();
+    // The AI entry point stays visible (discoverable) but locked.
+    expect(screen.getByTestId("agent-sidebar").getAttribute("data-locked")).toBe("true");
     expect(brikDeps.calls.every((c) => !c.enabled && !c.autoCreate)).toBe(true);
   });
 
@@ -117,7 +121,7 @@ describe("/mezclas Brik IA by role", () => {
     render(<MezclasPage />);
 
     expect(screen.getByTestId("brik-open")).toBeTruthy();
-    expect(screen.getByTestId("agent-sidebar")).toBeTruthy();
+    expect(screen.getByTestId("agent-sidebar").getAttribute("data-locked")).toBe("false");
     expect(brikDeps.calls.some((c) => c.enabled)).toBe(true);
   });
 

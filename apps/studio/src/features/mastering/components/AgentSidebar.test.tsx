@@ -81,6 +81,22 @@ describe("AgentSidebar", () => {
     expect(screen.getByTestId("agent-panel").closest("[hidden]")).not.toBeNull();
   });
 
+  it("en modo locked el fantasma sigue visible y muestra el aviso de admin sin montar AgentPanel", () => {
+    render(<AgentSidebar studio={null} locked />);
+
+    // Entry point discoverable, agent never mounted.
+    expect(screen.getByTestId("brik-ghost")).toBeTruthy();
+    expect(screen.queryByTestId("agent-panel")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("brik-ghost"));
+    const dialog = screen.getByTestId("brik-locked");
+    expect(dialog.hasAttribute("hidden")).toBe(false);
+    expect(dialog.textContent).toContain("access.aiAdminOnly");
+
+    fireEvent.click(screen.getByText("Cerrar"));
+    expect(screen.getByTestId("brik-locked").hasAttribute("hidden")).toBe(true);
+  });
+
   it("el fantasma está anclado fijo y solo el icono interno levita", () => {
     render(<AgentSidebar studio={null} />);
 

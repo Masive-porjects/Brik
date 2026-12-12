@@ -99,7 +99,10 @@
     "brikUnavailableBadge": "No disponible ahora",
     "brikPendingTitle": "Brik IA:",
     "brikLoadingMessage": "Comprobando si Brik IA está disponible…",
-    "brikPendingStatus": "Puedes seguir en modo manual"
+    "brikPendingStatus": "Puedes seguir en modo manual",
+    "brikAdminBadge": "Solo administradores",
+    "brikAdminTitle": "Función para administradores:",
+    "statusAdminOnly": "Requiere cuenta de administrador"
   },
   "auth": {
     "signIn": "Iniciar sesión",

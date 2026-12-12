@@ -846,11 +846,15 @@ function MezclasContent() {
         {/* Brik chat widget — overlay independiente, fuera del flex-1.
              No afecta el canvas de la forma de onda ni el dock. Bloque 5 (R5):
              without an LLM the chat is a keyword router, so it only shows
-             where BRIK_AI_LLM is on. */}
-        {brikFeatures.brik_ai_llm && (
+             where BRIK_AI_LLM is on. A signed-in common user (no full access)
+             still sees the entry point, locked: tapping it shows the
+             admin-only notice instead of hiding the feature completely. */}
+        {(brikFeatures.brik_ai_llm ||
+          (Boolean(user) && !authLoading && !hasFullAccess)) && (
           <AgentSidebar
             studio={workflow.studio}
             disabled={workflow.processing}
+            locked={!hasFullAccess}
           />
         )}
       </main>

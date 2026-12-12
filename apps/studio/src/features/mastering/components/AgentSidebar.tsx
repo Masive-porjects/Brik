@@ -58,10 +58,18 @@ const STATUS_TONE: Record<
 export default function AgentSidebar({
   studio,
   disabled,
+  locked = false,
 }: {
   /** What is open: a guest's demo session or a signed-in user's project. */
   studio: StudioBackend | null;
   disabled?: boolean;
+  /**
+   * AI is admin-only (role gating S2). A common user still SEES this entry
+   * point; tapping it explains the restriction instead of opening the agent.
+   * `AgentPanel` is never mounted here, and the backend also answers 403
+   * `admin_required` on its own.
+   */
+  locked?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -119,9 +127,45 @@ export default function AgentSidebar({
         </span>
       </button>
 
+      {/* Locked mode: the entry point stays visible for a common user, and
+          tapping it explains that the AI needs an admin account. The agent
+          never mounts here. */}
+      {locked && (
+        <div
+          hidden={!open}
+          role="dialog"
+          aria-label={t("access.aiAdminOnly")}
+          data-testid="brik-locked"
+          className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[320px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-2xl border p-4 shadow-2xl`}
+          style={{
+            background: "var(--bg-elevated)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <div className="mb-2 flex items-center gap-2" style={{ color: "var(--accent-primary)" }}>
+            <Sparkles size={16} />
+            <h2 className="text-sm font-semibold">{t("productor.sidebarTitle")}</h2>
+          </div>
+          <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+            {t("access.aiAdminOnly")}
+          </p>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="mt-3 self-end rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {t("common.close")}
+          </button>
+        </div>
+      )}
+
       {/* Widget de chat flotante — overlay independiente.
           Siempre montado: cerrarlo solo lo oculta, así AgentPanel conserva su
-          estado (mensajes, job en curso) en vez de perderlo al desmontarse. */}
+          estado (mensajes, job en curso) en vez de perderlo al desmontarse.
+          Locked mode never mounts it. */}
+      {!locked && (
       <div
         hidden={!open}
         className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[440px] max-w-[calc(100vw-3rem)] max-h-[calc(100dvh-9rem)] overflow-hidden shadow-2xl rounded-2xl
@@ -197,6 +241,7 @@ export default function AgentSidebar({
             />
           </div>
       </div>
+      )}
     </>
   );
 }

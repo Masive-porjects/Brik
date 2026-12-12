@@ -81,15 +81,24 @@ describe("SelectWorkflowModal", () => {
     expect(onConfirm).toHaveBeenCalledWith("manual");
   });
 
-  it("does not offer Brik IA to a signed-in common user (role gating S2)", () => {
+  it("keeps Brik IA visible but locked for a signed-in common user (role gating S2)", () => {
     flags.brik_ai_recommend = true;
     access.full = false;
     const onConfirm = vi.fn();
     render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
 
-    expect(screen.queryByText("workflow.brikTitle")).toBeNull();
-    expect(screen.queryByText("workflow.aiTitle")).toBeNull();
+    // The entry point stays discoverable…
+    expect(screen.getByText("workflow.brikTitle")).toBeTruthy();
+    expect(screen.getByText("workflow.brikAdminBadge")).toBeTruthy();
+    expect(screen.getByText("workflow.statusAdminOnly")).toBeTruthy();
+    expect(screen.getByText("access.aiAdminOnly")).toBeTruthy();
+    // …but it can never be selected.
     expect(screen.queryByText("workflow.continueBrik")).toBeNull();
+    expect(screen.queryByText("workflow.brikBadge")).toBeNull();
+
+    // Tapping the locked card surfaces the reason as an announced notice.
+    fireEvent.click(screen.getByText("workflow.brikTitle"));
+    expect(screen.getByRole("alert").textContent).toContain("access.aiAdminOnly");
 
     fireEvent.click(screen.getByText("workflow.continueManual"));
     expect(onConfirm).toHaveBeenCalledWith("manual");

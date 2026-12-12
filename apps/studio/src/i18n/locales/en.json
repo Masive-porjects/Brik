@@ -99,7 +99,10 @@
     "brikUnavailableBadge": "Unavailable right now",
     "brikPendingTitle": "Brik AI:",
     "brikLoadingMessage": "Checking whether Brik AI is available…",
-    "brikPendingStatus": "You can keep going in manual mode"
+    "brikPendingStatus": "You can keep going in manual mode",
+    "brikAdminBadge": "Admins only",
+    "brikAdminTitle": "An admin feature:",
+    "statusAdminOnly": "Requires an admin account"
   },
   "auth": {
     "signIn": "Sign In",
