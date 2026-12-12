@@ -84,6 +84,8 @@ export interface MediaQuery {
   assetId?: string;
   /** With `kind: "stem"`: which stem (drums, bass, other, vocals). */
   stem?: string;
+  /** Sign it as an attachment (the browser saves the file, it does not play it). */
+  download?: boolean;
 }
 
 /** A project's job, as `GET /projects/{id}/jobs` lists it. */
@@ -323,6 +325,7 @@ export async function getMediaUrl(projectId: string, query: MediaQuery): Promise
   if (query.source) params.set("source", query.source);
   if (query.assetId) params.set("asset_id", query.assetId);
   if (query.stem) params.set("stem", query.stem);
+  if (query.download) params.set("download", "true");
   const res = await apiRequest(projectUrl(projectId, `/media?${params.toString()}`));
   return res.json();
 }

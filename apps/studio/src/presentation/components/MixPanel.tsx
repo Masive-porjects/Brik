@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { type MixResult } from "@/lib/api";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import { saveMedia } from "@/adapters/api/mediaDownload";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { genreDisplayLabel } from "@/lib/audioUtils";
 import MixWaveformAB from "@/presentation/components/MixWaveformAB";
@@ -1166,6 +1167,15 @@ export default function MixPanel({
             <a
               href={mixDownloadHref}
               download="mix.wav"
+              onClick={(event) => {
+                // A project's mix plays from a cross-origin signed URL, where
+                // `download` is ignored: save it from an attachment URL.
+                if (!audioSrc || typeof audioSrc === "string") return;
+                event.preventDefault();
+                saveMedia(audioSrc, mixDownloadHref, "mix.wav").catch((err: unknown) =>
+                  console.error("Failed to download the mix:", err),
+                );
+              }}
               className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all hover:brightness-105"
               style={{
                 background: "var(--surface-hover)",

@@ -167,6 +167,14 @@ describe('projects adapter', () => {
     expect(media).toEqual({ url: 'https://r2.example/get', expires_in: 900 });
     expect(urlOf(0)).toBe(`${API}/projects/${PID}/media?kind=master&preset_id=fuego&source=original`);
   });
+
+  it('getMediaUrl asks for an attachment only when downloading', async () => {
+    fetchMock.mockImplementation(async () => json({ url: 'https://r2.example/get', expires_in: 900 }));
+    await getMediaUrl(PID, { kind: 'stem', stem: 'vocals', download: true });
+    await getMediaUrl(PID, { kind: 'stem', stem: 'vocals', download: false });
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/media?kind=stem&stem=vocals&download=true`);
+    expect(urlOf(1)).toBe(`${API}/projects/${PID}/media?kind=stem&stem=vocals`);
+  });
   describe('master intent (S3c)', () => {
     const doc = (version: number, intent: Record<string, unknown> = {}) => ({
       project_id: PID,

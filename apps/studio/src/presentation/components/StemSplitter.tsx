@@ -11,6 +11,7 @@ import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import { saveMedia } from "@/adapters/api/mediaDownload";
 
 /* ── Types ───────────────────────────────────────────── */
 
@@ -314,6 +315,16 @@ function StemCard({
           <a
             href={stemHref}
             download={`${stem.name}.wav`}
+            onClick={(event) => {
+              // A project stem plays from a cross-origin signed URL, where the
+              // browser ignores `download` and would play it: save it from an
+              // attachment URL instead. A guest's blob link works as is.
+              if (!stemUrl || typeof stemUrl === "string") return;
+              event.preventDefault();
+              saveMedia(stemUrl, stemHref, `${stem.name}.wav`).catch((err: unknown) =>
+                console.error(`Failed to download stem ${stem.name}:`, err),
+              );
+            }}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)] transition-all shrink-0"
             title={t("splitter.downloadWav", "Descargar WAV")}
           >

@@ -38,6 +38,13 @@ class R2(FakeS3):
     def __init__(self) -> None:
         super().__init__()
         self.uploads: list[str] = []
+        self.signed_params: list[dict[str, str]] = []
+
+    def generate_presigned_url(
+        self, op: str, Params: dict[str, str], ExpiresIn: int  # noqa: N803
+    ) -> str:
+        self.signed_params.append(dict(Params))
+        return super().generate_presigned_url(op, Params, ExpiresIn)
 
     def upload_file(
         self, local_path: str, bucket: str, key: str, ExtraArgs: Any = None  # noqa: N803
@@ -194,6 +201,47 @@ def test_without_an_open_session_is_409(db: _FakeClient, r2: R2) -> None:
     assert resp.status_code == 409
     assert resp.json()["detail"] == "session_not_open"
     assert r2.presigned == []
+
+
+def test_download_signs_an_attachment_with_a_readable_name(db: _FakeClient, r2: R2) -> None:
+    # A signed URL is cross-origin, so the browser ignores the <a download>
+    # attribute: only the storage response header can make it save the file.
+    _seed(db)
+    session = _open_session()
+    master_key = _session_key(session)
+    session.preset_masters["fuego"] = PresetMasterEntry(
+        preset_id="fuego", source="original", r2_key=master_key, status="completed"
+    )
+    session.stem_r2_keys = {"vocals": _session_key(session, "stems")}
+    session.mix_status = "completed"
+    session.mix_r2_key = _session_key(session, "mix")
+
+    answers = [
+        _media(kind="stem", stem="vocals", download="true"),
+        _media(kind="master", preset_id="fuego", download="true"),
+        _media(kind="mix", download="true"),
+        _media(kind="original", download="true"),
+        _media(asset_id=ASSET, download="true"),
+    ]
+
+    assert [a.status_code for a in answers] == [200] * 5, [a.text for a in answers]
+    assert [p.get("ResponseContentDisposition") for p in r2.signed_params] == [
+        'attachment; filename="vocals.wav"',
+        'attachment; filename="master_fuego.wav"',
+        'attachment; filename="mix.wav"',
+        'attachment; filename="original.wav"',
+        'attachment; filename="original.wav"',
+    ]
+
+
+def test_playback_url_has_no_attachment_header(db: _FakeClient, r2: R2) -> None:
+    _seed(db)
+    _open_session()
+
+    assert _media(kind="original").status_code == 200
+    assert _media(kind="original", download="false").status_code == 200
+    assert all("ResponseContentDisposition" not in p for p in r2.signed_params)
+    assert len(r2.signed_params) == 2
 
 
 def test_reference_uploaded_once_then_signed(db: _FakeClient, r2: R2) -> None:

@@ -266,18 +266,28 @@ def upload_file(
 MAX_PRESIGNED_READ_SECONDS = 15 * 60
 
 
-def presigned_url(key: str, expires_in: int = MAX_PRESIGNED_READ_SECONDS) -> str:
+def presigned_url(
+    key: str,
+    expires_in: int = MAX_PRESIGNED_READ_SECONDS,
+    attachment_name: str | None = None,
+) -> str:
     """Time-limited download URL. Works with a fully private bucket.
 
     ``expires_in`` is clamped to :data:`MAX_PRESIGNED_READ_SECONDS`: no caller
-    can mint a longer-lived read URL.
+    can mint a longer-lived read URL. With ``attachment_name`` the storage
+    answers ``Content-Disposition: attachment`` under that name, so a browser
+    saves the file: the ``download`` attribute of a link is ignored for a
+    cross-origin URL. The name is the caller's own (never user input).
     """
     expires_in = max(1, min(int(expires_in), MAX_PRESIGNED_READ_SECONDS))
+    params = {"Bucket": settings.r2_bucket, "Key": key}
+    if attachment_name:
+        params["ResponseContentDisposition"] = f'attachment; filename="{attachment_name}"'
     client = get_s3_client()
     try:
         url: str = client.generate_presigned_url(
             "get_object",
-            Params={"Bucket": settings.r2_bucket, "Key": key},
+            Params=params,
             ExpiresIn=expires_in,
         )
         return url

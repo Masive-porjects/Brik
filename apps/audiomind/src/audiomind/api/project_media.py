@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
+from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -187,6 +189,24 @@ async def _session_media_key(
     return await _reference_key(session, user_id, project_id, preset_id)
 
 
+def _name_base(kind: str, preset_id: object, stem: str | None) -> str:
+    """The readable part of a downloaded file's name: the stem, or the kind
+    with its preset (``master_fuego``)."""
+    if kind == "stem" and stem:
+        return stem
+    if kind in ("master", "reference") and isinstance(preset_id, str) and preset_id:
+        return f"{kind}_{preset_id}"
+    return kind
+
+
+def _download_name(base: str, key: str) -> str:
+    """``base`` plus the key's audio extension, ASCII only: safe in a header."""
+    suffix = PurePosixPath(key).suffix.lower()
+    ext = suffix if re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) else ".wav"
+    clean = re.sub(r"[^A-Za-z0-9_-]", "_", base) or "audio"
+    return f"{clean}{ext}"
+
+
 @router.get("/{project_id}/media", response_model=MediaUrlOut)
 async def project_media(
     project_id: str,
@@ -196,6 +216,7 @@ async def project_media(
     source: MasterSource = "original",
     asset_id: str | None = None,
     stem: str | None = None,
+    download: bool = False,
 ) -> MediaUrlOut:
     """Sign a short-lived R2 URL for one medium of a project the caller owns.
 
@@ -203,6 +224,8 @@ async def project_media(
     ignored). Without it the key comes from the project's open session:
     ``original``, the ``master`` of ``preset_id`` rendered from ``source``,
     the delivered ``mix``, or the Crudo ``reference`` of ``preset_id``.
+    ``download=true`` signs it as an attachment with a readable name, so the
+    browser saves the file instead of playing it.
     """
     client = _client_for(ctx)
     _owned_project(client, project_id, ctx.user_id)
@@ -211,7 +234,9 @@ async def project_media(
             raise HTTPException(status.HTTP_404_NOT_FOUND, _MEDIA_NOT_FOUND)
         asset = _get_owned_asset(client, project_id, asset_id, ctx.user_id)
         key = str(asset.get("r2_key") or "")
+        base = _name_base(str(asset.get("kind") or "audio"), asset.get("preset_id"), None)
     else:
+        base = _name_base(kind, preset_id, stem)
         session = _open_session(project_id, ctx.user_id)
         key = await _session_media_key(
             session, ctx.user_id, project_id, kind, preset_id, source, stem
@@ -223,7 +248,11 @@ async def project_media(
             logger.warning("Project %s media key is outside its owner's scope", project_id)
         raise HTTPException(status.HTTP_404_NOT_FOUND, _MEDIA_NOT_FOUND)
     try:
-        url = storage.presigned_url(key, expires_in=_URL_EXPIRES_SECONDS)
+        url = storage.presigned_url(
+            key,
+            expires_in=_URL_EXPIRES_SECONDS,
+            attachment_name=_download_name(base, key) if download else None,
+        )
     except storage.StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, _SIGN_FAILED) from exc
     return MediaUrlOut(url=url, expires_in=_URL_EXPIRES_SECONDS)

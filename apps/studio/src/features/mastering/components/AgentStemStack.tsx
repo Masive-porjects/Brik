@@ -14,6 +14,7 @@ import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 import { useShallow } from "zustand/react/shallow";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { attachmentHref } from "@/adapters/api/mediaDownload";
 
 /**
  * Las pistas separadas, pintadas con su forma de onda REAL.
@@ -448,8 +449,9 @@ export default function AgentStemStack({
           blobUrl = URL.createObjectURL(await downloadStem(studio.target.sessionId, name));
           a.href = blobUrl;
         } else {
-          // A project stem is a signed storage URL: no bearer needed.
-          a.href = playable;
+          // A project stem plays from a cross-origin signed URL, where the
+          // browser ignores `download`: save it from an attachment URL.
+          a.href = (await attachmentHref(studio.stemMedia(name))) ?? playable;
         }
         document.body.appendChild(a);
         a.click();
