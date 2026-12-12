@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     projects_dir: Path = _BACKEND_DIR / "projects"
     # Pre-built mastered tracks (hackathon / demo speedup)
     prebuilt_dir: Path = _BACKEND_DIR / "prebuilt"
-    max_file_size_mb: int = 50
+    max_file_size_mb: int = 200
 
     # Processing
     target_lufs: float = -14.0
@@ -89,8 +89,9 @@ class Settings(BaseSettings):
     #   AUDIOMIND_PRERENDER_MODE=on_demand          (no automatic preset DSP)
     #   AUDIOMIND_MAX_CONCURRENT_DSP=1              (serialize heavy DSP)
     #   AUDIOMIND_DEMO_MAX_DURATION_SECONDS=240     (demo upload cap: 4 min)
-    #   AUDIOMIND_MAX_FILE_SIZE_MB=100              (demo covers 4-min PCM24
-    #                                                44.1k stereo ≈ 63.5 MB)
+    #   AUDIOMIND_MAX_FILE_SIZE_MB=200              (room for a 10-min PCM24
+    #                                                44.1k stereo ≈ 127 MB; the
+    #                                                demo keeps its 240 s cap)
     #   AUDIOMIND_SESSION_TTL_MINUTES=60            (janitor prunes idle uploads)
     prerender_mode: Literal["all", "on_demand"] = "all"
     max_concurrent_dsp: int = 2

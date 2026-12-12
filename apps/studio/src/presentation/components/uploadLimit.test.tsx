@@ -1,5 +1,5 @@
 /**
- * Upload limit (Bloque 4B, owner decision 1): 100 MB, the same as the backend
+ * Upload limit (Bloque 4B, owner decision 1): 200 MB, the same as the backend
  * (AUDIOMIND_MAX_FILE_SIZE_MB in apps/orchestrator/wrangler.jsonc). The drop
  * zone, the album uploader and every visible text use one constant.
  */
@@ -58,12 +58,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("upload limit", () => {
-  it("is 100 MB", () => {
-    expect(MAX_UPLOAD_MB).toBe(100);
-    expect(MAX_UPLOAD_BYTES).toBe(100 * 1024 * 1024);
+  it("is 200 MB", () => {
+    expect(MAX_UPLOAD_MB).toBe(200);
+    expect(MAX_UPLOAD_BYTES).toBe(200 * 1024 * 1024);
   });
 
-  it("the drop zone accepts a file of exactly 100 MB and rejects one byte more with a 100 MB message", async () => {
+  it("the drop zone accepts a file of exactly 200 MB and rejects one byte more with a 200 MB message", async () => {
     const onFileSelected = vi.fn();
     const onError = vi.fn();
     const { container } = render(<DropZone onFileSelected={onFileSelected} onError={onError} />);
@@ -74,22 +74,22 @@ describe("upload limit", () => {
     expect(onError).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { files: [wavOfSize("big.wav", MAX_UPLOAD_BYTES + 1)] } });
-    expect(onError).toHaveBeenCalledWith(expect.any(String), "El archivo es demasiado grande (máximo 100 MB).");
+    expect(onError).toHaveBeenCalledWith(expect.any(String), "El archivo es demasiado grande (máximo 200 MB).");
     expect(onFileSelected).toHaveBeenCalledTimes(1);
   });
 
-  it("the drop zone says the limit is 100 MB", () => {
+  it("the drop zone says the limit is 200 MB", () => {
     render(<DropZone onFileSelected={vi.fn()} />);
-    expect(screen.getByText("Soporta WAV, MP3 y FLAC — máximo 100 MB")).toBeTruthy();
+    expect(screen.getByText("Soporta WAV, MP3 y FLAC — máximo 200 MB")).toBeTruthy();
   });
 
-  it("the album uploader rejects a track over 100 MB without uploading it and says so", async () => {
+  it("the album uploader rejects a track over 200 MB without uploading it and says so", async () => {
     render(<AlbumMastering />);
-    expect(screen.getByText(/máx 100 MB c\/u/)).toBeTruthy();
+    expect(screen.getByText(/máx 200 MB c\/u/)).toBeTruthy();
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [wavOfSize("big.wav", MAX_UPLOAD_BYTES + 1)] } });
 
-    expect(await screen.findByText(/El archivo es demasiado grande \(máximo 100 MB\)\./)).toBeTruthy();
+    expect(await screen.findByText(/El archivo es demasiado grande \(máximo 200 MB\)\./)).toBeTruthy();
     expect(api.uploadAudio).not.toHaveBeenCalled();
   });
 
