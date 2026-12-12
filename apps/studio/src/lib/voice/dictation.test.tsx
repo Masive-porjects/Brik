@@ -2,6 +2,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/voice/speak", () => ({ speak: vi.fn(), stopSpeaking: vi.fn() }));
+// The route gates transcription to admins (role gating S2) before it reads the
+// body. This file exercises the off switch and the request validation, so the
+// caller is an admin here and the admin gate is not under test.
+vi.mock("@/lib/access/requireAdmin", () => ({ requireAdmin: async () => null }));
 vi.mock("@/lib/voice/useVoiceInput", () => ({
   useVoiceInput: () => ({
     supported: true,
