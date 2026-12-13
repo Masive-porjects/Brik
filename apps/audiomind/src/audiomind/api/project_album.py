@@ -9,22 +9,30 @@ Then each asset's project session is resolved and the existing album pipeline
 response carries no session id, key or local path.
 
 The session-id routes ``/api/album/*`` stay as they are for the guest demo.
+
+Album flow (odd/tasks/album-flow-and-download-gating.md, S4): a freshly
+opened track is analyzed in the background, so both routes first wait for an
+analysis still in flight; negotiate then answers each track's own analysis
+(true peak, genre, and whether it needs a mix: :func:`build_verdict`).
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+import asyncio
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from audiomind.api import batch, mastering
+from audiomind.analysis.verdict import build_verdict
+from audiomind.api import batch, mastering, project_sessions
 from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.project_sessions import _owned_original, resolve_project_session
 from audiomind.api.projects import _client_for
+from audiomind.api.upload import sessions
 from audiomind.models.audio import (
     AlbumNegotiateRequest,
     AlbumProcessRequest,
@@ -54,6 +62,57 @@ class ProjectAlbumProcessRequest(ProjectAlbumRequest):
     parameters: MasteringParameters = MasteringParameters()
 
 
+class AlbumTrackAnalysis(BaseModel):
+    """What one album track sounds like and whether it needs a mix (S4)."""
+
+    integrated_lufs: float
+    true_peak_dbtp: float | None
+    #: The genre in charge: the album's genre when the user picked one (S1).
+    genre: str
+    genre_source: Literal["detected", "user"]
+    #: The detector's own guess while the album genre is in charge.
+    auto_genre: str | None
+    is_already_mastered: bool
+    needs_mix: bool
+    recommended_path: str
+
+
+#: How long a request waits for a track's analysis still running.
+_ANALYSIS_WAIT_SECONDS = 180.0
+_ANALYSIS_POLL_SECONDS = 0.2
+
+
+async def _await_analysis(session_id: str) -> None:
+    """Wait while this track's background analysis is still running.
+
+    Only an analysis actually in flight is awaited: a session with nothing
+    running answers at once (its analysis then stays missing, never a hang).
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _ANALYSIS_WAIT_SECONDS
+    while session_id in project_sessions._analyses_in_flight and loop.time() < deadline:
+        await asyncio.sleep(_ANALYSIS_POLL_SECONDS)
+
+
+def _track_analysis(session_id: str) -> dict[str, Any] | None:
+    """The track's analysis summary and verdict, or ``None`` when not measured."""
+    session = sessions.get(session_id)
+    analysis = session.analysis if session is not None else None
+    if analysis is None:
+        return None
+    verdict = build_verdict(analysis)
+    return AlbumTrackAnalysis(
+        integrated_lufs=analysis.integrated_lufs,
+        true_peak_dbtp=analysis.true_peak_dbtp,
+        genre=analysis.detected_genre,
+        genre_source=analysis.genre_source,
+        auto_genre=analysis.auto_genre,
+        is_already_mastered=analysis.is_already_mastered,
+        needs_mix=verdict.needs_mix,
+        recommended_path=verdict.recommended_path,
+    ).model_dump()
+
+
 async def _sessions_by_asset(
     ctx: UserContext, project_id: str, asset_ids: list[str]
 ) -> dict[str, str]:
@@ -65,6 +124,7 @@ async def _sessions_by_asset(
     for asset_id in asset_ids:
         session = await resolve_project_session(client, ctx, project_id, asset_id)
         by_session[session.session_id] = asset_id
+    await asyncio.gather(*(_await_analysis(session_id) for session_id in by_session))
     return by_session
 
 
@@ -86,14 +146,18 @@ async def negotiate_project_album(
     ctx: Annotated[UserContext, Depends(get_user_context)],
     _: object = Depends(require_license),
 ) -> dict[str, Any]:
-    """Per-track loudness and negotiated album targets, by asset."""
+    """Per-track loudness, analysis and verdict, and the album targets, by asset."""
     by_session = await _sessions_by_asset(ctx, project_id, req.asset_ids)
     result = await batch.negotiate_album_targets(
         AlbumNegotiateRequest(session_ids=list(by_session), target_lufs_db=req.target_lufs_db),
         _=None,
         ctx=ctx,
     )
-    return _by_asset(result, by_session)
+    session_of = {asset_id: session_id for session_id, asset_id in by_session.items()}
+    body = _by_asset(result, by_session)
+    for track in body["tracks"]:
+        track["analysis"] = _track_analysis(session_of[track["asset_id"]])
+    return body
 
 
 @router.post("/{project_id}/album/process")

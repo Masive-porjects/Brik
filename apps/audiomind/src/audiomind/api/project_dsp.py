@@ -268,7 +268,9 @@ def set_project_genre(
     The detector can mislabel a track; the picked genre replaces it in the
     session's analysis, so the auto EQ, the mix and the verdict follow it. It is
     the same project field the Brik IA card writes (``brik_genre``), so both
-    pickers share one choice and a reopened session applies it again.
+    pickers share one choice and a reopened session applies it again. An album
+    is one project with a session per track: the genre is the album's, so
+    every open session of the project takes it (owner, 2026-12-12).
     """
     picked: str | None = None if payload.genre == "auto" else payload.genre
 
@@ -278,7 +280,19 @@ def set_project_genre(
         return document
 
     mutate_document(_client_for(ctx), project_id, ctx.user_id, keep)
-    session.user_genre = picked
-    session.analysis = apply_genre_choice(session.analysis, picked)
+    for track in [session, *_other_project_sessions(session, ctx.user_id)]:
+        track.user_genre = picked
+        track.analysis = apply_genre_choice(track.analysis, picked)
     save_sessions(sessions)
     return project_dsp_state(session)
+
+
+def _other_project_sessions(session: SessionData, user_id: str) -> list[SessionData]:
+    """The caller's other open sessions of the same project (album tracks)."""
+    return [
+        other
+        for other in sessions.values()
+        if other is not session
+        and other.project_id == session.project_id
+        and other.owner_id == user_id
+    ]
