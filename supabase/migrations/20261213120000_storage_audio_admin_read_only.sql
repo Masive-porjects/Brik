@@ -5,7 +5,17 @@
 -- lado, pero el usuario normal no podrá descargar nada, solo escuchar en el
 -- sistema, tanto pistas solas como álbumes completos."
 --
--- STATUS: READY, NOT APPLIED. Apply AFTER the code that moved the library's
+-- STATUS: APPLIED to cugltenppujxjuesrqim on 2026-12-13, after the backend
+-- deploy of the library routes (worker version 174821a8). Backup first:
+-- BrikMaster2027-preservation/supabase-backup-2026-12-13_1023/ (schema.sql,
+-- data.sql, storage_objects_policies_before.json), outside the repo.
+-- Evidence: pg_policies shows audio_buckets_admin_read_only RESTRICTIVE SELECT
+-- for {anon,authenticated}; simulated as role authenticated in a rolled-back
+-- transaction, a profile with role 'user' gets is_admin()=false (audio buckets
+-- hidden) and one with role 'admin' gets true; other buckets stay readable.
+-- At apply time both buckets held 0 objects.
+--
+-- Originally: apply AFTER the code that moved the library's
 -- download and delete to the backend (GET /api/library/masters/download,
 -- DELETE /api/library/tracks/{id}) is deployed to production: both the studio
 -- (Vercel) and audiomind, with AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY set there.
