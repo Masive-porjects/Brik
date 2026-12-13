@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.mastering import _reference_output_path
+from audiomind.api.project_sessions import _confirmed_original
 from audiomind.api.projects import (
     AssetOut,
     _asset_out,
@@ -43,6 +44,7 @@ from audiomind.api.projects import (
     _get_owned_project,
     _key_writer,
 )
+from audiomind.api.stem_assets import stored_stem_keys
 from audiomind.api.upload import sessions
 from audiomind.models.audio import MasterSource, ProcessingStatus, SessionData
 from audiomind.processing.presets import PRESET_CHAINS
@@ -105,8 +107,8 @@ def _owned_project(client: Any, project_id: str, user_id: str) -> None:
     _get_owned_project(client, project_id, user_id)
 
 
-def _open_session(project_id: str, user_id: str) -> SessionData:
-    """The caller's newest live session of the project. Read-only: never opens one."""
+def _live_session(project_id: str, user_id: str) -> SessionData | None:
+    """The caller's newest live session of the project, or None. Never opens one."""
     for session in reversed(list(sessions.values())):
         if (
             session.project_id == project_id
@@ -114,7 +116,41 @@ def _open_session(project_id: str, user_id: str) -> SessionData:
             and session.status != ProcessingStatus.ERROR
         ):
             return session
-    raise HTTPException(status.HTTP_409_CONFLICT, SESSION_NOT_OPEN)
+    return None
+
+
+def _open_session(project_id: str, user_id: str) -> SessionData:
+    """The caller's newest live session of the project. Read-only: never opens one."""
+    session = _live_session(project_id, user_id)
+    if session is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, SESSION_NOT_OPEN)
+    return session
+
+
+def _stem_key(
+    client: Any, session: SessionData | None, project_id: str, user_id: str, stem: str | None
+) -> str:
+    """A stem's key: the open session's, else the durable asset of its original.
+
+    A stem outlives the session (``api/stem_assets.py``): without one, the
+    project's current original names which stored stems to sign. Nothing
+    stored is ``not_ready`` with a session and ``session_not_open`` without.
+    """
+    if stem not in STEM_NAMES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Stem desconocido.")
+    if session is not None and session.stem_r2_keys.get(stem):
+        return session.stem_r2_keys[stem]
+    if session is not None and session.project_asset_id:
+        original_id = session.project_asset_id
+    else:
+        try:
+            original_id = str(_confirmed_original(client, project_id, user_id)["id"])
+        except HTTPException:
+            original_id = ""
+    stored = stored_stem_keys(project_id, user_id, original_id) if original_id else {}
+    if stem in stored:
+        return stored[stem]
+    raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY if session else SESSION_NOT_OPEN)
 
 
 def _ready_preset_key(session: SessionData, preset_id: str, source: str) -> str:
@@ -237,10 +273,16 @@ async def project_media(
         base = _name_base(str(asset.get("kind") or "audio"), asset.get("preset_id"), None)
     else:
         base = _name_base(kind, preset_id, stem)
-        session = _open_session(project_id, ctx.user_id)
-        key = await _session_media_key(
-            session, ctx.user_id, project_id, kind, preset_id, source, stem
-        )
+        if kind == "stem":
+            key = await asyncio.to_thread(
+                _stem_key, client, _live_session(project_id, ctx.user_id), project_id,
+                ctx.user_id, stem,
+            )
+        else:
+            session = _open_session(project_id, ctx.user_id)
+            key = await _session_media_key(
+                session, ctx.user_id, project_id, kind, preset_id, source, stem
+            )
     # RLS lets a user write any key into their own rows, and a session may
     # point anywhere: only a key in the caller's own scope is ever signed.
     if not object_keys.belongs_to_owner(key, ctx.user_id):

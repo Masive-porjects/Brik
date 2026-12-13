@@ -6,6 +6,10 @@ session (``stem_r2_keys``) and answers the stem names only: no local path,
 no storage key, no session id. The Studio plays a stem through
 ``GET /api/projects/{pid}/media?kind=stem&stem=<name>``, a short-lived signed
 URL. The session-id routes (``api/splitter.py``) stay for the guest demo.
+
+Each stem is also kept as a durable project asset (``api/stem_assets.py``), so
+a new session lists and plays the stems of its original without separating
+again.
 """
 
 from __future__ import annotations
@@ -18,8 +22,10 @@ from pydantic import BaseModel
 
 from audiomind.api.license import require_license
 from audiomind.api.project_dsp import ProjectSession
+from audiomind.api.stem_assets import persist_stem_assets, stored_stem_keys
 from audiomind.api.upload import sessions
 from audiomind.config import settings
+from audiomind.models.audio import SessionData
 from audiomind.processing.splitter import STEM_NAMES, split_audio
 from audiomind.services import object_keys, storage, usage_meter
 from audiomind.session_store import save_sessions
@@ -57,6 +63,10 @@ async def split_project(
     """
     if set(STEM_NAMES) <= set(session.stem_r2_keys):
         return ProjectSplitOut(status="completed", stems=sorted(session.stem_r2_keys))
+    stored = await run_in_threadpool(_stored_stems, session)
+    if set(STEM_NAMES) <= set(stored) | set(session.stem_r2_keys):
+        # Separated in an earlier session of the same original: no Demucs.
+        return ProjectSplitOut(status="completed", stems=sorted(set(stored) | set(session.stem_r2_keys)))
     if not session.original_path:
         raise HTTPException(status.HTTP_409_CONFLICT, "not_ready")
     try:
@@ -91,6 +101,15 @@ async def split_project(
 
     session.stem_r2_keys = keys
     save_sessions(sessions)
+    if session.project_id and session.owner_id and session.project_asset_id:
+        await run_in_threadpool(
+            persist_stem_assets,
+            session.project_id,
+            session.owner_id,
+            session.project_asset_id,
+            session.original_filename,
+            keys,
+        )
     return ProjectSplitOut(
         status="completed",
         stems=sorted(keys),
@@ -102,4 +121,12 @@ async def split_project(
 @router.get("/{project_id}/stems", response_model=ProjectStemsOut)
 async def project_stems(project_id: str, session: ProjectSession) -> ProjectStemsOut:
     """Which stems of the project can be played (``/media?kind=stem``)."""
-    return ProjectStemsOut(stems=sorted(session.stem_r2_keys))
+    stored = await run_in_threadpool(_stored_stems, session)
+    return ProjectStemsOut(stems=sorted(set(session.stem_r2_keys) | set(stored)))
+
+
+def _stored_stems(session: SessionData) -> dict[str, str]:
+    """The durable stems of the session's original, by name (none without one)."""
+    if not (session.project_id and session.owner_id and session.project_asset_id):
+        return {}
+    return stored_stem_keys(session.project_id, session.owner_id, session.project_asset_id)

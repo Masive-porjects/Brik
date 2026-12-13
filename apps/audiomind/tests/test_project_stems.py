@@ -15,6 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import audiomind.api.project_stems as project_stems
+from audiomind.api import upload as upload_mod
+from audiomind.config import settings
 from audiomind.main import app
 from audiomind.services import object_keys, storage
 from tests.test_project_dsp import BASE, _open  # noqa: F401
@@ -44,9 +46,23 @@ def uploads(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
             paths[name] = str(out / f"{name}.wav")
         return {"stems": paths, "sample_rate": 44100, "duration_seconds": 3.0}
 
+    def _copy(source_key: str, dest_key: str) -> str:
+        stored[dest_key] = stored[source_key]
+        return dest_key
+
     monkeypatch.setattr(storage, "upload_file", _upload)
+    monkeypatch.setattr(storage, "copy_object", _copy)
     monkeypatch.setattr(project_stems, "split_audio", _split)
     return stored
+
+
+def _stem_rows(fake: _FakeClient) -> list[dict[str, Any]]:
+    return [row for row in fake.tables["audio_assets"] if row.get("kind") == "stem"]
+
+
+def _close_every_session() -> None:
+    """What a container restart or the session sweep leaves: no live session."""
+    upload_mod.sessions.clear()
 
 
 def test_split_uploads_owner_scoped_stems_and_names_no_path(
@@ -124,3 +140,86 @@ def test_split_again_reuses_the_published_stems(
     assert sorted(again.json()["stems"]) == sorted(STEMS)
     assert session.stem_r2_keys == first
     assert uploads == {}
+
+
+def test_split_keeps_each_stem_as_a_durable_project_asset(
+    db: _FakeClient, r2: _R2, uploads: dict[str, bytes]  # noqa: F811
+) -> None:
+    session = _open(db, r2)
+
+    resp = client.post(f"{BASE}/split", headers=_auth("tok_a"))
+
+    assert resp.status_code == 200, resp.text
+    rows = _stem_rows(db)
+    assert sorted(row["stem_name"] for row in rows) == sorted(STEMS)
+    for row in rows:
+        key = row["r2_key"]
+        # A project key, not the session's: it outlives the session.
+        assert f"/projects/{session.project_id}/stems/" in key
+        assert key != session.stem_r2_keys[row["stem_name"]]
+        assert object_keys.belongs_to_owner(key, session.owner_id)
+        assert uploads[key] == f"RIFF-{row['stem_name']}".encode()
+        assert row["user_id"] == session.owner_id and row["project_id"] == session.project_id
+
+
+def test_split_twice_keeps_one_asset_row_per_stem(
+    db: _FakeClient, r2: _R2, uploads: dict[str, bytes]  # noqa: F811
+) -> None:
+    _open(db, r2)
+    client.post(f"{BASE}/split", headers=_auth("tok_a"))
+    client.post(f"{BASE}/split", headers=_auth("tok_a"))
+
+    assert len(_stem_rows(db)) == len(STEMS)
+
+
+def test_stem_media_is_signed_without_an_open_session(
+    db: _FakeClient, r2: _R2, uploads: dict[str, bytes]  # noqa: F811
+) -> None:
+    _open(db, r2)
+    client.post(f"{BASE}/split", headers=_auth("tok_a"))
+    stored = {row["stem_name"]: row["r2_key"] for row in _stem_rows(db)}
+    _close_every_session()
+
+    vocals = client.get(f"{BASE}/media?kind=stem&stem=vocals", headers=_auth("tok_a"))
+    foreign = client.get(f"{BASE}/media?kind=stem&stem=vocals", headers=_auth("tok_b"))
+    original = client.get(f"{BASE}/media?kind=original", headers=_auth("tok_a"))
+
+    assert vocals.status_code == 200, vocals.text
+    assert vocals.json()["url"].endswith(stored["vocals"])
+    assert foreign.status_code == 404
+    # Everything else still needs the open session (unchanged).
+    assert original.status_code == 409 and original.json()["detail"] == "session_not_open"
+
+
+def test_a_new_session_lists_and_reuses_the_stored_stems_without_demucs(
+    db: _FakeClient, r2: _R2, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    _open(db, r2)
+    client.post(f"{BASE}/split", headers=_auth("tok_a"))
+    _close_every_session()
+
+    def _no_demucs(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise AssertionError("the stored stems must be reused, not separated again")
+
+    monkeypatch.setattr(project_stems, "split_audio", _no_demucs)
+
+    listed = client.get(f"{BASE}/stems", headers=_auth("tok_a"))
+    again = client.post(f"{BASE}/split", headers=_auth("tok_a"))
+
+    assert listed.status_code == 200 and sorted(listed.json()["stems"]) == sorted(STEMS)
+    assert again.status_code == 200, again.text
+    assert sorted(again.json()["stems"]) == sorted(STEMS)
+
+
+def test_split_still_answers_when_the_stems_cannot_be_registered(
+    db: _FakeClient, r2: _R2, uploads: dict[str, bytes], monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    session = _open(db, r2)
+    monkeypatch.setattr(settings, "supabase_service_role_key", "")
+
+    resp = client.post(f"{BASE}/split", headers=_auth("tok_a"))
+
+    # The session's stems still play; only the durable copy is missing.
+    assert resp.status_code == 200, resp.text
+    assert set(session.stem_r2_keys) == set(STEMS)
+    assert _stem_rows(db) == []
