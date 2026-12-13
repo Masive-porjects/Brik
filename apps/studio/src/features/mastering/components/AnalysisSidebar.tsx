@@ -1,5 +1,6 @@
 "use client";
 
+import { useOptionalMastering } from "../context/MasteringContext";
 import dynamic from "next/dynamic";
 import { ChevronRight } from "lucide-react";
 import StereoField from "@/presentation/components/StereoField";
@@ -45,6 +46,9 @@ export default function AnalysisSidebar({
   isDownloading,
 }: AnalysisSidebarProps) {
   const { t } = useTranslation();
+  // The genre is editable on a project session only (the change is kept on the project).
+  const mastering = useOptionalMastering();
+  const onGenreChange = session?.project_id ? mastering?.handleGenreChange : undefined;
   // Downloads are for admins only (role gating S3); the share card stays.
   const canDownload = useHasFullAccess();
 
@@ -78,6 +82,7 @@ export default function AnalysisSidebar({
                 presetId={activePresetId ?? undefined}
                 masterResult={session?.master_result ?? null}
                 validation={session?.validation ?? null}
+                onGenreChange={onGenreChange}
               />
 
               {/* Botones de Descarga */}

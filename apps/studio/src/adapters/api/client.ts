@@ -149,6 +149,11 @@ export interface AnalysisResult {
   channels: number;
   detected_genre: string;
   genre_confidence: number;
+  /** "user" when `detected_genre` is the genre the user picked. */
+  genre_source?: "detected" | "user";
+  /** The detector's own guess while the user's genre is in charge. */
+  auto_genre?: string | null;
+  auto_genre_confidence?: number | null;
   crest_factor_db?: number;
   is_already_mastered?: boolean;
   mastering_confidence?: number;

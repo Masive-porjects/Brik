@@ -317,6 +317,18 @@ export async function chooseMaster(
   return res.json();
 }
 
+/**
+ * Keep the genre the user picked on the project, or `"auto"` to follow the
+ * detector again. The answer is the session state with the genre applied.
+ */
+export async function setProjectGenre(
+  projectId: string,
+  genre: string,
+): Promise<ProjectDspState> {
+  const res = await apiRequest(projectUrl(projectId, "/genre"), jsonInit("PUT", { genre }));
+  return res.json();
+}
+
 /** A signed, short-lived URL of a project's media (asset or session render). */
 export async function getMediaUrl(projectId: string, query: MediaQuery): Promise<SignedMedia> {
   const params = new URLSearchParams();

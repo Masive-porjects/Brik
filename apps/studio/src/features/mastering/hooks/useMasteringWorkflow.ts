@@ -13,12 +13,14 @@ import {
 } from "@/lib/api";
 import {
   chooseMaster,
+  setProjectGenre,
   loadProjectMasterIntent,
   openProject,
   saveProjectMasterIntent,
   uploadOriginalToProject,
 } from "@/adapters/api/projects";
 import {
+  projectStateToSession,
   studioBackend,
   studioForSession,
   type StudioBackend,
@@ -859,6 +861,25 @@ export function useMasteringWorkflow(
     [session, studio, activePresetId, hasMix, canDownload, t],
   );
 
+  /**
+   * The user edits the track's genre (the detector can mislabel it). Kept on
+   * the project and applied to the session's analysis, so the DSP follows it;
+   * `"auto"` goes back to the detected genre. Project sessions only.
+   */
+  const handleGenreChange = useCallback(
+    async (genre: string): Promise<void> => {
+      const projectId = session?.project_id;
+      if (!projectId) return;
+      const state = await setProjectGenre(projectId, genre);
+      setSession((prev) =>
+        prev && prev.project_id === projectId
+          ? { ...prev, analysis: projectStateToSession(state).analysis }
+          : prev,
+      );
+    },
+    [session?.project_id],
+  );
+
   /* ── Open a project (URL `?project=`, library) ─────── */
   const [isLoadingTrackProject, setIsLoadingTrackProject] = useState(false);
 
@@ -981,6 +1002,7 @@ export function useMasteringWorkflow(
   return {
     session,
     setSession,
+    handleGenreChange,
     hasMix,
     handleMixSettled,
     /* ── Mix gate (T4) ── */

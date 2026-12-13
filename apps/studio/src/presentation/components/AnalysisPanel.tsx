@@ -7,6 +7,7 @@ import { shownTruePeak, type AnalysisResult, type MasterResultMetrics, type Vali
 import { DEFAULT_PRESET_COLOR, PRESET_INFO, type PresetInfo } from "@/core/presets";
 import { useTranslation } from "@/i18n";
 import { usePlaybackSourceStore } from "@/features/audio/store/playbackSourceStore";
+import GenreSelect from "./GenreSelect";
 
 interface AnalysisPanelProps {
   analysis: AnalysisResult | null;
@@ -15,6 +16,11 @@ interface AnalysisPanelProps {
   masterResult?: MasterResultMetrics | null;
   /** Layer 2 post-master validation verdict. */
   validation?: ValidationReport | null;
+  /**
+   * Keep the genre the user picked (or "auto"). When given, the genre row is
+   * a picker; without it (a guest's demo session) it only shows the genre.
+   */
+  onGenreChange?: (genre: string) => Promise<void>;
 }
 
 /* ── Animated count-up value ────────────────────────────
@@ -363,6 +369,7 @@ export default function AnalysisPanel({
   presetId,
   masterResult,
   validation,
+  onGenreChange,
 }: AnalysisPanelProps) {
   const { t } = useTranslation();
   const playing = usePlaybackSourceStore((state) => state.source);
@@ -402,6 +409,13 @@ export default function AnalysisPanel({
   const genreIdentified =
     analysis.detected_genre !== "other" &&
     (analysis.genre_confidence ?? 0) >= 0.5;
+  // The detector's own guess, also while the user's genre is in charge.
+  const genreChosen = analysis.genre_source === "user";
+  const autoGenre = genreChosen ? (analysis.auto_genre ?? null) : analysis.detected_genre;
+  const autoConfidence = genreChosen
+    ? (analysis.auto_genre_confidence ?? 0)
+    : (analysis.genre_confidence ?? 0);
+  const autoIdentified = autoGenre !== null && autoGenre !== "other" && autoConfidence >= 0.5;
 
   return (
     <div className="space-y-4">
@@ -536,15 +550,25 @@ export default function AnalysisPanel({
           animate={analysis.tempo_bpm}
           animateSuffix=" BPM"
         />
-        <MetricRow
-          label={t("analysis.genre", "Género")}
-          value={
-            genreIdentified
-              ? analysis.detected_genre.replace("_", " ")
-              : t("common.notIdentified", "No identificado")
-          }
-          accent={genreIdentified ? "var(--accent-primary)" : undefined}
-        />
+        {onGenreChange ? (
+          <GenreSelect
+            genre={analysis.detected_genre}
+            chosen={genreChosen}
+            autoGenre={autoGenre}
+            autoIdentified={autoIdentified}
+            onChange={onGenreChange}
+          />
+        ) : (
+          <MetricRow
+            label={t("analysis.genre", "Género")}
+            value={
+              genreIdentified
+                ? analysis.detected_genre.replace("_", " ")
+                : t("common.notIdentified", "No identificado")
+            }
+            accent={genreIdentified ? "var(--accent-primary)" : undefined}
+          />
+        )}
         <MetricRow
           label={t("common.duration", "Duración")}
           value={formatDuration(analysis.duration_seconds)}

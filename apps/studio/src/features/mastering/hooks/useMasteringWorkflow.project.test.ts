@@ -45,6 +45,7 @@ vi.mock("@/adapters/api/projects", () => ({
   processProject: vi.fn(),
   resetProject: vi.fn(),
   chooseMaster: vi.fn(),
+  setProjectGenre: vi.fn(),
   downloadProjectMaster: vi.fn(),
   renderProjectReference: vi.fn(),
   saveProjectMasterIntent: vi.fn(),
@@ -317,6 +318,28 @@ describe("signed-in user: the workflow works on a project", () => {
     expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
     expect(projects.downloadProjectMaster).not.toHaveBeenCalled();
     expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("editing the genre keeps it on the project and shows the analysis with it", async () => {
+    mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false, isAdmin: false });
+    vi.mocked(projects.getProjectDsp).mockReset().mockResolvedValue(dsp() as never);
+    vi.mocked(projects.setProjectGenre).mockResolvedValue(
+      dsp({
+        analysis: { ...ANALYSIS, detected_genre: "electronic", genre_confidence: 1, genre_source: "user" },
+      }) as never,
+    );
+    const { result } = renderHook(() => useMasteringWorkflow());
+    await act(async () => {
+      await result.current.handleOpenProject(PID);
+    });
+
+    await act(async () => {
+      await result.current.handleGenreChange("electronic");
+    });
+
+    expect(projects.setProjectGenre).toHaveBeenCalledWith(PID, "electronic");
+    expect(result.current.session?.analysis?.detected_genre).toBe("electronic");
+    expect(result.current.session?.analysis?.genre_source).toBe("user");
   });
 });
 

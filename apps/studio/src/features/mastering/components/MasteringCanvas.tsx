@@ -1,5 +1,6 @@
 "use client";
 
+import { useOptionalMastering } from "../context/MasteringContext";
 import dynamic from "next/dynamic";
 
 import ModulePanel from "@/presentation/components/ModulePanel";
@@ -72,6 +73,9 @@ function MasteringCanvasContent({
   onOpenProject,
 }: MasteringCanvasProps) {
   const { t } = useTranslation();
+  // The genre is editable on a project session only (the change is kept on the project).
+  const mastering = useOptionalMastering();
+  const onGenreChange = session?.project_id ? mastering?.handleGenreChange : undefined;
   const hasFullAccess = useHasFullAccess();
 
   switch (tab) {
@@ -215,6 +219,7 @@ function MasteringCanvasContent({
             presetId={activePresetId ?? undefined}
             masterResult={session?.master_result ?? null}
             validation={session?.validation ?? null}
+            onGenreChange={onGenreChange}
           />
         </div>
       );

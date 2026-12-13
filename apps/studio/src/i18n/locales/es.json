@@ -750,6 +750,8 @@
     "attachConfirm": "Adjuntar y abrir"
   },
   "analysis": {
+    "genreEdit": "Cambiar género",
+    "genreSaveError": "No se pudo guardar el género. Prueba de nuevo.",
     "openAnalysis": "Abrir Análisis →",
     "openAnalysisShort": "Abrir Análisis",
     "dockHintPrefix": "Abre el módulo",

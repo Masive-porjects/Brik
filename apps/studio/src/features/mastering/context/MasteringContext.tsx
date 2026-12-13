@@ -23,3 +23,8 @@ export function useMastering(): MasteringWorkflowReturn {
   }
   return ctx;
 }
+
+/** The workflow when inside a MasteringProvider, else `null` (isolated renders, tests). */
+export function useOptionalMastering(): MasteringWorkflowReturn | null {
+  return useContext(MasteringContext);
+}

@@ -750,6 +750,8 @@
     "attachConfirm": "Attach and open"
   },
   "analysis": {
+    "genreEdit": "Change genre",
+    "genreSaveError": "The genre could not be saved. Try again.",
     "openAnalysis": "Open Analysis →",
     "openAnalysisShort": "Open Analysis",
     "dockHintPrefix": "Open the module",
