@@ -1099,8 +1099,7 @@
       "genre": "Genre",
       "status": "Status",
       "master": "Master",
-      "actions": "Actions",
-      "mix": "Mix"
+      "actions": "Actions"
     },
     "queued": "Queued",
     "uploading": "Uploading… {progress}%",
@@ -1109,7 +1108,10 @@
     "status": {
       "needsMix": "Needs mixing",
       "readyForMaster": "Ready to master",
-      "alreadyMastered": "Already mastered"
+      "alreadyMastered": "Already mastered",
+      "mixing": "Mixing…",
+      "mixed": "Mixed · ready for master",
+      "mixFailed": "Mix failed"
     },
     "genreTitle": "Album genre",
     "genreHint": "It applies to every song and stays saved in your project.",
@@ -1165,13 +1167,20 @@
       "process": "The album couldn't be mastered. Try again.",
       "download": "The ZIP couldn't be prepared. Try again.",
       "preview": "Couldn't play",
-      "mix": "Could not mix {name}. Turn its mix off or try again."
+      "mix": "Could not mix {name}. Try again."
     },
-    "mixTrack": "Mix {name} before mastering",
-    "mixStatus": {
-      "mixing": "Mixing…",
-      "mixed": "Mixed",
-      "failed": "Mix failed"
+    "analysisInfo": "See the analysis of {name}",
+    "verdict": {
+      "needsMix": "Needs a mix before mastering",
+      "readyForMaster": "Goes straight to mastering",
+      "alreadyMastered": "Already mastered"
+    },
+    "info": {
+      "loudness": "Loudness",
+      "truePeak": "True peak",
+      "range": "Loudness range",
+      "genre": "Genre",
+      "source": "Measured by this track's DSP analysis."
     }
   },
   "studio": {

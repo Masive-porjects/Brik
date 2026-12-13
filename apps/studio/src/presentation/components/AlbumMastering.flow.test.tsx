@@ -87,11 +87,12 @@ const negotiated = (genreSource: "detected" | "user" = "detected") => ({
       asset_id: "a-2",
       track_number: 2,
       input_lufs_db: -8.2,
-      input_true_peak_dbtp: -0.3,
       input_lra_lu: 4.1,
       negotiated_target_lufs_db: -13.5,
       offset_db: 0.5,
+      // Negotiate measures no true peak: it comes from the track's own analysis.
       analysis: analysis({
+        true_peak_dbtp: -0.3,
         genre: genreSource === "user" ? "rock" : "electronic",
         genre_source: genreSource,
         auto_genre: "electronic",
@@ -102,11 +103,11 @@ const negotiated = (genreSource: "detected" | "user" = "detected") => ({
       asset_id: "a-1",
       track_number: 1,
       input_lufs_db: -20.4,
-      input_true_peak_dbtp: -3.2,
       input_lra_lu: 9.7,
       negotiated_target_lufs_db: -14.5,
       offset_db: -0.5,
       analysis: analysis({
+        true_peak_dbtp: -3.2,
         genre: genreSource === "user" ? "rock" : "reggaeton",
         genre_source: genreSource,
         auto_genre: "reggaeton",
@@ -317,10 +318,7 @@ describe("AlbumMastering preview and download by role (S2, S6)", () => {
   });
 });
 
-describe("AlbumMastering per-track mix (S5)", () => {
-  const mixBox = (name: string) =>
-    screen.getByRole("checkbox", { name: `album.mixTrack:${name}` }) as HTMLInputElement;
-
+describe("AlbumMastering mix follows the verdict (S1, S4)", () => {
   async function measuredAlbum() {
     signedInAlbum();
     const { container } = render(<AlbumMastering signedIn />);
@@ -329,39 +327,27 @@ describe("AlbumMastering per-track mix (S5)", () => {
     await screen.findByRole("button", { name: "album.process" });
   }
 
-  it("defaults each track's mix to its verdict", async () => {
+  it("offers no manual mix switch: the analysis alone decides each track's group", async () => {
     await measuredAlbum();
 
-    expect(mixBox("uno.wav").checked).toBe(true);
-    expect(mixBox("dos.wav").checked).toBe(false);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(within(rowOf("uno.wav")).getByText("album.status.needsMix")).toBeTruthy();
+    expect(within(rowOf("dos.wav")).getByText("album.status.alreadyMastered")).toBeTruthy();
   });
 
-  it("mixes the tracks that need it, then masters the album", async () => {
+  it("mixes only the tracks whose analysis needs it, and the badge says so", async () => {
     await measuredAlbum();
-    api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "completed", progress: 100 });
 
     fireEvent.click(screen.getByRole("button", { name: "album.process" }));
     await screen.findByText("album.doneTitle");
 
     expect(api.submitProjectSessionMix).toHaveBeenCalledTimes(1);
     expect(api.submitProjectSessionMix).toHaveBeenCalledWith("p-album", {}, undefined, "a-1");
-    expect(api.getProjectJob).toHaveBeenCalledWith("p-album", "job-1");
-    expect(api.processProjectAlbum).toHaveBeenCalledTimes(1);
-    expect(within(rowOf("uno.wav")).getByText("album.mixStatus.mixed")).toBeTruthy();
+    expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy();
+    expect(within(rowOf("dos.wav")).getByText("album.status.alreadyMastered")).toBeTruthy();
   });
 
-  it("a track the user leaves unmixed goes straight to mastering", async () => {
-    await measuredAlbum();
-    fireEvent.click(mixBox("uno.wav"));
-
-    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
-    await screen.findByText("album.doneTitle");
-
-    expect(api.submitProjectSessionMix).not.toHaveBeenCalled();
-    expect(api.processProjectAlbum).toHaveBeenCalledTimes(1);
-  });
-
-  it("a failed mix stops before mastering and says so", async () => {
+  it("a failed mix stops before mastering and the badge says so", async () => {
     await measuredAlbum();
     api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "error", progress: 0 });
 
@@ -369,6 +355,49 @@ describe("AlbumMastering per-track mix (S5)", () => {
 
     await screen.findByText("album.errors.mix:uno.wav");
     expect(api.processProjectAlbum).not.toHaveBeenCalled();
-    expect(within(rowOf("uno.wav")).getByText("album.mixStatus.failed")).toBeTruthy();
+    expect(within(rowOf("uno.wav")).getByText("album.status.mixFailed")).toBeTruthy();
+  });
+
+  it("a mixed track stays mixed after the album is measured again", async () => {
+    await measuredAlbum();
+    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
+    await screen.findByText("album.doneTitle");
+
+    fireEvent.click(screen.getByRole("button", { name: "album.analyze" }));
+    await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(2));
+
+    await waitFor(() => expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy());
+  });
+});
+
+describe("AlbumMastering analysis details (S6)", () => {
+  it("each track's info icon shows what its analysis found", async () => {
+    signedInAlbum();
+    const { container } = render(<AlbumMastering signedIn />);
+    drop(container);
+    await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(within(rowOf("uno.wav")).getByRole("button", { name: "album.analysisInfo:uno.wav" }));
+
+    const details = await screen.findByRole("tooltip");
+    expect(within(details).getByText("album.verdict.needsMix")).toBeTruthy();
+    expect(within(details).getByText("-12.0 LUFS")).toBeTruthy();
+    expect(within(details).getByText("-3.2 dBTP")).toBeTruthy();
+    expect(within(details).getByText("brik.genres.reggaeton")).toBeTruthy();
+  });
+
+  it("the album genre can't be changed while the album is being measured", async () => {
+    signedInAlbum();
+    const { container } = render(<AlbumMastering signedIn />);
+    drop(container);
+    await screen.findByLabelText("analysis.genreEdit");
+    let release: (v: unknown) => void = () => {};
+    api.negotiateProjectAlbum.mockImplementationOnce(() => new Promise((r) => (release = r)));
+
+    fireEvent.click(screen.getByRole("button", { name: "album.analyze" }));
+
+    await waitFor(() => expect(screen.queryByLabelText("analysis.genreEdit")).toBeNull());
+    release(negotiated());
+    await screen.findByLabelText("analysis.genreEdit");
   });
 });

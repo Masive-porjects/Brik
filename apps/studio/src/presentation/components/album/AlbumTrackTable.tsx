@@ -5,21 +5,32 @@ import { AlertCircle, Loader2, Pause, Play, X } from "lucide-react";
 import type { AlbumTrackAnalysis } from "@/adapters/api/projects";
 import { useTranslation } from "@/i18n/useTranslation";
 
-import { formatDb, wantsMix, type AlbumPreviewState, type AlbumTrackState } from "./types";
+import AlbumAnalysisInfo, { verdictKeyOf } from "./AlbumAnalysisInfo";
+import { formatDb, type AlbumPreviewState, type AlbumTrackState } from "./types";
 
-type AlbumStatus = "needsMix" | "readyForMaster" | "alreadyMastered";
+type AlbumStatus = "needsMix" | "mixing" | "mixed" | "mixFailed" | "readyForMaster" | "alreadyMastered";
 
-/** The verdict as one badge: mixing first wins, then an already mastered track. */
-export function albumStatusOf(analysis: AlbumTrackAnalysis): AlbumStatus {
-  if (analysis.needs_mix || analysis.recommended_path === "mix_then_master") return "needsMix";
-  if (analysis.is_already_mastered) return "alreadyMastered";
-  return "readyForMaster";
+/**
+ * One badge per track (album-mix-master-steps S1, S4): the group the analysis
+ * put it in, and for a track that needs a mix, where that mix stands. It is the
+ * only place that says what happens to the track, so nothing can disagree.
+ */
+export function trackStatusOf(analysis: AlbumTrackAnalysis, mixStatus: AlbumTrackState["mixStatus"]): AlbumStatus {
+  const verdict = verdictKeyOf(analysis);
+  if (verdict !== "needsMix") return verdict;
+  if (mixStatus === "mixing") return "mixing";
+  if (mixStatus === "mixed") return "mixed";
+  if (mixStatus === "failed") return "mixFailed";
+  return "needsMix";
 }
 
 const STATUS_TONE: Record<AlbumStatus, string> = {
   needsMix: "border-[var(--accent-warning)]/40 bg-[var(--accent-warning)]/10 text-[var(--accent-warning)]",
   readyForMaster: "border-[var(--accent-success)]/40 bg-[var(--accent-success)]/10 text-[var(--accent-success)]",
   alreadyMastered: "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]",
+  mixing: "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)]",
+  mixed: "border-[var(--accent-success)]/40 bg-[var(--accent-success)]/10 text-[var(--accent-success)]",
+  mixFailed: "border-[var(--accent-error)]/40 bg-[var(--accent-error)]/10 text-[var(--accent-error)]",
 };
 
 interface AlbumTrackTableProps {
@@ -33,8 +44,6 @@ interface AlbumTrackTableProps {
   preview: AlbumPreviewState;
   onTogglePlay: (track: AlbumTrackState) => void;
   onRemove: (key: string) => void;
-  /** Signed in: turn this track's mix before mastering on or off (S5). */
-  onToggleMix?: (key: string) => void;
 }
 
 const num = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
@@ -47,11 +56,10 @@ export default function AlbumTrackTable({
   preview,
   onTogglePlay,
   onRemove,
-  onToggleMix,
 }: AlbumTrackTableProps) {
   const { t } = useTranslation();
   const anyMaster = tracks.some((track) => track.master !== null);
-  const measureColumns = signedIn ? 7 : 4;
+  const measureColumns = signedIn ? 6 : 4;
 
   return (
     <div className="overflow-x-auto">
@@ -66,7 +74,6 @@ export default function AlbumTrackTable({
             <th className="px-2 py-2 text-right">{t("album.columns.target")}</th>
             {signedIn && <th className="px-2 py-2">{t("album.columns.genre")}</th>}
             {signedIn && <th className="px-2 py-2">{t("album.columns.status")}</th>}
-            {signedIn && <th className="px-2 py-2">{t("album.columns.mix")}</th>}
             {anyMaster && <th className="px-2 py-2">{t("album.columns.master")}</th>}
             <th className="px-2 py-2">
               <span className="sr-only">{t("album.columns.actions")}</span>
@@ -100,7 +107,7 @@ export default function AlbumTrackTable({
                 {measure ? (
                   <>
                     <td className={`${num} text-[var(--text-primary)]`}>{formatDb(measure.input_lufs_db)}</td>
-                    <td className={`${num} text-[var(--text-secondary)]`}>{formatDb(measure.input_true_peak_dbtp)}</td>
+                    <td className={`${num} text-[var(--text-secondary)]`}>{formatDb(analysis?.true_peak_dbtp ?? measure.input_true_peak_dbtp)}</td>
                     <td className={`${num} text-[var(--text-secondary)]`}>{formatDb(measure.input_lra_lu)}</td>
                     <td className={`${num} font-medium text-[var(--accent-primary)]`}>
                       {formatDb(measure.negotiated_target_lufs_db)}
@@ -113,42 +120,19 @@ export default function AlbumTrackTable({
                     {signedIn && (
                       <td className="whitespace-nowrap px-2 py-2">
                         {analysis ? (
-                          <span
-                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_TONE[albumStatusOf(analysis)]}`}
-                          >
-                            {t(`album.status.${albumStatusOf(analysis)}`)}
+                          <span className="flex items-center gap-1">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_TONE[trackStatusOf(analysis, track.mixStatus)]}`}
+                            >
+                              {track.mixStatus === "mixing" && analysis.needs_mix && (
+                                <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+                              )}
+                              {t(`album.status.${trackStatusOf(analysis, track.mixStatus)}`)}
+                            </span>
+                            <AlbumAnalysisInfo name={name} analysis={analysis} lraLu={measure.input_lra_lu} />
                           </span>
                         ) : (
                           <span className="text-[var(--text-muted)]">{t("album.notMeasured")}</span>
-                        )}
-                      </td>
-                    )}
-                    {signedIn && (
-                      <td className="whitespace-nowrap px-2 py-2">
-                        {analysis ? (
-                          <span className="flex items-center gap-1.5">
-                            <input
-                              type="checkbox"
-                              checked={wantsMix(track)}
-                              // A delivered mix is what this track is mastered from now.
-                              disabled={locked || track.mixStatus === "mixed" || !onToggleMix}
-                              onChange={() => onToggleMix?.(track.key)}
-                              aria-label={t("album.mixTrack", { name })}
-                              className="size-3.5 accent-[var(--accent-primary)] disabled:opacity-50"
-                            />
-                            {track.mixStatus === "mixing" && (
-                              <Loader2 size={12} className="animate-spin text-[var(--accent-primary)]" aria-hidden="true" />
-                            )}
-                            {track.mixStatus !== "idle" && (
-                              <span
-                                className={`text-[10px] ${track.mixStatus === "failed" ? "text-[var(--accent-error)]" : "text-[var(--text-secondary)]"}`}
-                              >
-                                {t(`album.mixStatus.${track.mixStatus}`)}
-                              </span>
-                            )}
-                          </span>
-                        ) : (
-                          <span className="text-[var(--text-muted)]">—</span>
                         )}
                       </td>
                     )}

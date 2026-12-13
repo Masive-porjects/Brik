@@ -166,12 +166,14 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             analysis: analysis ?? null,
           });
         }
-        // A new measure makes any earlier master stale.
+        // A new measure makes any earlier master stale. A delivered mix stays
+        // (the session keeps it); a failed one can be tried again.
         setTracks((prev) =>
           prev.map((track) => ({
             ...track,
             measure: (track.ref && byRef.get(track.ref)) || null,
             master: null,
+            mixStatus: track.mixStatus === "mixed" ? "mixed" : "idle",
           })),
         );
         setSummary(null);
@@ -197,7 +199,6 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         uploadError: null,
         measure: null,
         master: null,
-        mixChoice: null,
         mixStatus: "idle",
       }));
 
@@ -351,12 +352,6 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     }
   };
 
-  const toggleMix = (key: string) => {
-    setTracks((prev) =>
-      prev.map((track) => (track.key === key ? { ...track, mixChoice: !wantsMix(track) } : track)),
-    );
-  };
-
   const removeTrack = (key: string) => {
     if (preview.playingKey === key || preview.loadingKey === key) stopPreview();
     setTracks((prev) => prev.filter((track) => track.key !== key));
@@ -459,12 +454,12 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             preview={preview}
             onTogglePlay={togglePlay}
             onRemove={removeTrack}
-            onToggleMix={toggleMix}
           />
         </section>
       )}
 
-      {signedIn && allMeasured && analyses.length > 0 && phase !== "processing" && (
+      {/* The genre changes every track's analysis: never while the album is busy. */}
+      {signedIn && allMeasured && analyses.length > 0 && !busy && (
         <AlbumGenreCard analyses={analyses} onChange={changeGenre} />
       )}
 

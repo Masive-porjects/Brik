@@ -1099,8 +1099,7 @@
       "genre": "Género",
       "status": "Estado",
       "master": "Master",
-      "actions": "Acciones",
-      "mix": "Mezcla"
+      "actions": "Acciones"
     },
     "queued": "En cola",
     "uploading": "Subiendo… {progress}%",
@@ -1109,7 +1108,10 @@
     "status": {
       "needsMix": "Necesita mezcla",
       "readyForMaster": "Lista para master",
-      "alreadyMastered": "Ya masterizada"
+      "alreadyMastered": "Ya masterizada",
+      "mixing": "Mezclando…",
+      "mixed": "Mezclada · lista para master",
+      "mixFailed": "Falló la mezcla"
     },
     "genreTitle": "Género del álbum",
     "genreHint": "Se aplica a todas las canciones y queda guardado en tu proyecto.",
@@ -1165,13 +1167,20 @@
       "process": "No se pudo masterizar el álbum. Prueba de nuevo.",
       "download": "No se pudo preparar el ZIP. Prueba de nuevo.",
       "preview": "No se pudo reproducir",
-      "mix": "No se pudo mezclar {name}. Desmarca su mezcla o prueba de nuevo."
+      "mix": "No se pudo mezclar {name}. Prueba de nuevo."
     },
-    "mixTrack": "Mezclar {name} antes del master",
-    "mixStatus": {
-      "mixing": "Mezclando…",
-      "mixed": "Mezclada",
-      "failed": "Falló la mezcla"
+    "analysisInfo": "Ver el análisis de {name}",
+    "verdict": {
+      "needsMix": "Necesita mezcla antes del master",
+      "readyForMaster": "Va directo al master",
+      "alreadyMastered": "Ya viene masterizada"
+    },
+    "info": {
+      "loudness": "Sonoridad",
+      "truePeak": "Pico real",
+      "range": "Rango dinámico",
+      "genre": "Género",
+      "source": "Medido por el análisis DSP de esta canción."
     }
   },
   "studio": {
