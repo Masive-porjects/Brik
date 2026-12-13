@@ -17,7 +17,11 @@ from audiomind.analysis.key import KeyEstimate
 from audiomind.config import settings
 from audiomind.main import app
 from tests.test_brik_5b_rules import _analysis, _recommend, _typical
-from tests.test_brik_ai_api import _stored_records, brik_on, session_holder  # noqa: F401
+from tests.test_brik_ai_api import (  # noqa: F401
+    _stored_records,
+    brik_on,
+    session_holder,
+)
 from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401
 
 RAW = {"crest_factor_db": 17.4, "dynamic_range_db": 13.0}

@@ -1,3 +1,4 @@
+# ruff: noqa: F811 -- pytest fixtures imported from the Brik AI and projects API tests
 """Bloque 5B — Brik IA rules after the owner's real-song test.
 
 IA1 mix before master, IA2 recording quality, IA3 genre confidence and the
@@ -22,7 +23,11 @@ from audiomind.analysis.verdict import build_verdict
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import AnalysisResult
-from tests.test_brik_ai_api import _stored_records, brik_on, session_holder  # noqa: F401
+from tests.test_brik_ai_api import (  # noqa: F401
+    _stored_records,
+    brik_on,
+    session_holder,
+)
 from tests.test_projects_api import _auth, _FakeClient, fake_db  # noqa: F401
 
 client = TestClient(app)

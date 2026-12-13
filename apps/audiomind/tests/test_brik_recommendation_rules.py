@@ -11,7 +11,7 @@ import re
 
 import pytest
 
-from audiomind.analysis.analyzer import TARGET_BANDS_HZ, get_genre_target_profile
+from audiomind.analysis.analyzer import TARGET_BANDS_HZ
 from audiomind.analysis.recommendation import (
     GENRE_PRESET,
     MAX_DELTA,
