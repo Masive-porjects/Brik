@@ -4,11 +4,10 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "@/features/auth";
 import {
   fetchUserTracks,
-  deleteTrack,
   type Track,
   type TrackFilterStatus,
 } from "@/features/tracks";
-import { getLibraryMasterDownloadUrl } from "@/adapters/api/library";
+import { deleteLibraryTrack, getLibraryMasterDownloadUrl } from "@/adapters/api/library";
 
 export interface UseTrackHistoryOptions {
   initialPageSize?: number;
@@ -104,7 +103,7 @@ export function useTrackHistory({
     async (track: Track) => {
       if (!user) return;
       try {
-        await deleteTrack(track.id, track.storage_path);
+        await deleteLibraryTrack(track.id);
         // Refresh or optimistically remove
         setTracks((prev) => prev.filter((t) => t.id !== track.id));
         setTotalCount((prev) => Math.max(0, prev - 1));

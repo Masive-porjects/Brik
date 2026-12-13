@@ -128,6 +128,8 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/album/process": "tests/test_project_album.py",
     "GET /api/projects/{project_id}/album/download/{asset_id}/{fmt}": "tests/test_project_album.py",
     "GET /api/projects/{project_id}/album/media/{asset_id}": "tests/test_project_album_mix.py",
+    # The caller's own token reads the track through RLS (foreign id -> 404).
+    "DELETE /api/library/tracks/{track_id}": "tests/test_library_delete.py",
     "POST /api/projects/{project_id}/split": "tests/test_project_stems.py",
     "GET /api/projects/{project_id}/stems": "tests/test_project_stems.py",
     "POST /api/projects/{project_id}/dsp/process": _PROJECT_DSP,

@@ -160,51 +160,6 @@ export async function getOriginalSignedUrl(
 }
 
 /**
- * Deletes a track record, its original audio, and all associated master files.
- */
-export async function deleteTrack(
-  trackId: string,
-  storagePath: string
-): Promise<void> {
-  const supabase = createClient();
-
-  // 1. Fetch any master files to remove from storage
-  const { data: masters } = await supabase
-    .from("masters")
-    .select("storage_path")
-    .eq("track_id", trackId);
-
-  if (masters && masters.length > 0) {
-    const masterPaths = masters.map((m: { storage_path: string }) => m.storage_path).filter(Boolean);
-    const originalsPaths = masterPaths
-      .filter((p: string) => p.startsWith("audio-originals:"))
-      .map((p: string) => p.replace("audio-originals:", ""));
-    const directPaths = masterPaths.filter((p: string) => !p.startsWith("audio-originals:"));
-
-    if (originalsPaths.length > 0) {
-      await supabase.storage.from("audio-originals").remove(originalsPaths);
-    }
-    if (directPaths.length > 0) {
-      await supabase.storage.from("audio-masters").remove(directPaths);
-    }
-  }
-
-  // 2. Delete original audio file. Los originales en R2 no se borran desde acá
-  //    (todavía no hay endpoint de borrado): se omite la llamada a Supabase en
-  //    vez de intentar remover una clave que no existe en ese bucket.
-  if (storagePath && !storagePath.startsWith(R2_PATH_PREFIX)) {
-    const cleanOrig = storagePath.replace(/^audio-originals:/, "");
-    await supabase.storage.from("audio-originals").remove([cleanOrig]);
-  }
-
-  // 3. Delete track record (cascades to public.masters)
-  const { error } = await supabase.from("tracks").delete().eq("id", trackId);
-  if (error) {
-    throw new Error(`Error deleting track record: ${error.message}`);
-  }
-}
-
-/**
  * Renames an existing track draft.
  */
 export async function renameTrackDraft(

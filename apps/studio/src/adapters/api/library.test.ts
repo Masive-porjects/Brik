@@ -3,7 +3,7 @@
  * signs the URL after its admin gate; the browser never signs storage itself.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { getLibraryMasterDownloadUrl } from './library';
+import { deleteLibraryTrack, getLibraryMasterDownloadUrl } from './library';
 
 const { mockGetSession } = vi.hoisted(() => ({ mockGetSession: vi.fn() }));
 vi.mock('@/lib/supabase/client', () => ({
@@ -37,5 +37,15 @@ describe('library adapter', () => {
     expect(url.pathname).toBe('/api/library/masters/download');
     expect(url.searchParams.get('path')).toBe('u-1/t-1/master 1.wav');
     expect(url.searchParams.get('filename')).toBe('Mi canción.wav');
+  });
+
+  it('deletes a library track through the backend by its id', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await deleteLibraryTrack('t-1');
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.pathname).toBe('/api/library/tracks/t-1');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('DELETE');
   });
 });

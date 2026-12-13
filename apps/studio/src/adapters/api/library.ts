@@ -21,3 +21,11 @@ export async function getLibraryMasterDownloadUrl(
   const res = await apiRequest(`${API_BASE}/library/masters/download?${params.toString()}`);
   return res.json();
 }
+
+/**
+ * Delete one of the caller's library tracks, its masters and its files. The
+ * backend removes the files: the storage buckets refuse the browser.
+ */
+export async function deleteLibraryTrack(trackId: string): Promise<void> {
+  await apiRequest(`${API_BASE}/library/tracks/${encodeURIComponent(trackId)}`, { method: "DELETE" });
+}

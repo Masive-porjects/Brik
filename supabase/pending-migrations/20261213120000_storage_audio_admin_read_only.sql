@@ -1,0 +1,52 @@
+-- Downloads are for admins only (album-flow-and-download-gating S2): only an
+-- admin reads the audio buckets with their own token.
+--
+-- Owner (2026-12-12): "el usuario administrador permitirá descargar en todo
+-- lado, pero el usuario normal no podrá descargar nada, solo escuchar en el
+-- sistema, tanto pistas solas como álbumes completos."
+--
+-- STATUS: READY, NOT APPLIED. Apply AFTER the code that moved the library's
+-- download and delete to the backend (GET /api/library/masters/download,
+-- DELETE /api/library/tracks/{id}) is deployed to production. Before that
+-- deploy, the library deletes tracks from the browser, which needs read access
+-- to remove files: applying this first would break deleting for common users.
+--
+-- Why: the library's masters and legacy originals live in the `audio-masters`
+-- and `audio-originals` buckets. A common user's own JWT could sign a download
+-- URL for their own objects straight from the browser, around the UI and the
+-- backend gate. Nothing in the studio reads these buckets with the user's
+-- token any more: downloads are signed by the backend (admins only), deletes
+-- and every worker use the service role, which bypasses RLS.
+--
+-- Why RESTRICTIVE: the existing read policies on these buckets were created in
+-- the Supabase dashboard and are not in this repository. A restrictive policy
+-- is ANDed with every permissive one, so it narrows them without knowing or
+-- dropping them. `public.is_admin()` is the same check the backend's admin
+-- gate calls (admin and superadmin).
+--
+-- Playback is unaffected: the studio plays project audio from R2 through the
+-- backend, never from these buckets with the user's token.
+--
+-- Target: Supabase ref cugltenppujxjuesrqim (shared develop/production, D5).
+-- Before applying: `supabase db dump` (schema and data, outside the repo).
+-- Verify after applying, as a common user (set local role authenticated and
+-- request.jwt.claim.sub to their id):
+--   select count(*) from storage.objects where bucket_id = 'audio-masters';  -- 0
+-- and as an admin the same query returns their objects.
+-- Idempotent: DROP POLICY IF EXISTS + CREATE POLICY.
+-- Rollback: drop policy if exists audio_buckets_admin_read_only on storage.objects;
+
+drop policy if exists audio_buckets_admin_read_only on storage.objects;
+
+create policy audio_buckets_admin_read_only
+  on storage.objects
+  as restrictive
+  for select
+  to anon, authenticated
+  using (
+    bucket_id not in ('audio-masters', 'audio-originals')
+    or public.is_admin()
+  );
+
+comment on policy audio_buckets_admin_read_only on storage.objects is
+  'S2: only an admin reads the audio buckets with their own token; the backend signs downloads.';
