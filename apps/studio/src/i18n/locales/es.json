@@ -1099,7 +1099,8 @@
       "genre": "Género",
       "status": "Estado",
       "master": "Master",
-      "actions": "Acciones"
+      "actions": "Acciones",
+      "mix": "Mezcla"
     },
     "queued": "En cola",
     "uploading": "Subiendo… {progress}%",
@@ -1132,10 +1133,10 @@
     },
     "sampleRate": "Frecuencia de muestreo de salida",
     "sampleRates": {
-      "same_as_input": "Igual al original",
       "44100": "44.1 kHz",
       "48000": "48 kHz",
-      "96000": "96 kHz"
+      "96000": "96 kHz",
+      "same_as_input": "Igual al original"
     },
     "bitDepth": "Profundidad de bits",
     "bitDepths": {
@@ -1163,7 +1164,14 @@
       "analyze": "No se pudo analizar el álbum. Prueba de nuevo.",
       "process": "No se pudo masterizar el álbum. Prueba de nuevo.",
       "download": "No se pudo preparar el ZIP. Prueba de nuevo.",
-      "preview": "No se pudo reproducir"
+      "preview": "No se pudo reproducir",
+      "mix": "No se pudo mezclar {name}. Desmarca su mezcla o prueba de nuevo."
+    },
+    "mixTrack": "Mezclar {name} antes del master",
+    "mixStatus": {
+      "mixing": "Mezclando…",
+      "mixed": "Mezclada",
+      "failed": "Falló la mezcla"
     }
   },
   "studio": {

@@ -521,13 +521,18 @@ export async function splitProject(projectId: string, signal?: AbortSignal): Pro
   return res.json();
 }
 
-/** Queue the mix of the project's session. */
+/**
+ * Queue the mix of the project's session. `assetId` names one original of the
+ * project (an album track); without it the newest original is mixed.
+ */
 export async function submitProjectSessionMix(
   projectId: string,
   body: Record<string, unknown> = {},
   signal?: AbortSignal,
+  assetId?: string,
 ): Promise<SubmittedProjectJob> {
-  const res = await apiRequest(projectUrl(projectId, "/jobs/session-mix"), {
+  const query = assetId ? `?asset_id=${encodeURIComponent(assetId)}` : "";
+  const res = await apiRequest(projectUrl(projectId, `/jobs/session-mix${query}`), {
     ...jsonInit("POST", body),
     signal,
   });

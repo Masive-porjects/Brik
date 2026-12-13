@@ -31,7 +31,16 @@ export interface AlbumTrackState {
   uploadError: string | null;
   measure: AlbumMeasure | null;
   master: AlbumMaster | null;
+  /** The user's mix choice; `null` follows the track's verdict (S5). */
+  mixChoice: boolean | null;
+  mixStatus: AlbumMixStatus;
 }
+
+export type AlbumMixStatus = "idle" | "mixing" | "mixed" | "failed";
+
+/** Whether this track is mixed before mastering: the user's choice, else its verdict. */
+export const wantsMix = (track: AlbumTrackState): boolean =>
+  track.mixChoice ?? track.measure?.analysis?.needs_mix ?? false;
 
 /** Guest-only processing settings: the project route ignores them. */
 export interface GuestAlbumSettings {

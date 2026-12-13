@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({
   getAudioUrl: vi.fn(),
   negotiateAlbum: vi.fn(),
   processAlbum: vi.fn(),
+  submitProjectSessionMix: vi.fn(),
+  getProjectJob: vi.fn(),
 }));
 
 vi.mock("@/i18n/useTranslation", () => ({
@@ -39,6 +41,8 @@ vi.mock("@/adapters/api/projects", () => ({
   downloadProjectAlbumTrack: api.downloadProjectAlbumTrack,
   setProjectGenre: api.setProjectGenre,
   getAlbumTrackMediaUrl: api.getAlbumTrackMediaUrl,
+  submitProjectSessionMix: api.submitProjectSessionMix,
+  getProjectJob: api.getProjectJob,
 }));
 vi.mock("@/adapters/api/client", () => ({
   uploadAudio: api.uploadAudio,
@@ -140,6 +144,9 @@ function signedInAlbum() {
   }));
   api.negotiateProjectAlbum.mockResolvedValue(negotiated());
   api.processProjectAlbum.mockResolvedValue(mastered());
+  // uno.wav needs a mix by its verdict: mastering mixes it first (S5).
+  api.submitProjectSessionMix.mockResolvedValue({ job_id: "job-1", status: "processing", poll_url: "" });
+  api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "completed", progress: 100 });
 }
 
 async function masterSignedIn(role: "user" | "admin") {
@@ -307,5 +314,61 @@ describe("AlbumMastering preview and download by role (S2, S6)", () => {
 
     await waitFor(() => expect(api.getAudioUrl).toHaveBeenCalledWith("s-1", "mastered"));
     expect(api.downloadMastered).not.toHaveBeenCalled();
+  });
+});
+
+describe("AlbumMastering per-track mix (S5)", () => {
+  const mixBox = (name: string) =>
+    screen.getByRole("checkbox", { name: `album.mixTrack:${name}` }) as HTMLInputElement;
+
+  async function measuredAlbum() {
+    signedInAlbum();
+    const { container } = render(<AlbumMastering signedIn />);
+    drop(container);
+    await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(1));
+    await screen.findByRole("button", { name: "album.process" });
+  }
+
+  it("defaults each track's mix to its verdict", async () => {
+    await measuredAlbum();
+
+    expect(mixBox("uno.wav").checked).toBe(true);
+    expect(mixBox("dos.wav").checked).toBe(false);
+  });
+
+  it("mixes the tracks that need it, then masters the album", async () => {
+    await measuredAlbum();
+    api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "completed", progress: 100 });
+
+    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
+    await screen.findByText("album.doneTitle");
+
+    expect(api.submitProjectSessionMix).toHaveBeenCalledTimes(1);
+    expect(api.submitProjectSessionMix).toHaveBeenCalledWith("p-album", {}, undefined, "a-1");
+    expect(api.getProjectJob).toHaveBeenCalledWith("p-album", "job-1");
+    expect(api.processProjectAlbum).toHaveBeenCalledTimes(1);
+    expect(within(rowOf("uno.wav")).getByText("album.mixStatus.mixed")).toBeTruthy();
+  });
+
+  it("a track the user leaves unmixed goes straight to mastering", async () => {
+    await measuredAlbum();
+    fireEvent.click(mixBox("uno.wav"));
+
+    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
+    await screen.findByText("album.doneTitle");
+
+    expect(api.submitProjectSessionMix).not.toHaveBeenCalled();
+    expect(api.processProjectAlbum).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed mix stops before mastering and says so", async () => {
+    await measuredAlbum();
+    api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "error", progress: 0 });
+
+    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
+
+    await screen.findByText("album.errors.mix:uno.wav");
+    expect(api.processProjectAlbum).not.toHaveBeenCalled();
+    expect(within(rowOf("uno.wav")).getByText("album.mixStatus.failed")).toBeTruthy();
   });
 });

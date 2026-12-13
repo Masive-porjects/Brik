@@ -5,7 +5,7 @@ import { AlertCircle, Loader2, Pause, Play, X } from "lucide-react";
 import type { AlbumTrackAnalysis } from "@/adapters/api/projects";
 import { useTranslation } from "@/i18n/useTranslation";
 
-import { formatDb, type AlbumPreviewState, type AlbumTrackState } from "./types";
+import { formatDb, wantsMix, type AlbumPreviewState, type AlbumTrackState } from "./types";
 
 type AlbumStatus = "needsMix" | "readyForMaster" | "alreadyMastered";
 
@@ -33,6 +33,8 @@ interface AlbumTrackTableProps {
   preview: AlbumPreviewState;
   onTogglePlay: (track: AlbumTrackState) => void;
   onRemove: (key: string) => void;
+  /** Signed in: turn this track's mix before mastering on or off (S5). */
+  onToggleMix?: (key: string) => void;
 }
 
 const num = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
@@ -45,10 +47,11 @@ export default function AlbumTrackTable({
   preview,
   onTogglePlay,
   onRemove,
+  onToggleMix,
 }: AlbumTrackTableProps) {
   const { t } = useTranslation();
   const anyMaster = tracks.some((track) => track.master !== null);
-  const measureColumns = signedIn ? 6 : 4;
+  const measureColumns = signedIn ? 7 : 4;
 
   return (
     <div className="overflow-x-auto">
@@ -63,6 +66,7 @@ export default function AlbumTrackTable({
             <th className="px-2 py-2 text-right">{t("album.columns.target")}</th>
             {signedIn && <th className="px-2 py-2">{t("album.columns.genre")}</th>}
             {signedIn && <th className="px-2 py-2">{t("album.columns.status")}</th>}
+            {signedIn && <th className="px-2 py-2">{t("album.columns.mix")}</th>}
             {anyMaster && <th className="px-2 py-2">{t("album.columns.master")}</th>}
             <th className="px-2 py-2">
               <span className="sr-only">{t("album.columns.actions")}</span>
@@ -116,6 +120,35 @@ export default function AlbumTrackTable({
                           </span>
                         ) : (
                           <span className="text-[var(--text-muted)]">{t("album.notMeasured")}</span>
+                        )}
+                      </td>
+                    )}
+                    {signedIn && (
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {analysis ? (
+                          <span className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={wantsMix(track)}
+                              // A delivered mix is what this track is mastered from now.
+                              disabled={locked || track.mixStatus === "mixed" || !onToggleMix}
+                              onChange={() => onToggleMix?.(track.key)}
+                              aria-label={t("album.mixTrack", { name })}
+                              className="size-3.5 accent-[var(--accent-primary)] disabled:opacity-50"
+                            />
+                            {track.mixStatus === "mixing" && (
+                              <Loader2 size={12} className="animate-spin text-[var(--accent-primary)]" aria-hidden="true" />
+                            )}
+                            {track.mixStatus !== "idle" && (
+                              <span
+                                className={`text-[10px] ${track.mixStatus === "failed" ? "text-[var(--accent-error)]" : "text-[var(--text-secondary)]"}`}
+                              >
+                                {t(`album.mixStatus.${track.mixStatus}`)}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">—</span>
                         )}
                       </td>
                     )}

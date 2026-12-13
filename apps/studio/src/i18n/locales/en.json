@@ -1099,7 +1099,8 @@
       "genre": "Genre",
       "status": "Status",
       "master": "Master",
-      "actions": "Actions"
+      "actions": "Actions",
+      "mix": "Mix"
     },
     "queued": "Queued",
     "uploading": "Uploading… {progress}%",
@@ -1132,10 +1133,10 @@
     },
     "sampleRate": "Output sample rate",
     "sampleRates": {
-      "same_as_input": "Same as the original",
       "44100": "44.1 kHz",
       "48000": "48 kHz",
-      "96000": "96 kHz"
+      "96000": "96 kHz",
+      "same_as_input": "Same as the original"
     },
     "bitDepth": "Bit depth",
     "bitDepths": {
@@ -1163,7 +1164,14 @@
       "analyze": "The album couldn't be analyzed. Try again.",
       "process": "The album couldn't be mastered. Try again.",
       "download": "The ZIP couldn't be prepared. Try again.",
-      "preview": "Couldn't play"
+      "preview": "Couldn't play",
+      "mix": "Could not mix {name}. Turn its mix off or try again."
+    },
+    "mixTrack": "Mix {name} before mastering",
+    "mixStatus": {
+      "mixing": "Mixing…",
+      "mixed": "Mixed",
+      "failed": "Mix failed"
     }
   },
   "studio": {

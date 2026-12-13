@@ -13,7 +13,9 @@ import {
   getAlbumTrackMediaUrl,
   negotiateProjectAlbum,
   processProjectAlbum,
+  getProjectJob,
   setProjectGenre,
+  submitProjectSessionMix,
   type AlbumTrackAnalysis,
   type ProjectAlbumNegotiationTrack,
   type ProjectAlbumProcessTrack,
@@ -33,7 +35,26 @@ import {
   type AlbumMeasure,
   type AlbumTrackState,
   type GuestAlbumSettings,
+  wantsMix,
 } from "./album/types";
+
+/** How often a track's mix job is polled, and how long it may take. */
+const MIX_POLL_MS = 2000;
+const MIX_TIMEOUT_MS = 20 * 60 * 1000;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Mix one album track (S5) and wait for its job; `true` once the mix is delivered. */
+async function mixAlbumTrack(projectId: string, assetId: string): Promise<boolean> {
+  const { job_id: jobId } = await submitProjectSessionMix(projectId, {}, undefined, assetId);
+  const deadline = Date.now() + MIX_TIMEOUT_MS;
+  for (;;) {
+    const job = await getProjectJob<{ status: string }>(projectId, jobId);
+    if (job.status === "completed") return true;
+    if (job.status === "error" || Date.now() > deadline) return false;
+    await wait(MIX_POLL_MS);
+  }
+}
 import { useAlbumPreview } from "./album/useAlbumPreview";
 
 type Phase = "idle" | "uploading" | "analyzing" | "processing" | "completed";
@@ -176,6 +197,8 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         uploadError: null,
         measure: null,
         master: null,
+        mixChoice: null,
+        mixStatus: "idle",
       }));
 
       setTracks((prev) => [...prev, ...added]);
@@ -221,6 +244,22 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     setError(null);
 
     try {
+      // Signed in, the tracks that need a mix are mixed first, one at a time (S5).
+      if (signedIn) {
+        const projectId = await albumProject();
+        for (const track of tracksRef.current) {
+          if (!track.ref || !wantsMix(track) || track.mixStatus === "mixed") continue;
+          patchTrack(track.key, { mixStatus: "mixing" });
+          const mixed = await mixAlbumTrack(projectId, track.ref).catch(() => false);
+          patchTrack(track.key, { mixStatus: mixed ? "mixed" : "failed" });
+          if (!mixed) {
+            setError(t("album.errors.mix", { name: track.file.name }));
+            setPhase("idle");
+            return;
+          }
+        }
+      }
+
       // The project route takes only the album's tracks and target.
       const response = signedIn
         ? await processProjectAlbum<ProjectAlbumProcessTrack>(await albumProject(), {
@@ -310,6 +349,12 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     } finally {
       setZipping(false);
     }
+  };
+
+  const toggleMix = (key: string) => {
+    setTracks((prev) =>
+      prev.map((track) => (track.key === key ? { ...track, mixChoice: !wantsMix(track) } : track)),
+    );
   };
 
   const removeTrack = (key: string) => {
@@ -414,6 +459,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             preview={preview}
             onTogglePlay={togglePlay}
             onRemove={removeTrack}
+            onToggleMix={toggleMix}
           />
         </section>
       )}
