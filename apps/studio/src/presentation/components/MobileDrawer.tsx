@@ -71,7 +71,7 @@ export default function MobileDrawer({
           <motion.div
             ref={panelRef}
             key="drawer-panel"
-            className="fixed inset-y-0 left-0 z-[9999] h-[100dvh] w-80 max-w-[86vw] flex flex-col bg-[#0f1015] text-[#f4f4f2] border-r border-white/10 shadow-2xl overflow-y-auto"
+            className="fixed inset-y-0 left-0 z-[9999] h-[100dvh] w-80 max-w-[86vw] flex flex-col bg-[var(--bg-elevated)] text-[var(--text-primary)] border-r border-[var(--border-subtle)] shadow-2xl overflow-y-auto"
             initial={{ x: "-100%" }}
             animate={{ x: 0 }}
             exit={{ x: "-100%" }}
@@ -86,10 +86,10 @@ export default function MobileDrawer({
                     background: "linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))",
                   }}
                 >
-                  <Music size={16} className="text-[#06201e]" />
+                  <Music size={16} className="text-[var(--text-on-accent)]" />
                 </div>
                 <div>
-                  <h2 className="text-sm font-bold text-[#f4f4f2]">
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">
                     BrikMaster
                   </h2>
                   <p className="text-[9px] text-[var(--text-muted)] uppercase tracking-wider">
@@ -105,7 +105,7 @@ export default function MobileDrawer({
               />
             </div>
 
-            <div className="mx-5 h-px bg-white/10 shrink-0" />
+            <div className="mx-5 h-px bg-[var(--border-subtle)] shrink-0" />
 
             {/* Current session */}
             <div className="px-5 py-3.5 shrink-0">
@@ -113,10 +113,10 @@ export default function MobileDrawer({
                 Sesión actual
               </p>
               {session ? (
-                <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10">
+                <div className="p-3 rounded-xl bg-[var(--surface-hover)] border border-[var(--border-subtle)]">
                   <div className="flex items-center gap-2 mb-1.5">
                     <div className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span className="text-xs font-medium text-[#f4f4f2] truncate">
+                    <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                       {session.original_path?.split("/").pop()?.split("\\").pop() ?? "Audio"}
                     </span>
                   </div>
@@ -139,7 +139,7 @@ export default function MobileDrawer({
             {/* Studio Modules Navigation */}
             {onSelectTab && (
               <>
-                <div className="mx-5 h-px bg-white/10 shrink-0" />
+                <div className="mx-5 h-px bg-[var(--border-subtle)] shrink-0" />
                 <div className="px-4 py-3 flex flex-col gap-1">
                   <p className="px-1 text-[9px] text-[var(--text-muted)] uppercase tracking-widest mb-1.5">
                     Módulos del estudio
@@ -158,7 +158,7 @@ export default function MobileDrawer({
                         className={`flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold transition-all text-left cursor-pointer ${
                           active
                             ? "bg-primary/15 text-primary border border-primary/35"
-                            : "text-[#e8e8e8] hover:bg-white/5 hover:text-primary"
+                            : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-primary"
                         }`}
                       >
                         <Icon size={15} />
@@ -170,7 +170,7 @@ export default function MobileDrawer({
               </>
             )}
 
-            <div className="mx-5 h-px bg-white/10 shrink-0" />
+            <div className="mx-5 h-px bg-[var(--border-subtle)] shrink-0" />
 
             {/* Actions */}
             <div className="px-5 py-4 flex flex-col gap-3">
@@ -181,7 +181,7 @@ export default function MobileDrawer({
                     onOpenLibrary();
                     onClose();
                   }}
-                  className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-[#e8e8e8] hover:text-primary hover:bg-white/5 border border-white/10 transition-all"
+                  className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-primary hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] transition-all"
                 >
                   <Disc3 size={14} className="text-primary" />
                   <span>{t("nav.myTracks", "Mis Canciones")}</span>
@@ -194,7 +194,7 @@ export default function MobileDrawer({
                   onBackToUpload();
                   onClose();
                 }}
-                className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-[#e8e8e8] hover:text-primary hover:bg-white/5 border border-white/10 transition-all active:scale-[0.98]"
+                className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-xl text-xs font-semibold text-[var(--text-secondary)] hover:text-primary hover:bg-[var(--surface-hover)] border border-[var(--border-subtle)] transition-all active:scale-[0.98]"
               >
                 <Upload size={14} className="text-primary" />
                 <span>Subir nuevo track</span>
@@ -211,7 +211,7 @@ export default function MobileDrawer({
             </div>
 
             {/* Footer */}
-            <div className="mt-auto px-5 py-4 border-t border-white/10 shrink-0">
+            <div className="mt-auto px-5 py-4 border-t border-[var(--border-subtle)] shrink-0">
               <p className="text-[9px] text-[var(--text-muted)] text-center">
                 BrikMaster — Mastering &amp; Mix IA
               </p>

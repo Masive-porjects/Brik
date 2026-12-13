@@ -298,7 +298,7 @@ function MezclasContent() {
 
   return (
     <LicenseGuard>
-      <main className="h-[100dvh] min-h-0 flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden font-sans relative selection:bg-[var(--accent-primary)] selection:text-white">
+      <main className="h-[100dvh] min-h-0 flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden font-sans relative selection:bg-[var(--accent-primary)] selection:text-[var(--text-on-accent)]">
         {/* Estado explícito de resolución del `?track=`. Antes, si el track no
             aparecía en la primera página, no se renderizaba nada: pantalla en
             blanco que el usuario leía como un 404. */}

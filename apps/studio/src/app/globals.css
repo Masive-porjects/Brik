@@ -62,6 +62,8 @@ html[data-theme="light"] {
   /* 4.5:1 or more on every dark surface up to --bg-elevated (Bloque 5B P1). */
   --text-muted: #848b92;
   --text-on-accent: #06201e;
+  /* Ink on the fixed mix green (#10b981 → #00d4aa), the same in both themes. */
+  --text-on-mix: #04251a;
   --accent-primary: #6ee9e0;
   --accent-hover: #4ecdc4;
   --accent-secondary: #829ca1;

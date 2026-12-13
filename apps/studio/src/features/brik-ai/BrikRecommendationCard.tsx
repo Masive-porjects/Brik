@@ -483,7 +483,7 @@ export default function BrikRecommendationCard({
                 <button
                   type="button"
                   onClick={next.key === "download" ? onDownload : next.key === "compare" ? onCompare : onRefresh}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--text-on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
                 >
                   {t(`brik.next.${next.key}Action`)}
                 </button>
@@ -528,7 +528,7 @@ export default function BrikRecommendationCard({
             <button
               type="button"
               onClick={onApprove}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
             >
               <CheckCircle2 size={14} />
               {t("brik.approve")}
@@ -583,7 +583,7 @@ export default function BrikRecommendationCard({
           <button
             type="button"
             onClick={onCompare}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
           >
             <Headphones size={14} />
             {t("brik.compare")}

@@ -459,7 +459,7 @@ export default function AgentPanel({
           type="button"
           onClick={handleSendMessage}
           disabled={isSending || isRunning || disabled || !composerInput.trim()}
-          className="shrink-0 flex items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold text-white
+          className="shrink-0 flex items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold text-[var(--text-on-mix)]
             transition-all duration-300 hover:brightness-110
             disabled:cursor-not-allowed disabled:opacity-40"
           style={{
@@ -822,7 +822,7 @@ function VerdictCard({
         <button
           type="button"
           onClick={onConfirm}
-          className="ml-auto flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white
+          className="ml-auto flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-[var(--text-on-mix)]
             transition-all duration-300 hover:brightness-110
             disabled:cursor-not-allowed disabled:opacity-40"
           style={{

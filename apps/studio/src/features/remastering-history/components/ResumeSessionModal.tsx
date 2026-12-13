@@ -207,9 +207,9 @@ export default function ResumeSessionModal({
               type="button"
               onClick={() => onContinue(track)}
               disabled={isLoading}
-              className="group relative flex items-center justify-center gap-2.5 w-full py-3.5 px-5 rounded-2xl text-xs font-bold text-white transition-all duration-200 cursor-pointer overflow-hidden shadow-lg shadow-[var(--accent-primary)]/20 active:scale-[0.99] disabled:opacity-50"
+              className="group relative flex items-center justify-center gap-2.5 w-full py-3.5 px-5 rounded-2xl text-xs font-bold text-[var(--text-on-accent)] transition-all duration-200 cursor-pointer overflow-hidden shadow-lg shadow-[var(--accent-primary)]/20 active:scale-[0.99] disabled:opacity-50"
               style={{
-                background: "linear-gradient(135deg, var(--accent-primary) 0%, #44656b 100%)",
+                background: "linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-hover) 100%)",
               }}
             >
               <Music2 size={16} className="transition-transform group-hover:scale-110" />

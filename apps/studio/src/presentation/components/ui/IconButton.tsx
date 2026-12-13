@@ -92,7 +92,8 @@ export default function IconButton({
     );
   }
 
-  /* Plate — the default chrome style (dark studio: frosted chip). */
+  /* Plate — the default chrome style: a frosted chip built from the theme
+     tokens, so it reads on dark and light surfaces alike. */
   return (
     <button
       type={type}
@@ -102,16 +103,14 @@ export default function IconButton({
       className={[
         base,
         // Frosted plate separates the glyph from the ambient background.
-        "bg-white/6 hover:bg-white/10 active:bg-white/12",
-        "ring-1 ring-white/10 hover:ring-white/20",
-        "shadow-[0_8px_30px_rgba(0,0,0,.35)]",
+        "bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] active:bg-[var(--surface-active)]",
+        "ring-1 ring-[var(--border-subtle)] hover:ring-[var(--border-strong)]",
+        "shadow-[0_8px_30px_rgba(0,0,0,.18)]",
         "backdrop-blur-md",
-        // Glyph legibility: bright by default, pure white on hover/active,
-        // with a soft drop shadow that cuts it out of busy backgrounds.
-        "text-white/85 hover:text-white active:text-white",
-        "drop-shadow-[0_2px_6px_rgba(0,0,0,.45)]",
+        // Glyph legibility: secondary ink at rest, primary ink on hover/active.
+        "text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:text-[var(--text-primary)]",
         active &&
-          "bg-white/10 text-white ring-2 ring-teal-300/50 ring-teal-300/50 shadow-[0_8px_30px_rgba(0,0,0,.45)]",
+          "bg-[var(--surface-active)] text-[var(--text-primary)] ring-2 ring-[var(--accent-primary)]/50",
         className,
       ].join(" ")}
       {...rest}

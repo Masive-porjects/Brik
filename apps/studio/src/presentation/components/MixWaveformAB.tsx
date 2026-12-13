@@ -372,8 +372,11 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
           disabled={!ready}
           aria-label={playing ? "Pausar" : "Reproducir"}
           title={playing ? "Pausar" : "Reproducir"}
-          className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
-          style={{ background: isMixed ? "#10b981" : "var(--text-secondary)" }}
+          className="flex h-8 w-8 items-center justify-center rounded-full transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+          style={{
+            background: isMixed ? "#10b981" : "var(--text-secondary)",
+            color: isMixed ? "var(--text-on-mix)" : "var(--bg-base)",
+          }}
         >
           {playing ? (
             <Pause size={14} fill="currentColor" />

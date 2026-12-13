@@ -345,7 +345,7 @@ export default function LibraryView({
                 <button
                   type="button"
                   onClick={onNewUpload}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent-primary)] text-white hover:brightness-110 active:scale-95 transition-all shadow-md cursor-pointer"
+                  className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold bg-[var(--accent-primary)] text-[var(--text-on-accent)] hover:brightness-110 active:scale-95 transition-all shadow-md cursor-pointer"
                 >
                   <Sparkles size={14} />
                   <span>{t("library.startMastering", "Subir mi primera pista")}</span>
@@ -460,7 +460,7 @@ export default function LibraryView({
                               onClick={() =>
                                 setExpandedTrackId((prev) => (prev === track.id ? null : track.id))
                               }
-                              className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-[var(--accent-primary)] hover:text-white transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 mt-1 text-[11px] font-medium text-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                             >
                               <SlidersHorizontal size={11} />
                               <span>
@@ -520,7 +520,7 @@ export default function LibraryView({
                             type="button"
                             onClick={() => onSelectTrack(track)}
                             title={t("library.resumeMastering", "Continuar masterizando")}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-xs font-semibold text-[var(--accent-primary)] hover:text-white transition-all cursor-pointer"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-xs font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
                           >
                             <Sliders size={13} />
                             <span>

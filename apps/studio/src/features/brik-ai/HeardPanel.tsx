@@ -164,7 +164,7 @@ export default function HeardPanel({ input, confirmed, editable, onConfirm, onCo
           </fieldset>
           <button
             type="submit"
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--text-on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
           >
             {t("brik.heard.recalculate")}
           </button>
@@ -177,7 +177,7 @@ export default function HeardPanel({ input, confirmed, editable, onConfirm, onCo
             <button
               type="button"
               onClick={onConfirm}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-hover)]"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--text-on-accent)] transition-colors hover:bg-[var(--accent-hover)]"
             >
               <Check size={13} aria-hidden />
               {t("brik.heard.correct")}

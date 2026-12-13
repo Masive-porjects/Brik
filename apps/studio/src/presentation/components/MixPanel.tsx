@@ -570,7 +570,7 @@ export default function MixPanel({
             <button
               onClick={handleMix}
               disabled={disabled || mixing || !studio}
-              className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition-all duration-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-[var(--text-on-mix)] transition-all duration-300 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
               style={{
                 background: "linear-gradient(135deg, #10b981, #00d4aa)",
                 boxShadow: "0 4px 12px rgba(16, 185, 129, 0.25)",
@@ -1002,7 +1002,7 @@ export default function MixPanel({
                 ? t("mezcla.masterizeReady")
                 : t("mezcla.masterizeNeedsMix")
             }
-            className="flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-white transition-all duration-200 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-on-mix)] transition-all duration-200 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
             style={{
               background: "linear-gradient(135deg, #10b981, #00d4aa)",
               boxShadow: "0 4px 12px rgba(16, 185, 129, 0.3)",
