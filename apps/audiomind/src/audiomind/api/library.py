@@ -25,6 +25,9 @@ router = APIRouter(prefix="/library", tags=["library"])
 #: A master path kept in the originals bucket carries this prefix.
 _ORIGINALS_PREFIX = "audio-originals:"
 
+#: Characters a stored master key never has; storage would reinterpret them.
+_UNSAFE_KEY_CHARS = frozenset("%\\?#")
+
 #: How long the signed download URL lives.
 DOWNLOAD_TTL_SECONDS = 300
 
@@ -54,6 +57,10 @@ def _owned_location(path: str, user_id: str) -> tuple[str, str]:
     if key.startswith(_ORIGINALS_PREFIX):
         bucket = settings.supabase_originals_bucket
         key = key[len(_ORIGINALS_PREFIX) :]
+    # The storage client decodes percent-escapes and resolves ".." again
+    # after this check: a key with any of these characters is never signed.
+    if any(ch in key for ch in _UNSAFE_KEY_CHARS):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
     parts = key.split("/")
     if len(parts) < 2 or parts[0] != user_id or any(p in ("", ".", "..") for p in parts):
         raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)

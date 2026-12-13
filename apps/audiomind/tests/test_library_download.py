@@ -93,6 +93,13 @@ def test_a_master_kept_in_the_originals_bucket_is_signed_there(signer: _Client) 
         f"{USER}/../user-b/master_1.wav",
         f"{USER}",
         f"/{USER}/track-1/master_1.wav",
+        # storage3 decodes percent-escapes and collapses ".." after this check.
+        f"{USER}/%2e%2e/user-b/track-1/master_1.wav",
+        f"{USER}/a%2F..%2F..%2Fuser-b%2Fm.wav",
+        f"audio-originals:{USER}/%2E%2E/user-b/m.wav",
+        f"{USER}/t\\..\\..\\user-b\\m.wav",
+        f"{USER}/t/m.wav?x=1",
+        f"{USER}/t/m.wav#frag",
     ],
 )
 def test_a_path_outside_the_callers_folder_is_404_and_never_signed(
