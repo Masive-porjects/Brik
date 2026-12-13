@@ -19,6 +19,7 @@ import {
   negotiateProjectAlbum,
   processProjectAlbum,
   downloadProjectAlbumTrack,
+  getAlbumTrackMediaUrl,
 } from '@/adapters/api/projects';
 
 const { mockGetSession, mockRefreshSession, mockSignOut } = vi.hoisted(() => ({
@@ -174,6 +175,14 @@ describe('projects adapter', () => {
     await getMediaUrl(PID, { kind: 'stem', stem: 'vocals', download: false });
     expect(urlOf(0)).toBe(`${API}/projects/${PID}/media/download?kind=stem&stem=vocals`);
     expect(urlOf(1)).toBe(`${API}/projects/${PID}/media?kind=stem&stem=vocals`);
+  });
+
+  it('getAlbumTrackMediaUrl signs the playback URL of one album track by asset id', async () => {
+    fetchMock.mockResolvedValueOnce(json({ url: 'https://r2.example/album', expires_in: 600 }));
+    const media = await getAlbumTrackMediaUrl(PID, 'a 1');
+    expect(media).toEqual({ url: 'https://r2.example/album', expires_in: 600 });
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/album/media/a%201`);
+    expect(initOf(0).method ?? 'GET').toBe('GET');
   });
   describe('master intent (S3c)', () => {
     const doc = (version: number, intent: Record<string, unknown> = {}) => ({

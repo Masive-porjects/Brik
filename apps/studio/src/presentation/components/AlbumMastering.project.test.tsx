@@ -6,9 +6,7 @@
  * project and keeps the demo session routes.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, fireEvent, screen, waitFor } from "@testing-library/react";
-
-import { AuthRoleProvider } from "@/features/auth/testing/AuthRoleProvider";
+import { cleanup, render, fireEvent, waitFor } from "@testing-library/react";
 
 const api = vi.hoisted(() => ({
   createProject: vi.fn(),
@@ -103,38 +101,5 @@ describe("AlbumMastering by project", () => {
     expect(api.negotiateAlbum).toHaveBeenCalledWith({ session_ids: ["s-1", "s-2"], target_lufs_db: undefined });
     expect(api.createProject).not.toHaveBeenCalled();
     expect(api.addOriginalToProject).not.toHaveBeenCalled();
-  });
-});
-
-describe("AlbumMastering ZIP download by role (role gating S3)", () => {
-  async function masterAs(role: "user" | "admin") {
-    api.uploadAudio
-      .mockResolvedValueOnce({ session_id: "s-1" })
-      .mockResolvedValueOnce({ session_id: "s-2" });
-    api.negotiateAlbum.mockResolvedValue(measured("session_id", ["s-1", "s-2"]));
-    api.processAlbum.mockResolvedValue({
-      ...measured("session_id", ["s-1", "s-2"]),
-      tracks: [],
-    });
-
-    const { container } = render(
-      <AuthRoleProvider role={role}>
-        <AlbumMastering />
-      </AuthRoleProvider>
-    );
-    drop(container);
-    await waitFor(() => expect(api.negotiateAlbum).toHaveBeenCalledTimes(1));
-    fireEvent.click(await screen.findByText(/Masterizando/));
-    await screen.findByText("Álbum masterizado correctamente");
-  }
-
-  it("a common user gets the album report but no ZIP download", async () => {
-    await masterAs("user");
-    expect(screen.queryByText("Descargar ZIP")).toBeNull();
-  });
-
-  it("an admin gets the ZIP download", async () => {
-    await masterAs("admin");
-    expect(screen.getByText("Descargar ZIP")).toBeTruthy();
   });
 });

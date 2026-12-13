@@ -1082,7 +1082,89 @@
     "projectName": "Álbum",
     "pageTitle": "Masterizar álbum",
     "pageSubtitle": "Analiza cada canción, mezcla las que lo necesiten y masteriza todo el álbum.",
-    "backToUpload": "Cargar una sola canción"
+    "backToUpload": "Cargar una sola canción",
+    "dropTitle": "Arrastra aquí las canciones del álbum o toca para elegirlas",
+    "tracksTitle": "Canciones del álbum",
+    "trackCount": "{count} canciones",
+    "addMore": "Agregar canciones",
+    "clearAll": "Limpiar todo",
+    "removeTrack": "Quitar {name}",
+    "columns": {
+      "number": "#",
+      "track": "Canción",
+      "lufs": "LUFS",
+      "truePeak": "TP",
+      "lra": "LRA",
+      "target": "Objetivo",
+      "genre": "Género",
+      "status": "Estado",
+      "master": "Master",
+      "actions": "Acciones"
+    },
+    "queued": "En cola",
+    "uploading": "Subiendo… {progress}%",
+    "analyzing": "Analizando…",
+    "notMeasured": "Sin medir",
+    "status": {
+      "needsMix": "Necesita mezcla",
+      "readyForMaster": "Lista para master",
+      "alreadyMastered": "Ya masterizada"
+    },
+    "genreTitle": "Género del álbum",
+    "genreHint": "Se aplica a todas las canciones y queda guardado en tu proyecto.",
+    "settingsTitle": "Ajustes del álbum",
+    "targetLufs": "LUFS objetivo del álbum",
+    "targetAuto": "Automático (mediana)",
+    "platform": "Plataforma de destino",
+    "platforms": {
+      "spotify": "Spotify (-14 LUFS, -1.0 dBTP)",
+      "apple_music": "Apple Music (-16 LUFS, -1.0 dBTP)",
+      "youtube": "YouTube (-13 LUFS, -1.0 dBTP)",
+      "tidal": "Tidal (-14 LUFS, -1.0 dBTP)",
+      "custom": "Personalizado"
+    },
+    "maxGain": "Ajuste máximo de ganancia (dB)",
+    "preserveDynamics": "Preservar la dinámica relativa",
+    "processingMode": "Modo de procesamiento",
+    "modes": {
+      "master": "Master (DSP completo)",
+      "transparent": "Transparente (solo ganancia, LUFS y TP)"
+    },
+    "sampleRate": "Frecuencia de muestreo de salida",
+    "sampleRates": {
+      "same_as_input": "Igual al original",
+      "44100": "44.1 kHz",
+      "48000": "48 kHz",
+      "96000": "96 kHz"
+    },
+    "bitDepth": "Profundidad de bits",
+    "bitDepths": {
+      "b16": "16 bits (con dither)",
+      "b24": "24 bits",
+      "b32": "32 bits flotante"
+    },
+    "strictMode": "Modo estricto (rechaza canciones con clipping o true peak alto)",
+    "analyze": "Analizar álbum",
+    "process": "Masterizar álbum",
+    "processing": "Masterizando el álbum…",
+    "processingHint": "Masterizando {count} canciones hacia el mismo objetivo. Esto puede tardar unos minutos.",
+    "doneTitle": "Álbum masterizado",
+    "doneSummary": "{count} canciones · objetivo {target} LUFS · LRA mediana {lra}",
+    "listenHint": "Escucha cada master aquí mismo con el botón de reproducir.",
+    "masterLufs": "{lufs} LUFS",
+    "masterWarning": "Esta canción tiene avisos del master",
+    "playTrack": "Reproducir el master de {name}",
+    "pauseTrack": "Pausar el master de {name}",
+    "downloadZip": "Descargar ZIP",
+    "preparingZip": "Preparando el ZIP…",
+    "errorTitle": "Algo salió mal",
+    "errors": {
+      "upload": "No se pudo subir esta canción. Quítala y prueba de nuevo.",
+      "analyze": "No se pudo analizar el álbum. Prueba de nuevo.",
+      "process": "No se pudo masterizar el álbum. Prueba de nuevo.",
+      "download": "No se pudo preparar el ZIP. Prueba de nuevo.",
+      "preview": "No se pudo reproducir"
+    }
   },
   "studio": {
     "panelError": "Esta sección tuvo un problema y no se pudo mostrar. El resto del estudio sigue funcionando.",

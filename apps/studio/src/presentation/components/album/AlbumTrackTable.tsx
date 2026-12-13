@@ -1,0 +1,200 @@
+"use client";
+
+import { AlertCircle, Loader2, Pause, Play, X } from "lucide-react";
+
+import type { AlbumTrackAnalysis } from "@/adapters/api/projects";
+import { useTranslation } from "@/i18n/useTranslation";
+
+import { formatDb, type AlbumPreviewState, type AlbumTrackState } from "./types";
+
+type AlbumStatus = "needsMix" | "readyForMaster" | "alreadyMastered";
+
+/** The verdict as one badge: mixing first wins, then an already mastered track. */
+export function albumStatusOf(analysis: AlbumTrackAnalysis): AlbumStatus {
+  if (analysis.needs_mix || analysis.recommended_path === "mix_then_master") return "needsMix";
+  if (analysis.is_already_mastered) return "alreadyMastered";
+  return "readyForMaster";
+}
+
+const STATUS_TONE: Record<AlbumStatus, string> = {
+  needsMix: "border-[var(--accent-warning)]/40 bg-[var(--accent-warning)]/10 text-[var(--accent-warning)]",
+  readyForMaster: "border-[var(--accent-success)]/40 bg-[var(--accent-success)]/10 text-[var(--accent-success)]",
+  alreadyMastered: "border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]",
+};
+
+interface AlbumTrackTableProps {
+  tracks: AlbumTrackState[];
+  /** Signed in: the genre and verdict columns (guests have no analysis). */
+  signedIn: boolean;
+  /** The album is being measured right now. */
+  analyzing: boolean;
+  /** Rows can't be removed while the album is busy. */
+  locked: boolean;
+  preview: AlbumPreviewState;
+  onTogglePlay: (track: AlbumTrackState) => void;
+  onRemove: (key: string) => void;
+}
+
+const num = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
+
+export default function AlbumTrackTable({
+  tracks,
+  signedIn,
+  analyzing,
+  locked,
+  preview,
+  onTogglePlay,
+  onRemove,
+}: AlbumTrackTableProps) {
+  const { t } = useTranslation();
+  const anyMaster = tracks.some((track) => track.master !== null);
+  const measureColumns = signedIn ? 6 : 4;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] text-xs">
+        <thead>
+          <tr className="border-b border-[var(--border-subtle)] text-left text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+            <th className="px-2 py-2">{t("album.columns.number")}</th>
+            <th className="px-2 py-2">{t("album.columns.track")}</th>
+            <th className="px-2 py-2 text-right">{t("album.columns.lufs")}</th>
+            <th className="px-2 py-2 text-right">{t("album.columns.truePeak")}</th>
+            <th className="px-2 py-2 text-right">{t("album.columns.lra")}</th>
+            <th className="px-2 py-2 text-right">{t("album.columns.target")}</th>
+            {signedIn && <th className="px-2 py-2">{t("album.columns.genre")}</th>}
+            {signedIn && <th className="px-2 py-2">{t("album.columns.status")}</th>}
+            {anyMaster && <th className="px-2 py-2">{t("album.columns.master")}</th>}
+            <th className="px-2 py-2">
+              <span className="sr-only">{t("album.columns.actions")}</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[var(--border-subtle)]">
+          {tracks.map((track, index) => {
+            const name = track.file.name;
+            const measure = track.measure;
+            const analysis = measure?.analysis ?? null;
+            const playing = preview.playingKey === track.key;
+            const loading = preview.loadingKey === track.key;
+            return (
+              <tr key={track.key} className="transition-colors hover:bg-[var(--surface-hover)]">
+                <td className="px-2 py-2 text-[var(--text-muted)]">{index + 1}</td>
+                <td className="max-w-[16rem] px-2 py-2">
+                  <p className="truncate font-medium text-[var(--text-primary)]" title={name}>
+                    {name}
+                  </p>
+                  {track.uploadStatus === "uploading" && (
+                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+                      <div
+                        className="h-full bg-[var(--accent-primary)] transition-all duration-200"
+                        style={{ width: `${track.uploadProgress}%` }}
+                      />
+                    </div>
+                  )}
+                </td>
+
+                {measure ? (
+                  <>
+                    <td className={`${num} text-[var(--text-primary)]`}>{formatDb(measure.input_lufs_db)}</td>
+                    <td className={`${num} text-[var(--text-secondary)]`}>{formatDb(measure.input_true_peak_dbtp)}</td>
+                    <td className={`${num} text-[var(--text-secondary)]`}>{formatDb(measure.input_lra_lu)}</td>
+                    <td className={`${num} font-medium text-[var(--accent-primary)]`}>
+                      {formatDb(measure.negotiated_target_lufs_db)}
+                    </td>
+                    {signedIn && (
+                      <td className="whitespace-nowrap px-2 py-2 text-[var(--text-secondary)]">
+                        {analysis?.genre ? t(`brik.genres.${analysis.genre}`, analysis.genre) : "—"}
+                      </td>
+                    )}
+                    {signedIn && (
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {analysis ? (
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_TONE[albumStatusOf(analysis)]}`}
+                          >
+                            {t(`album.status.${albumStatusOf(analysis)}`)}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--text-muted)]">{t("album.notMeasured")}</span>
+                        )}
+                      </td>
+                    )}
+                  </>
+                ) : (
+                  <td colSpan={measureColumns} className="px-2 py-2">
+                    {track.uploadStatus === "error" ? (
+                      <span className="flex items-center gap-1 text-[var(--accent-error)]">
+                        <AlertCircle size={12} aria-hidden="true" />
+                        {track.uploadError}
+                      </span>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">
+                        {track.uploadStatus === "uploading"
+                          ? t("album.uploading", { progress: Math.round(track.uploadProgress) })
+                          : track.uploadStatus === "pending"
+                            ? t("album.queued")
+                            : analyzing
+                              ? t("album.analyzing")
+                              : t("album.notMeasured")}
+                      </span>
+                    )}
+                  </td>
+                )}
+
+                {anyMaster && (
+                  <td className="whitespace-nowrap px-2 py-2">
+                    {track.master && (
+                      <span className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onTogglePlay(track)}
+                          aria-label={t(playing ? "album.pauseTrack" : "album.playTrack", { name })}
+                          className="flex size-7 items-center justify-center rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/20"
+                        >
+                          {loading ? (
+                            <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                          ) : playing ? (
+                            <Pause size={13} aria-hidden="true" />
+                          ) : (
+                            <Play size={13} aria-hidden="true" />
+                          )}
+                        </button>
+                        <span className="tabular-nums text-[var(--text-primary)]">
+                          {t("album.masterLufs", { lufs: formatDb(track.master.output_lufs_db) })}
+                        </span>
+                        {track.master.warnings.length > 0 && (
+                          <AlertCircle
+                            size={12}
+                            className="text-[var(--accent-warning)]"
+                            aria-label={t("album.masterWarning")}
+                          />
+                        )}
+                        {preview.failedKey === track.key && (
+                          <span role="alert" className="text-[10px] text-[var(--accent-error)]">
+                            {t("album.errors.preview")}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </td>
+                )}
+
+                <td className="px-2 py-2 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onRemove(track.key)}
+                    disabled={locked}
+                    aria-label={t("album.removeTrack", { name })}
+                    className="rounded p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-error)] disabled:opacity-40"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

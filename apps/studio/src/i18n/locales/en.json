@@ -1082,7 +1082,89 @@
     "projectName": "Album",
     "pageTitle": "Master an album",
     "pageSubtitle": "Analyze each song, mix the ones that need it and master the whole album.",
-    "backToUpload": "Upload a single song"
+    "backToUpload": "Upload a single song",
+    "dropTitle": "Drag the album's songs here or tap to choose them",
+    "tracksTitle": "Album songs",
+    "trackCount": "{count} songs",
+    "addMore": "Add songs",
+    "clearAll": "Clear all",
+    "removeTrack": "Remove {name}",
+    "columns": {
+      "number": "#",
+      "track": "Song",
+      "lufs": "LUFS",
+      "truePeak": "TP",
+      "lra": "LRA",
+      "target": "Target",
+      "genre": "Genre",
+      "status": "Status",
+      "master": "Master",
+      "actions": "Actions"
+    },
+    "queued": "Queued",
+    "uploading": "Uploading… {progress}%",
+    "analyzing": "Analyzing…",
+    "notMeasured": "Not measured",
+    "status": {
+      "needsMix": "Needs mixing",
+      "readyForMaster": "Ready to master",
+      "alreadyMastered": "Already mastered"
+    },
+    "genreTitle": "Album genre",
+    "genreHint": "It applies to every song and stays saved in your project.",
+    "settingsTitle": "Album settings",
+    "targetLufs": "Album target LUFS",
+    "targetAuto": "Automatic (median)",
+    "platform": "Target platform",
+    "platforms": {
+      "spotify": "Spotify (-14 LUFS, -1.0 dBTP)",
+      "apple_music": "Apple Music (-16 LUFS, -1.0 dBTP)",
+      "youtube": "YouTube (-13 LUFS, -1.0 dBTP)",
+      "tidal": "Tidal (-14 LUFS, -1.0 dBTP)",
+      "custom": "Custom"
+    },
+    "maxGain": "Maximum gain adjustment (dB)",
+    "preserveDynamics": "Preserve relative dynamics",
+    "processingMode": "Processing mode",
+    "modes": {
+      "master": "Master (full DSP)",
+      "transparent": "Transparent (gain, LUFS and TP only)"
+    },
+    "sampleRate": "Output sample rate",
+    "sampleRates": {
+      "same_as_input": "Same as the original",
+      "44100": "44.1 kHz",
+      "48000": "48 kHz",
+      "96000": "96 kHz"
+    },
+    "bitDepth": "Bit depth",
+    "bitDepths": {
+      "b16": "16-bit (dithered)",
+      "b24": "24-bit",
+      "b32": "32-bit float"
+    },
+    "strictMode": "Strict mode (rejects songs with clipping or a high true peak)",
+    "analyze": "Analyze album",
+    "process": "Master album",
+    "processing": "Mastering the album…",
+    "processingHint": "Mastering {count} songs toward the same target. This can take a few minutes.",
+    "doneTitle": "Album mastered",
+    "doneSummary": "{count} songs · target {target} LUFS · median LRA {lra}",
+    "listenHint": "Listen to each master right here with the play button.",
+    "masterLufs": "{lufs} LUFS",
+    "masterWarning": "This song has master warnings",
+    "playTrack": "Play the master of {name}",
+    "pauseTrack": "Pause the master of {name}",
+    "downloadZip": "Download ZIP",
+    "preparingZip": "Preparing the ZIP…",
+    "errorTitle": "Something went wrong",
+    "errors": {
+      "upload": "This song couldn't be uploaded. Remove it and try again.",
+      "analyze": "The album couldn't be analyzed. Try again.",
+      "process": "The album couldn't be mastered. Try again.",
+      "download": "The ZIP couldn't be prepared. Try again.",
+      "preview": "Couldn't play"
+    }
   },
   "studio": {
     "panelError": "This section ran into a problem and couldn't be shown. The rest of the studio still works.",

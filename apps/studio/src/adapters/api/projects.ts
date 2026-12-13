@@ -252,6 +252,50 @@ export interface ProjectAlbumResult<T extends ProjectAlbumTrack = ProjectAlbumTr
   tracks: T[];
 }
 
+/** How the verdict routes a track: mix first, or straight to the master. */
+export type AlbumRecommendedPath = "mix_then_master" | "master_only";
+
+/** One album track's own analysis and verdict, as negotiate answers it. */
+export interface AlbumTrackAnalysis {
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  /** The genre in charge: the user's pick or the detector's guess. */
+  genre: string | null;
+  genre_source: "detected" | "user";
+  /** The detector's own guess, kept even when the user picked another genre. */
+  auto_genre: string | null;
+  is_already_mastered: boolean;
+  needs_mix: boolean;
+  recommended_path: AlbumRecommendedPath;
+}
+
+/** One track of `negotiateProjectAlbum`: its loudness, its target and its analysis. */
+export interface ProjectAlbumNegotiationTrack extends ProjectAlbumTrack {
+  track_number: number;
+  input_lufs_db: number | null;
+  input_true_peak_dbtp: number | null;
+  input_lra_lu: number | null;
+  negotiated_target_lufs_db: number | null;
+  offset_db: number | null;
+  /** `null` when the track was not measured. */
+  analysis: AlbumTrackAnalysis | null;
+}
+
+/** One track of `processProjectAlbum`: what its master measures. */
+export interface ProjectAlbumProcessTrack extends ProjectAlbumTrack {
+  original_filename: string | null;
+  negotiated_target_lufs_db: number | null;
+  output_lufs_db: number | null;
+  output_lra_lu: number | null;
+  output_crest_db: number | null;
+  output_true_peak_dbtp: number | null;
+  lufs_deviation_db: number | null;
+  within_tolerance: boolean;
+  warnings: string[];
+  /** What was mastered: the track's mix when it has one, otherwise its original. */
+  source?: MasterSource;
+}
+
 export interface ProjectAlbumRequest {
   assetIds: string[];
   targetLufsDb?: number;
@@ -290,6 +334,15 @@ export async function downloadProjectAlbumTrack(
     projectUrl(projectId, `/album/download/${encodeURIComponent(assetId)}/${format}`),
   );
   return res.blob();
+}
+
+/**
+ * A signed, short-lived PLAYBACK URL of one mastered album track, by its
+ * asset id. Open to every owner: listening is not downloading (S2, S6).
+ */
+export async function getAlbumTrackMediaUrl(projectId: string, assetId: string): Promise<SignedMedia> {
+  const res = await apiRequest(projectUrl(projectId, `/album/media/${encodeURIComponent(assetId)}`));
+  return res.json();
 }
 
 /** Render the "Crudo" reference of preset `presetId`; play it via `getMediaUrl(kind=reference)`. */
