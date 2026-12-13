@@ -7,9 +7,11 @@
 --
 -- STATUS: READY, NOT APPLIED. Apply AFTER the code that moved the library's
 -- download and delete to the backend (GET /api/library/masters/download,
--- DELETE /api/library/tracks/{id}) is deployed to production. Before that
--- deploy, the library deletes tracks from the browser, which needs read access
--- to remove files: applying this first would break deleting for common users.
+-- DELETE /api/library/tracks/{id}) is deployed to production: both the studio
+-- (Vercel) and audiomind, with AUDIOMIND_SUPABASE_SERVICE_ROLE_KEY set there.
+-- Before that deploy, the library removes files from the browser, which needs
+-- read access: applied first, those removals would silently do nothing and
+-- leave the files orphaned (the rows are still deleted).
 --
 -- Why: the library's masters and legacy originals live in the `audio-masters`
 -- and `audio-originals` buckets. A common user's own JWT could sign a download
@@ -22,7 +24,8 @@
 -- the Supabase dashboard and are not in this repository. A restrictive policy
 -- is ANDed with every permissive one, so it narrows them without knowing or
 -- dropping them. `public.is_admin()` is the same check the backend's admin
--- gate calls (admin and superadmin).
+-- gate calls (`rpc("is_admin")`), so both agree on who is an admin. It is
+-- wrapped in a sub-select so it runs once per statement, not once per row.
 --
 -- Playback is unaffected: the studio plays project audio from R2 through the
 -- backend, never from these buckets with the user's token.
@@ -45,7 +48,7 @@ create policy audio_buckets_admin_read_only
   to anon, authenticated
   using (
     bucket_id not in ('audio-masters', 'audio-originals')
-    or public.is_admin()
+    or (select public.is_admin())
   );
 
 comment on policy audio_buckets_admin_read_only on storage.objects is
