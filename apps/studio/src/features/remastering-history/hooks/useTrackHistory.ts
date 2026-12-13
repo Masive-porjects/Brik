@@ -5,10 +5,10 @@ import { useAuth } from "@/features/auth";
 import {
   fetchUserTracks,
   deleteTrack,
-  getMasterSignedUrl,
   type Track,
   type TrackFilterStatus,
 } from "@/features/tracks";
+import { getLibraryMasterDownloadUrl } from "@/adapters/api/library";
 
 export interface UseTrackHistoryOptions {
   initialPageSize?: number;
@@ -119,28 +119,17 @@ export function useTrackHistory({
   const handleDownloadMaster = useCallback(
     async (storagePath: string, filename: string) => {
       try {
-        const signedUrl = await getMasterSignedUrl(storagePath);
-        // Explicitly open the master in a new tab so current studio view is never replaced
-        if (typeof window !== "undefined") {
-          window.open(signedUrl, "_blank", "noopener,noreferrer");
-        }
-
-        // Also trigger background blob download so the file is saved locally to disk
-        try {
-          const res = await fetch(signedUrl);
-          if (res.ok) {
-            const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = blobUrl;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(blobUrl);
-          }
-        } catch (fetchErr) {
-          console.warn("Direct blob download failed, opened in new tab fallback:", fetchErr);
+        // The backend signs it after its admin gate (S2); the URL saves the
+        // file as an attachment, so the studio view is never replaced.
+        const { url } = await getLibraryMasterDownloadUrl(storagePath, filename);
+        if (typeof document !== "undefined") {
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          a.rel = "noopener";
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
         }
       } catch (err) {
         console.error("Error downloading master:", err);

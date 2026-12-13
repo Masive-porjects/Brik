@@ -225,50 +225,6 @@ export async function renameTrackDraft(
     throw new Error(`Error renaming draft: ${error.message}`);
   }
 }
-
-/**
- * Generates a signed URL to stream or download a consolidated master.
- * Handles paths residing in either audio-masters or fallback audio-originals.
- */
-export async function getMasterSignedUrl(
-  storagePath: string,
-  expiresInSeconds = 3600
-): Promise<string> {
-  const supabase = createClient();
-
-  // If path was saved in fallback audio-originals
-  if (storagePath.startsWith("audio-originals:")) {
-    const cleanPath = storagePath.replace(/^audio-originals:/, "");
-    const { data, error } = await supabase.storage
-      .from("audio-originals")
-      .createSignedUrl(cleanPath, expiresInSeconds);
-
-    if (error || !data?.signedUrl) {
-      throw new Error(`Error generating signed master URL: ${error?.message || "Unknown"}`);
-    }
-    return data.signedUrl;
-  }
-
-  // Primary: audio-masters
-  const { data, error } = await supabase.storage
-    .from("audio-masters")
-    .createSignedUrl(storagePath, expiresInSeconds);
-
-  if (error || !data?.signedUrl) {
-    // Also try audio-originals as a safety fallback
-    const fallback = await supabase.storage
-      .from("audio-originals")
-      .createSignedUrl(storagePath, expiresInSeconds);
-
-    if (fallback.data?.signedUrl) {
-      return fallback.data.signedUrl;
-    }
-    throw new Error(`Error generating signed master URL: ${error?.message || "Unknown"}`);
-  }
-
-  return data.signedUrl;
-}
-
 /**
  * Fetches the user's most recent track for resume prompt.
  */

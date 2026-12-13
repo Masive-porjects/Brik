@@ -13,6 +13,7 @@ from audiomind.api.agent import router as agent_router
 from audiomind.api.batch import router as batch_router
 from audiomind.api.brik_ai import router as brik_ai_router
 from audiomind.api.jobs import router as jobs_router
+from audiomind.api.library import router as library_router
 from audiomind.api.license import router as license_router
 from audiomind.api.mastering import router as mastering_router
 from audiomind.api.mix import router as mix_router
@@ -107,6 +108,7 @@ app.include_router(agent_router, prefix="/api")
 app.include_router(brik_ai_router, prefix="/api")
 app.include_router(ab_review_router, prefix="/api")
 app.include_router(admin_usage_router, prefix="/api")
+app.include_router(library_router, prefix="/api")
 
 
 @app.get("/health")

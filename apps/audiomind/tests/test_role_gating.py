@@ -67,6 +67,7 @@ GATED_ROUTES = {
     "GET /api/projects/{project_id}/album/download/{asset_id}/{fmt}",
     "GET /api/projects/{project_id}/media/download",
     "GET /api/projects/{project_id}/assets/{asset_id}/download",
+    "GET /api/library/masters/download",
 }
 
 #: One concrete request per gated route: ``(key, method, path, json body)``.
@@ -104,6 +105,8 @@ REQUESTS: list[tuple[str, str, str, Any]] = [
      f"/api/projects/{PID}/media/download?kind=original", None),
     ("GET /api/projects/{project_id}/assets/{asset_id}/download", "GET",
      f"/api/projects/{PID}/assets/{ASSET}/download", None),
+    ("GET /api/library/masters/download", "GET",
+     "/api/library/masters/download?path=u/t/m.wav&filename=m.wav", None),
 ]
 
 #: Routes that must stay open to every owner (playback, mastering, mix).
