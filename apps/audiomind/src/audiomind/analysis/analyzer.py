@@ -10,6 +10,7 @@ import numpy as np
 
 from audiomind.models.audio import AnalysisResult
 from audiomind.processing.loudness import measure_lufs
+from audiomind.processing.loudness import true_peak_db as measure_true_peak_db
 
 # ── Frequency bands for spectral analysis and EQ ──────────────────────
 # These eight bands cover the full audible spectrum with musical relevance.
@@ -244,9 +245,12 @@ def analyze_audio(
     rms = librosa.feature.rms(y=y_mono, frame_length=2048, hop_length=512)[0]
     rms_db = librosa.amplitude_to_db(rms, ref=np.max)
 
-    # True peak
+    # Sample peak of the mono sum: what the DSP decisions read (see the
+    # AnalysisResult.true_peak_db note), kept as it was.
     true_peak = float(np.max(np.abs(y_mono)))
     true_peak_db = 20 * np.log10(max(true_peak, 1e-10))
+    # What a user reads: the oversampled true peak over every channel.
+    real_true_peak = float(measure_true_peak_db(y, sr))
 
     # Dynamic range
     peak_rms = float(np.mean(rms_db[: len(rms_db) // 10]))  # loudest 10%
@@ -294,6 +298,7 @@ def analyze_audio(
     return AnalysisResult(
         integrated_lufs=round(integrated_lufs, 1),
         true_peak_db=round(true_peak_db, 1),
+        true_peak_dbtp=round(real_true_peak, 1) if np.isfinite(real_true_peak) else None,
         dynamic_range_db=round(dynamic_range, 1),
         spectral_centroid=round(spectral_centroid, 1),
         tempo_bpm=round(tempo_val, 1),

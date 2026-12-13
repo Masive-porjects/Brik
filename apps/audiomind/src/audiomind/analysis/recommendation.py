@@ -499,12 +499,13 @@ def _warnings(
                 ),
             )
         )
-    if analysis.true_peak_db >= PEAK_WARNING_DB:
+    peak = shown_true_peak(analysis)
+    if peak >= PEAK_WARNING_DB:
         warnings.append(
             RecommendationWarning(
                 code="peaks_over_zero",
                 message=(
-                    f"Hay picos en {fmt(analysis.true_peak_db)} dBTP: la mezcla toca "
+                    f"Hay picos en {fmt(peak)} dBTP: la mezcla toca "
                     "0 dB y puede tener recorte digital. El limitador del master deja "
                     f"los picos en {fmt(ceiling)} dBTP."
                 ),
@@ -666,6 +667,15 @@ def _as_marked(
     )
 
 
+def shown_true_peak(analysis: AnalysisResult) -> float:
+    """The peak a user reads: the real true peak, else (analyses stored before
+    it existed) the stored sample peak. The rules that DECIDE keep reading
+    ``analysis.true_peak_db`` (see its note in ``models.audio``)."""
+    if analysis.true_peak_dbtp is not None:
+        return float(analysis.true_peak_dbtp)
+    return float(analysis.true_peak_db)
+
+
 def build_recommendation(
     analysis: AnalysisResult,
     verdict: AudioVerdict,
@@ -774,7 +784,7 @@ def build_recommendation(
             detected_genre=detected,
             tempo_bpm=round(float(analysis.tempo_bpm), 1),
             integrated_lufs=round(float(analysis.integrated_lufs), 1),
-            true_peak_db=round(float(analysis.true_peak_db), 1),
+            true_peak_db=round(shown_true_peak(analysis), 1),
             crest_factor_db=round(float(analysis.crest_factor_db), 1),
             dynamic_range_db=round(float(analysis.dynamic_range_db), 1),
             already_mastered=bool(analysis.is_already_mastered),

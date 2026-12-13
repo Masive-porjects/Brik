@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import type { AnalysisResult, MasterResultMetrics, ValidationReport } from "@/lib/api";
+import { shownTruePeak, type AnalysisResult, type MasterResultMetrics, type ValidationReport } from "@/lib/api";
 import { DEFAULT_PRESET_COLOR, PRESET_INFO, type PresetInfo } from "@/core/presets";
 import { useTranslation } from "@/i18n";
 import { usePlaybackSourceStore } from "@/features/audio/store/playbackSourceStore";
@@ -392,7 +392,8 @@ export default function AnalysisPanel({
   const metersFromMaster =
     playing === "mastered" && masterResult?.integrated_lufs !== null && masterResult?.integrated_lufs !== undefined;
   const meterLufs = metersFromMaster ? masterResult!.integrated_lufs! : analysis.integrated_lufs;
-  const meterPeak = metersFromMaster ? (masterResult!.true_peak_db ?? analysis.true_peak_db) : analysis.true_peak_db;
+  const originalPeak = shownTruePeak(analysis) ?? analysis.true_peak_db;
+  const meterPeak = metersFromMaster ? (masterResult!.true_peak_db ?? originalPeak) : originalPeak;
   const meterCrest = metersFromMaster
     ? (masterResult!.crest_factor_db ?? analysis.crest_factor_db)
     : analysis.crest_factor_db;

@@ -135,7 +135,12 @@ export interface SessionData {
 
 export interface AnalysisResult {
   integrated_lufs: number;
+  /** Sample peak of the mono sum: reads lower than the real true peak. The
+   *  backend's DSP decisions read it; to show a peak use {@link shownTruePeak}. */
   true_peak_db: number;
+  /** Real true peak (dBTP: oversampled, every channel); null for silence and
+   *  absent on analyses stored before it existed. */
+  true_peak_dbtp?: number | null;
   dynamic_range_db: number;
   spectral_centroid: number;
   tempo_bpm: number;
@@ -147,6 +152,14 @@ export interface AnalysisResult {
   crest_factor_db?: number;
   is_already_mastered?: boolean;
   mastering_confidence?: number;
+}
+
+/** The peak a user reads: the real true peak, else the stored one (older analyses). */
+export function shownTruePeak(
+  analysis: Pick<AnalysisResult, "true_peak_db" | "true_peak_dbtp"> | null | undefined,
+): number | undefined {
+  if (!analysis) return undefined;
+  return analysis.true_peak_dbtp ?? analysis.true_peak_db;
 }
 
 /** Module-based mastering controls (replaces old fixed presets). */

@@ -47,6 +47,10 @@ MasterSource = Literal["original", "mix"]
 
 class AnalysisResult(BaseModel):
     integrated_lufs: float
+    #: Sample peak of the MONO sum (no oversampling): it reads LOWER than the
+    #: real true peak. The DSP decisions (already-mastered detection, smart
+    #: gate, genre targets) still read it until the bench validates the move.
+    #: What a user reads uses :attr:`true_peak_dbtp`.
     true_peak_db: float
     dynamic_range_db: float
     spectral_centroid: float
@@ -71,6 +75,13 @@ class AnalysisResult(BaseModel):
         description="Measured band energy (dB, full-scale referenced).",
     )
     loudness_standard: str = LOUDNESS_STANDARD
+    true_peak_dbtp: float | None = Field(
+        None,
+        description=(
+            "Real true peak (dBTP): 4x oversampled, over every channel. None for "
+            "silence and for analyses stored before it existed."
+        ),
+    )
 
 
 class MasteringParameters(BaseModel):

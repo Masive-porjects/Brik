@@ -28,13 +28,16 @@ import numpy as np
 
 from audiomind.analysis.analyzer import TARGET_BANDS_HZ, band_energies_dbfs
 from audiomind.models.audio import AnalysisResult, ChangeReport
-from audiomind.processing.loudness import LOUDNESS_STANDARD, measure_lufs
+from audiomind.processing.loudness import LOUDNESS_STANDARD, measure_lufs, true_peak_db
 
 logger = logging.getLogger(__name__)
 
 
-def _measure_file(path: Path) -> tuple[list[float], float, float]:
+def _measure_file(path: Path) -> tuple[list[float], float, float | None]:
     """Bands (dBFS, aligned to TARGET_BANDS_HZ), LUFS and true peak — one decode.
+
+    The true peak is the real one (oversampled, every channel); ``None`` for
+    silence.
 
     Mirrors ``analyzer.analyze_audio``: full multi-channel signal for the
     LUFS meter, mono mix for the band masks.
@@ -45,9 +48,8 @@ def _measure_file(path: Path) -> tuple[list[float], float, float]:
     y_mono = librosa.to_mono(y)
     bands = band_energies_dbfs(y_mono, int(sr), TARGET_BANDS_HZ)
     lufs = measure_lufs(y, sr)
-    peak = float(np.max(np.abs(y)))
-    true_peak_db = 20.0 * np.log10(max(peak, 1e-10))
-    return bands, float(lufs), float(true_peak_db)
+    peak = float(true_peak_db(y, sr))
+    return bands, float(lufs), peak if np.isfinite(peak) else None
 
 
 def _rounded(value: float | None, digits: int = 2) -> float | None:
@@ -78,7 +80,10 @@ def build_change_report(
 
         before_bands: list[float] = []
         before_lufs = _rounded(before.integrated_lufs) if before else None
-        before_tp = _rounded(before.true_peak_db) if before else None
+        # Only a true peak is compared with the output's: a stored analysis
+        # from before ``true_peak_dbtp`` is re-measured from the input, or
+        # has no before peak (no delta rather than a wrong one).
+        before_tp = _rounded(before.true_peak_dbtp) if before else None
         from_storage = bool(
             before
             and before.bands_hz == TARGET_BANDS_HZ
@@ -86,8 +91,11 @@ def build_change_report(
         )
         if from_storage and before is not None:
             before_bands = list(before.band_energies_db)
+            if before_tp is None and input_path is not None and Path(input_path).exists():
+                before_tp = _rounded(_measure_file(Path(input_path))[2])
         elif input_path is not None and Path(input_path).exists():
-            before_bands, before_lufs, before_tp = _measure_file(Path(input_path))
+            before_bands, before_lufs, measured_tp = _measure_file(Path(input_path))
+            before_tp = _rounded(measured_tp)
         else:
             return ChangeReport(
                 status="no_before",
@@ -119,7 +127,7 @@ def build_change_report(
         )
         tp_delta = (
             round(float(after_tp) - float(before_tp), 2)
-            if before_tp is not None
+            if before_tp is not None and after_tp is not None
             else None
         )
 

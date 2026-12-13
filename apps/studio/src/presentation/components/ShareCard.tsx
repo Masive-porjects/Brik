@@ -1,6 +1,6 @@
 "use client";
 
-import type { AnalysisResult, MasterResultMetrics } from "@/lib/api";
+import { shownTruePeak, type AnalysisResult, type MasterResultMetrics } from "@/lib/api";
 import { DEFAULT_PRESET_COLOR, PRESET_INFO } from "@/core/presets";
 
 /* ── Share card ────────────────────────────────────────
@@ -198,7 +198,7 @@ export default function ShareCard({
     const stats: { label: string; value: string }[] = [];
     const lufs = formatDb(masterResult?.integrated_lufs ?? analysis?.integrated_lufs);
     if (lufs) stats.push({ label: "LUFS integrado", value: lufs });
-    const peak = formatDb(masterResult?.true_peak_db ?? analysis?.true_peak_db);
+    const peak = formatDb(masterResult?.true_peak_db ?? shownTruePeak(analysis));
     if (peak) stats.push({ label: "True Peak", value: peak });
     const bpm = analysis?.tempo_bpm;
     if (bpm !== null && bpm !== undefined) {
