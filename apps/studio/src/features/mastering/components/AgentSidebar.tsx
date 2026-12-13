@@ -24,12 +24,12 @@ const STATUS_TONE: Record<
     border: "var(--border-subtle)",
   },
   analyzing: {
-    color: "#fbbf24",
+    color: "var(--accent-warning)",
     background: "rgba(251, 191, 36, 0.12)",
     border: "rgba(251, 191, 36, 0.28)",
   },
   verdict: {
-    color: "#fbbf24",
+    color: "var(--accent-warning)",
     background: "rgba(251, 191, 36, 0.12)",
     border: "rgba(251, 191, 36, 0.28)",
   },

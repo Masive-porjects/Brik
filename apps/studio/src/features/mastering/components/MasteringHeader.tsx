@@ -126,7 +126,7 @@ export default function MasteringHeader({
                 <button
                   type="button"
                   onClick={handleSaveDraftName}
-                  className="p-0.5 text-emerald-400 hover:text-white"
+                  className="p-0.5 text-emerald-400 hover:text-[var(--text-primary)]"
                 >
                   <Check size={11} />
                 </button>
@@ -222,7 +222,7 @@ export default function MasteringHeader({
             disabled={processing || loading}
             title={t("mastering.defineFinalMix", "Definir Mezcla Final")}
             aria-label={t("mastering.defineFinalMix", "Definir Mezcla Final")}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-white transition-all shadow-sm shadow-emerald-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-[var(--text-primary)] transition-all shadow-sm shadow-emerald-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Disc3 size={14} className="text-emerald-400" />
             <span className="hidden sm:inline">{t("mastering.defineFinalMix", "Definir Mezcla Final")}</span>
@@ -235,7 +235,7 @@ export default function MasteringHeader({
             onClick={onOpenLibrary}
             title={t("nav.myTracks", "Mis Canciones")}
             aria-label={t("nav.myTracks", "Mis Canciones")}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-[var(--text-primary)] transition-all shadow-xs cursor-pointer"
+            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-primary)] text-[var(--text-primary)] transition-all shadow-xs cursor-pointer"
           >
             <Music2 size={14} className="text-[var(--accent-primary)]" />
             <span className="hidden sm:inline">{t("nav.myTracks", "Mis Canciones")}</span>

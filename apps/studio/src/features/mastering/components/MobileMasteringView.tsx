@@ -272,7 +272,7 @@ export default function MobileMasteringView({
                   style={{
                     background: "rgba(255,159,10,0.08)",
                     border: "1px solid rgba(255,159,10,0.2)",
-                    color: "#fbbf24",
+                    color: "var(--accent-warning)",
                   }}
                 >
                   ⚠️ {t("report.alreadyMasteredNotice", "Audio ya masterizado — riesgo de sobremasterización")}
@@ -287,7 +287,7 @@ export default function MobileMasteringView({
       {currentTab !== null && currentTab !== "modules" && (
         <button
           onClick={() => setCurrentTab("modules")}
-          className="fixed bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-40
+          className="fixed bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-2rem)]
             px-4 py-2 rounded-full text-xs font-medium
             bg-[var(--bg-glass-elevated)] border border-[var(--border-strong)]
             text-[var(--text-secondary)] hover:text-[var(--text-primary)]

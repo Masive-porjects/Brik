@@ -513,7 +513,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         </motion.div>
       ) : (
         <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-glass-elevated)] backdrop-blur-2xl">
-          <header className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3 py-2">
+          <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[var(--border-subtle)] px-3 py-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
               <Disc3 size={16} className="text-[var(--accent-primary)]" aria-hidden="true" />
               {t("album.tracksTitle")}
@@ -526,7 +526,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
                 type="button"
                 onClick={triggerFileInput}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--accent-primary)] disabled:opacity-40"
+                className="flex min-h-8 pointer-coarse:min-h-10 items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--accent-primary)] disabled:opacity-40"
               >
                 <Plus size={14} aria-hidden="true" /> {t("album.addMore")}
               </button>
@@ -534,7 +534,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
                 type="button"
                 onClick={clearAll}
                 disabled={busy}
-                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="flex min-h-8 pointer-coarse:min-h-10 items-center gap-1 rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 <X size={14} aria-hidden="true" /> {t("album.clearAll")}
               </button>

@@ -489,7 +489,7 @@ export default function LibraryView({
                             onClick={() => handleDownload(track)}
                             disabled={downloadingId === track.id}
                             title={t("library.downloadMaster", "Descargar Master")}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-xs font-semibold text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
+                            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-hover)] hover:bg-[var(--surface-active)] text-xs font-semibold text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
                           >
                             <Download size={13} className="text-emerald-400" />
                             <span className="hidden sm:inline">
@@ -510,7 +510,7 @@ export default function LibraryView({
                               "library.alreadyInSession",
                               "Ya estás en esta sesión. Haz clic para volver al estudio."
                             )}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 hover:text-white transition-all cursor-pointer shadow-sm shadow-emerald-500/15"
+                            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 hover:text-[var(--text-primary)] transition-all cursor-pointer shadow-sm shadow-emerald-500/15"
                           >
                             <Sparkles size={13} className="text-emerald-400" />
                             <span>{t("library.inStudio", "En Estudio")}</span>
@@ -520,7 +520,7 @@ export default function LibraryView({
                             type="button"
                             onClick={() => onSelectTrack(track)}
                             title={t("library.resumeMastering", "Continuar masterizando")}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-xs font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
+                            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-primary)]/15 hover:bg-[var(--accent-primary)]/25 border border-[var(--accent-primary)]/30 text-xs font-semibold text-[var(--accent-primary)] hover:text-[var(--text-primary)] transition-all cursor-pointer"
                           >
                             <Sliders size={13} />
                             <span>

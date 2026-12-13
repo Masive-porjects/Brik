@@ -59,7 +59,7 @@ export default function ModuleSheet({
               role="dialog"
               aria-modal="true"
               aria-label={title}
-              className="pointer-events-auto relative w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden rounded-2xl
+              className="pointer-events-auto relative w-full max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden rounded-2xl
                 border shadow-[var(--shadow-heavy)]
                 backdrop-blur-2xl backdrop-saturate-150"
               style={{

@@ -42,11 +42,15 @@ const getServerTheme = (): Theme => "dark";
 /* Single place that mirrors the chosen theme onto <html>. `data-theme` drives
    the token blocks in globals.css, `dark` keeps the Tailwind dark variant in
    sync, and `colorScheme` themes native UI (scrollbars, inputs). */
+/* The phone browser bar follows the page background (--bg-base of each theme). */
+const THEME_BAR_COLOR: Record<Theme, string> = { dark: "#0b0b0c", light: "#f4f4f2" };
+
 function applyThemeToDocument(theme: Theme) {
   const root = document.documentElement;
   root.dataset.theme = theme;
   root.classList.toggle("dark", theme === "dark");
   root.style.colorScheme = theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_BAR_COLOR[theme]);
 }
 
 /* ── useThemeMode ────────────────────────────────────────

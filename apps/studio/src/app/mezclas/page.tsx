@@ -610,7 +610,7 @@ function MezclasContent() {
                               <button
                                 type="button"
                                 onClick={() => workflow.setError(null)}
-                                className="p-1 rounded-full hover:bg-white/10 text-white/70 hover:text-white transition-colors cursor-pointer"
+                                className="p-1 rounded-full hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                                 aria-label={t("common.close", "Cerrar")}
                               >
                                 <X size={15} />

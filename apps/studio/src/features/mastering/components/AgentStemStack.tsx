@@ -238,7 +238,7 @@ function StemLane({
             ? t("productor.stemPause", { stem: label })
             : t("productor.stemPlay", { stem: label })
         }
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-30"
+        className="flex h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-30"
         style={{ background: `${stem.color}1f`, color: stem.color }}
       >
         {isActive ? <Pause size={12} /> : <Play size={12} />}
@@ -252,7 +252,7 @@ function StemLane({
         disabled={downloading === stem.name}
         whileTap={{ scale: 0.9 }}
         aria-label={t("productor.downloadStem", { stem: label })}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-30"
+        className="flex h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 shrink-0 items-center justify-center rounded-full transition-opacity disabled:opacity-30"
         style={{ background: "rgba(0, 0, 0, 0.2)", color: "var(--text-primary)" }}
       >
         {downloading === stem.name ? (

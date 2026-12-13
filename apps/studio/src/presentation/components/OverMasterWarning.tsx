@@ -58,7 +58,7 @@ export default function OverMasterWarning({
               role="alertdialog"
               aria-modal="true"
               aria-label={t("overMaster.ariaLabel")}
-              className="pointer-events-auto relative w-full max-w-md flex flex-col overflow-hidden rounded-2xl
+              className="pointer-events-auto relative w-full max-w-md max-h-[calc(100dvh-2rem)] flex flex-col overflow-y-auto rounded-2xl
                 border shadow-[var(--shadow-heavy)]
                 backdrop-blur-2xl backdrop-saturate-150"
               style={{

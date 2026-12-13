@@ -82,7 +82,8 @@ export default function AlbumTrackTable({
             {signedIn && <th className="px-2 py-2">{t("album.columns.genre")}</th>}
             {signedIn && <th className="px-2 py-2">{t("album.columns.status")}</th>}
             {anyMaster && <th className="px-2 py-2">{t("album.columns.master")}</th>}
-            <th className="px-2 py-2">
+            {/* Phones: the actions stay in view while the table scrolls sideways. */}
+            <th className="sticky right-0 bg-[var(--bg-elevated)] px-2 py-2 sm:static sm:bg-transparent">
               <span className="sr-only">{t("album.columns.actions")}</span>
             </th>
           </tr>
@@ -97,8 +98,9 @@ export default function AlbumTrackTable({
             return (
               <tr key={track.key} className="transition-colors hover:bg-[var(--surface-hover)]">
                 <td className="px-2 py-2 text-[var(--text-muted)]">{index + 1}</td>
-                <td className="max-w-[16rem] px-2 py-2">
-                  <p className="truncate font-medium text-[var(--text-primary)]" title={name}>
+                <td className="px-2 py-2">
+                  {/* The width cap lives on the text: a table cell ignores max-width. */}
+                  <p className="max-w-[16rem] truncate font-medium text-[var(--text-primary)]" title={name}>
                     {name}
                   </p>
                   {track.uploadStatus === "uploading" && (
@@ -176,7 +178,7 @@ export default function AlbumTrackTable({
                           type="button"
                           onClick={() => onTogglePlay(track)}
                           aria-label={t(playing ? "album.pauseTrack" : "album.playTrack", { name })}
-                          className="flex size-7 items-center justify-center rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/20"
+                          className="flex size-7 pointer-coarse:size-10 items-center justify-center rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 text-[var(--accent-primary)] transition-colors hover:bg-[var(--accent-primary)]/20"
                         >
                           {loading ? (
                             <Loader2 size={13} className="animate-spin" aria-hidden="true" />
@@ -206,14 +208,14 @@ export default function AlbumTrackTable({
                   </td>
                 )}
 
-                <td className="whitespace-nowrap px-2 py-2 text-right">
+                <td className="sticky right-0 whitespace-nowrap bg-[var(--bg-elevated)] px-2 py-2 text-right sm:static sm:bg-transparent">
                   {hasReport(track) && (
                     <button
                       type="button"
                       onClick={() => onOpenReport(track.key)}
                       aria-label={t("album.report.open", { name })}
                       title={t("album.report.open", { name })}
-                      className="rounded p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-primary)]"
+                      className="inline-grid size-8 place-items-center rounded pointer-coarse:size-10 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-primary)]"
                     >
                       <FileText size={14} aria-hidden="true" />
                     </button>
@@ -223,7 +225,7 @@ export default function AlbumTrackTable({
                     onClick={() => onRemove(track.key)}
                     disabled={locked}
                     aria-label={t("album.removeTrack", { name })}
-                    className="rounded p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-error)] disabled:opacity-40"
+                    className="inline-grid size-8 place-items-center rounded pointer-coarse:size-10 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-error)] disabled:opacity-40"
                   >
                     <X size={14} aria-hidden="true" />
                   </button>

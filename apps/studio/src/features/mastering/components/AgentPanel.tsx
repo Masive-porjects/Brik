@@ -736,7 +736,7 @@ function VerdictCard({
               className="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em]"
               style={{
                 background: verdict.needs_mix ? "rgba(251, 191, 36, 0.15)" : "rgba(48, 209, 88, 0.15)",
-                color: verdict.needs_mix ? "#fbbf24" : OK_COLOR,
+                color: verdict.needs_mix ? "var(--accent-warning)" : OK_COLOR,
                 border: verdict.needs_mix ? "1px solid rgba(251, 191, 36, 0.3)" : "1px solid rgba(48, 209, 88, 0.3)",
               }}
             >
@@ -850,7 +850,7 @@ function DeficiencyChip({ def }: { def: Deficiency }) {
       className="rounded-full px-2.5 py-1 text-[11px] font-medium"
       style={{
         background: isLacks ? "rgba(251, 191, 36, 0.12)" : "rgba(244, 63, 94, 0.12)",
-        color: isLacks ? "#fbbf24" : "#f43f5e",
+        color: isLacks ? "var(--accent-warning)" : "#f43f5e",
         border: isLacks ? "1px solid rgba(251, 191, 36, 0.3)" : "1px solid rgba(244, 63, 94, 0.3)",
       }}
     >
