@@ -114,6 +114,8 @@ def _project_row(db: _SoftDeleteDb, project_id: str) -> dict[str, Any]:
     return next(row for row in db.tables["projects"] if row["id"] == project_id)
 
 
+# The asset download is admin-only (role gating S3): soft delete is checked past it.
+@pytest.mark.usefixtures("as_admin")
 def test_deleted_project_hidden_from_list_get_assets_session_media(
     db: _SoftDeleteDb, storage_deletes: list[str]
 ) -> None:

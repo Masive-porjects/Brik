@@ -119,6 +119,8 @@ class TestPresignMintsOwnerScopedKeys:
         assert asset["put_url"].startswith(f"https://r2.example/{scope}/projects/")
 
 
+# The asset download is admin-only (role gating S3): the scope check runs past it.
+@pytest.mark.usefixtures("as_admin")
 class TestDownloadSignsOnlyOwnerScopedKeys:
     def test_the_owners_minted_key_is_signed(
         self, db: _FakeClient, signed: list[str]
