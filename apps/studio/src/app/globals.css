@@ -524,7 +524,7 @@ body {
 }
 
 /* ── Global Interactive Cursors ────────────────────── */
-button:not(:disabled),
+button:not(:disabled):not([aria-disabled="true"]),
 [role="button"]:not([aria-disabled="true"]),
 input[type="button"]:not(:disabled),
 input[type="submit"]:not(:disabled),
@@ -538,11 +538,21 @@ a[href],
 }
 
 button:disabled,
+button[aria-disabled="true"],
 [role="button"][aria-disabled="true"],
 input:disabled,
 select:disabled,
 .cursor-not-allowed {
   cursor: not-allowed !important;
+}
+
+/* A control kept enabled only to explain why it is locked (PremiumLock)
+   must not look clickable: no hover lift, zoom or glow. */
+[aria-disabled="true"]:hover,
+[aria-disabled="true"]:active {
+  filter: none !important;
+  scale: none !important;
+  transform: none !important;
 }
 
 /* ── Focus visibility ───────────────────────────────────

@@ -16,20 +16,24 @@ import { useTranslation } from "@/i18n";
 interface FloatingDeliveryPanelProps {
   params: MasteringParameters;
   onChange: (updater: (prev: MasteringParameters) => MasteringParameters) => void;
+  /** A side panel or the Brik card holds the right edge: move left of it (from md). */
+  avoidRight?: boolean;
 }
 
 export default function FloatingDeliveryPanel({
   params,
   onChange,
+  avoidRight = false,
 }: FloatingDeliveryPanelProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const right = avoidRight ? "right-4 md:right-[22rem] 2xl:right-[26rem]" : "right-4";
 
   return (
     <>
       {/* FAB — alterna el sheet de entrega */}
       {/* Above the module dock: two rows on phones, one from md (Bloque 4B U4). */}
-      <div className="fixed right-4 bottom-48 md:bottom-28 z-50 flex flex-col items-center gap-1">
+      <div className={`fixed ${right} bottom-48 md:bottom-28 z-50 flex flex-col items-center gap-1`}>
         <IconButton
           label={t("delivery.delivery", "Entrega")}
           icon={SlidersVertical}
@@ -48,10 +52,10 @@ export default function FloatingDeliveryPanel({
         <div
           role="dialog"
           aria-label={t("delivery.configTitle", "Configuración de entrega")}
-          className="fixed right-4 bottom-52 md:bottom-32 z-50 overflow-y-auto rounded-2xl p-4"
+          className={`fixed ${right} bottom-52 md:bottom-32 z-50 overflow-y-auto rounded-2xl p-4`}
           style={{
             width: "min(320px, calc(100vw - 2rem))",
-            maxHeight: "calc(100vh - 16rem)",
+            maxHeight: "calc(100dvh - 16rem)",
             background: "var(--bg-glass)",
             border: "1px solid var(--border-subtle)",
             backdropFilter: "blur(12px)",

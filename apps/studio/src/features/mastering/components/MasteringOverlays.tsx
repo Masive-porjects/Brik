@@ -26,6 +26,8 @@ interface MasteringOverlaysProps {
   uploadProgress: number;
   processing: boolean;
   processingProgress: number;
+  /** The delivery button moves left of a side panel or the Brik card. */
+  deliveryAvoidRight?: boolean;
 }
 
 export default function MasteringOverlays({
@@ -42,6 +44,7 @@ export default function MasteringOverlays({
   uploadProgress,
   processing,
   processingProgress,
+  deliveryAvoidRight = false,
 }: MasteringOverlaysProps) {
   return (
     <>
@@ -70,7 +73,7 @@ export default function MasteringOverlays({
 
       {/* Overlays flotantes: entrega y reporte en modo mastering */}
       {currentView === "mastering" && (
-        <FloatingDeliveryPanel params={params} onChange={setParams} />
+        <FloatingDeliveryPanel params={params} onChange={setParams} avoidRight={deliveryAvoidRight} />
       )}
 
       {/* Capa ambiental */}

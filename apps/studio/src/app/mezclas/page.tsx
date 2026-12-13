@@ -353,6 +353,7 @@ function MezclasContent() {
           uploadProgress={workflow.uploadProgress}
           processing={workflow.processing}
           processingProgress={workflow.progress}
+          deliveryAvoidRight={rightPanelOpen || Boolean(brikOn && brikOpen && brikProjectId)}
         />
 
         {/* Header Bar */}
@@ -834,9 +835,10 @@ function MezclasContent() {
               exit={{ opacity: 0, y: 6 }}
               // Beta feedback 2026-12-08: at the top it sat under the sticky
               // header. Bottom-left: the bottom-right corner holds the chat
-              // ghost and the delivery panel; bottom-20 clears the global
-              // player bar (h-14).
-              className="fixed left-4 bottom-20 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
+              // ghost and the delivery panel. Phones: in the row above the
+              // two-row dock (bottom-48); from md: above the one-row dock and
+              // the global player bar (bottom-28).
+              className="fixed left-4 bottom-48 md:bottom-28 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
             >
               {t("brik.open")}
             </motion.button>

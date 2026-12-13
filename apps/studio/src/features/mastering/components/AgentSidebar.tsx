@@ -109,7 +109,7 @@ export default function AgentSidebar({
         aria-expanded={open}
         aria-label={toggleLabel}
         data-testid="brik-ghost"
-        className="fixed bottom-6 right-6 z-[101] grid size-11 place-items-center rounded-full border
+        className="fixed bottom-48 right-20 md:bottom-6 md:right-6 z-[101] grid size-11 place-items-center rounded-full border
           transition-colors duration-300 hover:border-[var(--accent-primary)]
           focus-visible:outline focus-visible:outline-2
           focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
@@ -136,7 +136,7 @@ export default function AgentSidebar({
           role="dialog"
           aria-label={t("access.aiAdminOnly")}
           data-testid="brik-locked"
-          className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[320px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-2xl border p-4 shadow-2xl`}
+          className={`${open ? "flex" : "hidden"} fixed bottom-[15rem] md:bottom-[120px] right-6 z-[100] w-[320px] max-w-[calc(100vw-3rem)] flex-col overflow-hidden rounded-2xl border p-4 shadow-2xl`}
           style={{
             background: "var(--bg-elevated)",
             borderColor: "var(--border-subtle)",
@@ -168,7 +168,7 @@ export default function AgentSidebar({
       {!locked && (
       <div
         hidden={!open}
-        className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[440px] max-w-[calc(100vw-3rem)] max-h-[calc(100dvh-13rem)] overflow-hidden shadow-2xl rounded-2xl
+        className={`${open ? "flex" : "hidden"} fixed bottom-[15rem] md:bottom-[120px] right-6 z-[100] w-[440px] max-w-[calc(100vw-3rem)] max-h-[calc(100dvh-17rem)] md:max-h-[calc(100dvh-13rem)] overflow-hidden shadow-2xl rounded-2xl
           bg-[var(--bg-elevated)] text-[var(--text-primary)] flex-col border border-[var(--border-subtle)]`}
       >
           <header
