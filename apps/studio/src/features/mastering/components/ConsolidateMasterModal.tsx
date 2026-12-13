@@ -14,7 +14,7 @@ import {
 import { useTranslation } from "@/i18n/useTranslation";
 import { GhostIcon } from "@/presentation/components/ThemeToggle";
 import { MusicNote } from "@/presentation/components/Player";
-import type { Track, MasterRecord } from "@/features/tracks";
+import type { Track } from "@/features/tracks";
 import type { MasteringParameters } from "@/lib/api";
 
 interface ConsolidateMasterModalProps {
@@ -24,7 +24,7 @@ interface ConsolidateMasterModalProps {
   params: MasteringParameters;
   activePresetId: string | null;
   isConsolidating: boolean;
-  onConfirm: (options: { name: string; format: "wav" | "mp3" }) => Promise<MasterRecord | null>;
+  onConfirm: (options: { name: string; format: "wav" | "mp3" }) => Promise<boolean>;
 }
 
 export default function ConsolidateMasterModal({
@@ -40,7 +40,7 @@ export default function ConsolidateMasterModal({
 
   const [masterName, setMasterName] = useState("");
   const [format, setFormat] = useState<"wav" | "mp3">("wav");
-  const [successRecord, setSuccessRecord] = useState<MasterRecord | null>(null);
+  const [saved, setSaved] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   /* Re-seed the form whenever the thing being consolidated changes (new track, new
@@ -58,7 +58,7 @@ export default function ConsolidateMasterModal({
     if (track) {
       const presetSuffix = activePresetId ? ` (${activePresetId})` : "";
       setMasterName(`${track.title} - Master Final${presetSuffix}`);
-      setSuccessRecord(null);
+      setSaved(false);
       setErrorMessage(null);
     }
   }
@@ -69,22 +69,22 @@ export default function ConsolidateMasterModal({
     setErrorMessage(null);
 
     try {
-      const result = await onConfirm({
+      const ok = await onConfirm({
         name: masterName.trim(),
         format,
       });
 
-      if (result) {
-        setSuccessRecord(result);
+      if (ok) {
+        setSaved(true);
         setTimeout(() => {
           onClose();
-          setSuccessRecord(null);
+          setSaved(false);
         }, 1600);
       } else {
         setErrorMessage(
           t(
             "mastering.consolidateError",
-            "No se pudo guardar la mezcla en la nube de Supabase. Revisa tu conexión o intenta nuevamente."
+            "No se pudo guardar el master en tu proyecto. Revisa tu conexión o intenta nuevamente."
           )
         );
       }
@@ -94,7 +94,7 @@ export default function ConsolidateMasterModal({
           ? err.message
           : t(
               "mastering.consolidateError",
-              "No se pudo guardar la mezcla en la nube de Supabase. Revisa tu conexión o intenta nuevamente."
+              "No se pudo guardar el master en tu proyecto. Revisa tu conexión o intenta nuevamente."
             )
       );
     }
@@ -175,7 +175,7 @@ export default function ConsolidateMasterModal({
                   <p className="text-xs text-[var(--text-muted)]">
                     {t(
                       "mastering.consolidateSubtitle",
-                      "Exporta tu master definitivo a la nube de Supabase"
+                      "Guarda el preset activo como el master definitivo de tu proyecto"
                     )}
                   </p>
                 </div>
@@ -303,13 +303,13 @@ export default function ConsolidateMasterModal({
               )}
 
               {/* Success banner */}
-              {successRecord && (
+              {saved && (
                 <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-emerald-300 font-semibold animate-in fade-in">
                   <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
                   <span>
                     {t(
                       "mastering.consolidateSuccess",
-                      "¡Mezcla final subida a Supabase y descargada con éxito!"
+                      "Master guardado en tu proyecto."
                     )}
                   </span>
                 </div>

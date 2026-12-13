@@ -293,23 +293,27 @@ describe("signed-in user: the workflow works on a project", () => {
     });
     act(() => result.current.setActivePresetId("fuego"));
 
+    let kept: boolean | undefined;
     await act(async () => {
-      await result.current.handleConsolidateMaster({ format: "wav" });
+      kept = await result.current.handleConsolidateMaster({ format: "wav" });
     });
+    return kept;
   }
 
   it("P4: keeping the master chooses it in the project and an admin downloads it", async () => {
     mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false, isAdmin: true });
-    await keepMaster();
+    const kept = await keepMaster();
 
+    expect(kept).toBe(true);
     expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
     expect(projects.downloadProjectMaster).toHaveBeenCalledWith(PID, "wav", "fuego");
   });
 
   it("P4: a common user keeps the master without downloading it (role gating S3)", async () => {
     mockUseAuth.mockReturnValue({ user: { id: "u-1" }, isLoading: false, isAdmin: false });
-    await keepMaster();
+    const kept = await keepMaster();
 
+    expect(kept).toBe(true);
     expect(projects.chooseMaster).toHaveBeenCalledWith(PID, "fuego", "original");
     expect(projects.downloadProjectMaster).not.toHaveBeenCalled();
     expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled();

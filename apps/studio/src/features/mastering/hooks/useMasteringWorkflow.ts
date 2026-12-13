@@ -33,7 +33,6 @@ import {
   extractAudioMetadata,
   R2_PATH_PREFIX,
   type Track,
-  type MasterRecord,
 } from "@/features/tracks";
 import { MAX_UPLOAD_MB } from "@/shared/config/upload";
 import { useAutosaveDraft, type AutosaveStatus } from "./useAutosaveDraft";
@@ -811,12 +810,12 @@ export function useMasteringWorkflow(
   /**
    * Keeps the active preset's master as the project's master (decision 3:
    * only the chosen master is durable) and, for an admin, downloads it (a
-   * common user keeps it without a download, role gating S3). Returns no
-   * record: the project's assets are the record.
+   * common user keeps it without a download, role gating S3). Resolves true
+   * once the master is kept; failures throw with a user-facing message.
    */
   const handleConsolidateMaster = useCallback(
-    async (options?: { name?: string; format?: "wav" | "mp3" }): Promise<MasterRecord | null> => {
-      if (!session?.project_id || !studio) return null;
+    async (options?: { name?: string; format?: "wav" | "mp3" }): Promise<boolean> => {
+      if (!session?.project_id || !studio) return false;
       const format = options?.format ?? "wav";
       if (!activePresetId) {
         const msg = t(
@@ -830,7 +829,7 @@ export function useMasteringWorkflow(
       setError(null);
       try {
         await chooseMaster(session.project_id, activePresetId, hasMix ? "mix" : "original");
-        if (!canDownload) return null;
+        if (!canDownload) return true;
         const blob = await studio.download(format, activePresetId);
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -844,7 +843,7 @@ export function useMasteringWorkflow(
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        return null;
+        return true;
       } catch (err) {
         console.error("[Mastering Consolidation Error]", err);
         const userMsg = t(
