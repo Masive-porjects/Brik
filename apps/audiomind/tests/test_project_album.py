@@ -38,7 +38,7 @@ def _album_dsp(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Measurement and per-track mastering without real DSP."""
     monkeypatch.setattr(batch_mod, "_measure_input_lra", lambda _s: 6.0)
 
-    def _master(session: Any, params: Any, out_path: str) -> dict[str, Any]:
+    def _master(session: Any, params: Any, out_path: str, *_source: Any) -> dict[str, Any]:
         Path(out_path).write_bytes(b"RIFF-album")
         return {"integrated_lufs": params.target_lufs_db, "lra": 6.0, "warnings": []}
 

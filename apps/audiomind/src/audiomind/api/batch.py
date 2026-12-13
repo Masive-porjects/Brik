@@ -11,7 +11,10 @@ Two additive routes under the ``/api`` prefix:
   engine, presets and neutral contract are untouched: this endpoint is
   purely additive — it computes numbers and feeds them through the exact
   path ``POST /api/session/{id}/process`` already uses, then replaces the
-  session state exactly like that endpoint does.
+  session state exactly like that endpoint does. A track whose session holds
+  a completed, deliverable mix is mastered FROM that mix (the same smart
+  source resolution as the single-track ``/process``); every other track
+  from its original, as before. Each track reports its ``source``.
 
 Failure semantics (documented contract):
 - Guards fail fast (empty ``session_ids`` → 400, unknown session → 404,
@@ -43,9 +46,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from audiomind.api.auth import UserContext, get_optional_user_context
 from audiomind.api.license import require_license
 from audiomind.api.mastering import (
+    MasterInput,
     _dsp_executor,
     _master_result_from_engine,
     _mastering_report_from_engine,
+    _resolve_master_input,
 )
 from audiomind.api.ownership import require_owner
 from audiomind.api.session_access import ensure_original_local
@@ -104,6 +109,10 @@ process_audio: Callable[..., dict[str, Any]] = _lazy_dsp_call(
 _load_audio = _lazy_dsp_call("librosa", "load")
 measure_lra: Callable[..., float] = _lazy_dsp_call(
     "audiomind.processing.loudness", "measure_lra"
+)
+#: Analysis of a delivered mix (the session's analysis describes the original).
+analyze_audio: Callable[..., Any] = _lazy_dsp_call(
+    "audiomind.analysis.analyzer", "analyze_audio"
 )
 
 router = APIRouter()
@@ -327,17 +336,33 @@ async def negotiate_album_targets(
 
 
 def _run_track_processing(
-    session: SessionData, params: MasteringParameters, output_path: Path
+    session: SessionData,
+    params: MasteringParameters,
+    output_path: Path,
+    master_input: MasterInput | None = None,
 ) -> dict[str, Any]:
     """Run the existing single-track engine on the DSP executor.
 
     Only ``target_lufs_db`` is overridden per track — the rest of the
     request parameters pass through unchanged, so the neutral contract and
     the DSP chain behave exactly as in ``POST /api/session/{id}/process``.
+
+    A mix source is mastered like the single-track ``/process`` masters it:
+    the mix is analyzed into a local (``session.analysis`` keeps describing
+    the original) and its handshake metadata reaches the engine. The
+    original source (or no ``master_input``) calls the engine exactly as before.
     """
     with usage_meter.metered(
         "album", user_id=session.owner_id, project_id=session.project_id
     ):
+        if master_input is not None and master_input.source == "mix":
+            return process_audio(
+                input_path=master_input.input_path,
+                output_path=output_path,
+                params=params,
+                analysis_result=analyze_audio(master_input.input_path),
+                mix_metadata=master_input.mix_metadata,
+            )
         return process_audio(
             input_path=session.original_path,
             output_path=output_path,
@@ -390,6 +415,11 @@ async def process_album(
     ``mastering_report``, ``status=completed``) and the album is persisted
     once after ALL tracks.
 
+    A session with a completed, deliverable mix is mastered from that mix
+    (``source: "mix"``); otherwise from its original (``source: "original"``).
+    A completed mix whose bytes cannot be recovered fails that track (never
+    a silent master of the original in its place).
+
     Per-track process failures (IOError, InputQcError, engine errors) are
     captured in the report — the track is marked with null metrics, the
     error in ``warnings`` and ``within_tolerance=False`` — and the album
@@ -404,6 +434,22 @@ async def process_album(
         resolved, lras, targets, strict=True
     ):
         params = req.parameters.model_copy(update={"target_lufs_db": target})
+        try:
+            # Same smart resolution as the single-track /process: the mix
+            # wins only when it is completed and its bytes are reachable.
+            master_input = await _resolve_master_input(session, None)
+        except HTTPException as e:
+            tracks.append(
+                AlbumProcessTrack(
+                    session_id=sid,
+                    original_filename=session.original_filename,
+                    negotiated_target_lufs_db=target,
+                    within_tolerance=False,
+                    warnings=[f"{type(e).__name__}: {e.detail}"],
+                    source="mix",
+                )
+            )
+            continue
         # The engine writes a temp file next to the album master; only the
         # publication below renames it over ``{sid}_album_mastered.wav``,
         # under the fence (Bloque 3A S3).
@@ -415,7 +461,7 @@ async def process_album(
         # while it renders keeps its result from being published.
         token = session_fencing.acquire(session)
         dsp = _dsp_executor.submit(
-            _run_track_processing, session, params, render.temp
+            _run_track_processing, session, params, render.temp, master_input
         )
         try:
             try:
@@ -430,6 +476,7 @@ async def process_album(
                         negotiated_target_lufs_db=target,
                         within_tolerance=False,
                         warnings=[f"{type(e).__name__}: {e}"],
+                        source=master_input.source,
                     )
                 )
                 continue
@@ -486,6 +533,7 @@ async def process_album(
                 lufs_deviation_db=deviation,
                 within_tolerance=within,
                 warnings=warnings,
+                source=master_input.source,
             )
         )
 

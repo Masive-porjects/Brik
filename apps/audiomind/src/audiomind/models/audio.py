@@ -1257,6 +1257,9 @@ class AlbumProcessTrack(BaseModel):
     lufs_deviation_db: float | None = None  # output − target (+ = louder)
     within_tolerance: bool = True
     warnings: list[str] = Field(default_factory=list)
+    #: The input this track was mastered from: its delivered mix when the
+    #: session has a completed one, otherwise the uploaded original.
+    source: MasterSource = "original"
 
 
 class AlbumProcessResult(BaseModel):

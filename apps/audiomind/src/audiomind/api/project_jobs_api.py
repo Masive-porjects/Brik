@@ -6,6 +6,8 @@ The Studio submits and polls jobs of a project without naming its DSP session:
   ``jobs/agent/analyze`` resolve the caller's project session
   (``owned_project_session``) and call the existing session handlers
   (``api/jobs.py``), then stamp ``meta.user_id``/``meta.project_id`` on the job.
+  ``jobs/session-mix?asset_id=`` mixes THAT original's session (an album
+  track) instead of the newest original's.
 * ``GET /api/projects/{pid}/jobs?active=1`` lists that project's jobs
   (``dsp_jobs.meta.project_id``) so a reloaded page can resume polling.
 * ``GET /api/projects/{pid}/jobs/{job_id}`` is the job status without
@@ -29,7 +31,8 @@ from audiomind.api.admin_gate import ensure_admin, require_full_access
 from audiomind.api.agent import ChatRequest, ChatResponse, chat_with_brik
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
-from audiomind.api.project_dsp import ProjectSession
+from audiomind.api.project_dsp import ProjectSession, _dsp_session
+from audiomind.api.project_sessions import _owned_original, resolve_project_session
 from audiomind.api.projects import _client_for, _get_owned_project
 from audiomind.services.job_store import get_job_store, is_stale, public_view
 
@@ -124,9 +127,21 @@ async def submit_project_mix(
     background_tasks: BackgroundTasks,
     ctx: Annotated[UserContext, Depends(get_user_context)],
     payload: jobs_api.MixJobRequest | None = None,
+    asset_id: str | None = None,
     _: object = Depends(require_license),
 ) -> dict[str, Any]:
-    """Queue the mix of the project's session (``POST /jobs/mix/{id}`` by project)."""
+    """Queue the mix of the project's session (``POST /jobs/mix/{id}`` by project).
+
+    ``asset_id`` names one original of the project (an album track, S5): the
+    mix then runs on that original's session, with its original on local
+    disk, instead of the newest original's. 404 for a foreign or unknown asset.
+    """
+    if asset_id is not None:
+        client = _client_for(ctx)
+        _owned_original(client, ctx, project_id, asset_id)
+        session = await _dsp_session(
+            await resolve_project_session(client, ctx, project_id, asset_id)
+        )
     body = await jobs_api.submit_mix(
         session.session_id, session, background_tasks, payload, _=None
     )

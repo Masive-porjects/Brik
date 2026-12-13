@@ -14,14 +14,19 @@ Album flow (odd/tasks/album-flow-and-download-gating.md, S4): a freshly
 opened track is analyzed in the background, so both routes first wait for an
 analysis still in flight; negotiate then answers each track's own analysis
 (true peak, genre, and whether it needs a mix: :func:`build_verdict`).
+
+Pre-listening (S6): ``GET /api/projects/{pid}/album/media/{asset_id}`` signs
+a short-lived PLAYBACK URL of that track's album master, for every owner
+(never an attachment: saving files stays admin-only, S2).
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -30,16 +35,29 @@ from audiomind.api import batch, mastering, project_sessions
 from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
-from audiomind.api.project_sessions import _owned_original, resolve_project_session
+from audiomind.api.project_media import NOT_READY, MediaUrlOut
+from audiomind.api.project_sessions import (
+    _owned_original,
+    find_project_session,
+    resolve_project_session,
+)
 from audiomind.api.projects import _client_for
 from audiomind.api.upload import sessions
 from audiomind.models.audio import (
     AlbumNegotiateRequest,
     AlbumProcessRequest,
     MasteringParameters,
+    ProcessingStatus,
 )
+from audiomind.services import object_keys, storage
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+_URL_EXPIRES_SECONDS = storage.MAX_PRESIGNED_READ_SECONDS
+_MEDIA_NOT_FOUND = "Archivo no encontrado."
+_SIGN_FAILED = "No se pudo generar el enlace del audio. Prueba de nuevo."
 
 
 class ProjectAlbumRequest(BaseModel):
@@ -197,3 +215,37 @@ async def download_project_album_track(
     _owned_original(client, ctx, project_id, asset_id)
     session = await resolve_project_session(client, ctx, project_id, asset_id)
     return await mastering.download_audio(session.session_id, session, fmt, preset_id=None, _=None)
+
+
+@router.get("/{project_id}/album/media/{asset_id}", response_model=MediaUrlOut)
+async def project_album_track_media(
+    project_id: str,
+    asset_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    _: object = Depends(require_license),
+) -> MediaUrlOut:
+    """A signed URL to PLAY one track's album master, by its asset id (S6).
+
+    Open to every owner: listening is for everyone, so the URL is never an
+    attachment (saving the file stays admin-only, S2). Read-only: it never
+    opens a session; a track with no album master yet is 409 ``not_ready``.
+    """
+    # ``_owned_original`` first (404 for a foreign or unknown project or
+    # asset), then the track's live session, without opening one.
+    session = find_project_session(_client_for(ctx), ctx, project_id, asset_id)
+    if (
+        session is None
+        or session.status != ProcessingStatus.COMPLETED
+        or not session.master_r2_key
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
+    key = session.master_r2_key
+    # Only a key in the caller's own scope is ever signed.
+    if not object_keys.belongs_to_owner(key, ctx.user_id):
+        logger.warning("Project %s album master key is outside its owner's scope", project_id)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, _MEDIA_NOT_FOUND)
+    try:
+        url = storage.presigned_url(key, expires_in=_URL_EXPIRES_SECONDS)
+    except storage.StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, _SIGN_FAILED) from exc
+    return MediaUrlOut(url=url, expires_in=_URL_EXPIRES_SECONDS)

@@ -110,6 +110,7 @@ REQUESTS: list[tuple[str, str, str, Any]] = [
 OPEN_ROUTES = {
     "GET /api/brik/features",
     "GET /api/projects/{project_id}/media",
+    "GET /api/projects/{project_id}/album/media/{asset_id}",
     "POST /api/projects/{project_id}/masters",
     "GET /api/projects/{project_id}/jobs/{job_id}",
     "POST /api/projects/{project_id}/jobs/session-mix",
