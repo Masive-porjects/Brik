@@ -426,6 +426,8 @@
     "shortfallLimiter": "It landed at {reached} LUFS: the limiter took back part of the gain; target {target} LUFS."
   },
   "upload": {
+    "loadAlbum": "Upload an album",
+    "loadAlbumHint": "several songs at once",
     "heroPrefix": "Master Your",
     "heroAccent": "Music",
     "heroSubtitle": "Load your track, adjust modules and get a professional master",
@@ -1077,7 +1079,10 @@
     }
   },
   "album": {
-    "projectName": "Album"
+    "projectName": "Album",
+    "pageTitle": "Master an album",
+    "pageSubtitle": "Analyze each song, mix the ones that need it and master the whole album.",
+    "backToUpload": "Upload a single song"
   },
   "studio": {
     "panelError": "This section ran into a problem and couldn't be shown. The rest of the studio still works.",

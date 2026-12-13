@@ -4,7 +4,8 @@ import { useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
-import { Clock, Headphones, AudioWaveform } from "lucide-react";
+import Link from "next/link";
+import { Clock, Headphones, AudioWaveform, Disc3 } from "lucide-react";
 import BigGhostWithNotes from "@/presentation/components/BigGhostWithNotes";
 import DropZone from "@/presentation/components/DropZone";
 import WaveformBars from "./WaveformBars";
@@ -18,6 +19,8 @@ interface UploadViewProps {
   onError: (title: string, message: string) => void;
   loading: boolean;
   uploadBurst: number;
+  /** Where "Cargar álbum" leads (the album module); hidden when absent. */
+  albumHref?: string;
 }
 
 export default function UploadView({
@@ -25,6 +28,7 @@ export default function UploadView({
   onError,
   loading,
   uploadBurst,
+  albumHref,
 }: UploadViewProps) {
   const { t } = useTranslation();
   const uploadCardRef = useRef<HTMLDivElement>(null);
@@ -91,6 +95,17 @@ export default function UploadView({
               onError={onError}
               disabled={loading}
             />
+
+            {albumHref && (
+              <Link
+                href={albumHref}
+                className="group mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]/60 px-4 py-2.5 text-xs font-semibold text-[var(--text-secondary)] backdrop-blur-2xl transition-all hover:border-[var(--accent-primary)] hover:text-[var(--text-primary)]"
+              >
+                <Disc3 size={15} className="text-[var(--accent-primary)] transition-transform group-hover:rotate-45" />
+                <span>{t("upload.loadAlbum")}</span>
+                <span className="font-normal text-[var(--text-muted)]">· {t("upload.loadAlbumHint")}</span>
+              </Link>
+            )}
 
             {/* Explosión de notas musicales al completar la subida */}
             {uploadBurst > 0 && (

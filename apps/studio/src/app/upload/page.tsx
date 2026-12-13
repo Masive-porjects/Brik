@@ -170,6 +170,7 @@ export default function UploadPage() {
             uploadBurst={workflow.uploadBurst}
             onError={(title, message) => workflow.setErrorModal({ title, message })}
             onFileSelected={handleFileSelected}
+            albumHref="/album"
           />
         </div>
 
