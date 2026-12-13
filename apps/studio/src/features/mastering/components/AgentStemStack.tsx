@@ -436,10 +436,8 @@ export default function AgentStemStack({
     async (name: StemName) => {
       setDownloading(name);
       try {
-        const playable = await studio.playableUrl(studio.stemMedia(name));
-        // The global player gets the URL and resolves its own copy: a blob
-        // URL is revoked only by whoever created it.
-        loadGlobalAudio(playable, "stem", `Stem: ${name}`);
+        // A download only saves the file: it never loads the stem into the
+        // global player, which would open its bar as if playback started.
         const a = document.createElement("a");
         a.download = `${name}.wav`;
         let blobUrl: string | null = null;
@@ -451,7 +449,9 @@ export default function AgentStemStack({
         } else {
           // A project stem plays from a cross-origin signed URL, where the
           // browser ignores `download`: save it from an attachment URL.
-          a.href = (await attachmentHref(studio.stemMedia(name))) ?? playable;
+          a.href =
+            (await attachmentHref(studio.stemMedia(name))) ??
+            (await studio.playableUrl(studio.stemMedia(name)));
         }
         document.body.appendChild(a);
         a.click();
@@ -463,7 +463,7 @@ export default function AgentStemStack({
         setDownloading(null);
       }
     },
-    [studio, loadGlobalAudio],
+    [studio],
   );
 
   if (visibleStems.length === 0) {

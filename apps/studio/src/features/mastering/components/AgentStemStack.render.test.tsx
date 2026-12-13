@@ -26,8 +26,11 @@ vi.mock("@/adapters/api/useMediaSrc", () => ({
 }));
 vi.mock("wavesurfer.js", () => ({ default: { create: vi.fn() } }));
 vi.mock("@/lib/api", () => ({ downloadStem: vi.fn() }));
+vi.mock("@/adapters/api/mediaDownload", () => ({ attachmentHref: vi.fn() }));
 
 import AgentStemStack from "./AgentStemStack";
+import { attachmentHref } from "@/adapters/api/mediaDownload";
+import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 
 function fakeStudio(stems: string[]): StudioBackend {
   return {
@@ -129,5 +132,29 @@ describe("AgentStemStack stem downloads by role (role gating S3)", () => {
     );
 
     await waitFor(() => expect(screen.getAllByLabelText("productor.downloadStem")).toHaveLength(2));
+  });
+
+  it("downloading a stem saves the file without loading it into the global player", async () => {
+    const studio = fakeStudio(["vocals"]);
+    (studio.playableUrl as ReturnType<typeof vi.fn>).mockResolvedValue("https://r2.test/vocals.wav");
+    vi.mocked(attachmentHref).mockResolvedValue("https://r2.test/vocals.wav?attachment");
+    const clicked: string[] = [];
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+    useAudioPlayerStore.setState({ src: null });
+
+    render(
+      <AuthRoleProvider role="admin">
+        <AgentStemStack studio={studio} />
+      </AuthRoleProvider>
+    );
+    fireEvent.click(await screen.findByLabelText("productor.downloadStem"));
+
+    await waitFor(() => expect(clicked).toEqual(["https://r2.test/vocals.wav?attachment"]));
+    expect(useAudioPlayerStore.getState().src).toBeNull();
+    click.mockRestore();
   });
 });
