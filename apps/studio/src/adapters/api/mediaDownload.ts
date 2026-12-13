@@ -5,7 +5,7 @@ import type { MediaLocator } from "./useMediaSrc";
  * Saving a media file. A project's media plays from a signed storage URL,
  * which is cross-origin: the browser ignores a link's `download` attribute
  * there and plays the file. So a project's download is signed again as an
- * attachment (`download=true`), whose storage answer says
+ * attachment (`/media/download`, admins only), whose storage answer says
  * `Content-Disposition: attachment`. A guest's media is already a
  * same-origin `blob:` URL, where `download` works.
  */

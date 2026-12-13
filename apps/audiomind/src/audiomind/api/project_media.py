@@ -32,6 +32,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.mastering import _reference_output_path
 from audiomind.api.project_sessions import _confirmed_original
@@ -252,17 +253,58 @@ async def project_media(
     source: MasterSource = "original",
     asset_id: str | None = None,
     stem: str | None = None,
-    download: bool = False,
 ) -> MediaUrlOut:
-    """Sign a short-lived R2 URL for one medium of a project the caller owns.
+    """Sign a short-lived R2 URL to PLAY one medium of a project the caller owns.
 
     ``asset_id`` names a durable asset of the project (``kind`` is then
     ignored). Without it the key comes from the project's open session:
     ``original``, the ``master`` of ``preset_id`` rendered from ``source``,
     the delivered ``mix``, or the Crudo ``reference`` of ``preset_id``.
-    ``download=true`` signs it as an attachment with a readable name, so the
-    browser saves the file instead of playing it.
+    Open to every owner: listening is for everyone. Saving the file is
+    :func:`project_media_download`, for admins only (role gating S3).
     """
+    return await _sign_media(
+        project_id, ctx, kind, preset_id, source, asset_id, stem, download=False
+    )
+
+
+@router.get(
+    "/{project_id}/media/download",
+    response_model=MediaUrlOut,
+    dependencies=[Depends(require_full_access)],
+)
+async def project_media_download(
+    project_id: str,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    kind: MediaKind = "original",
+    preset_id: Annotated[str | None, Query(pattern=_PRESET_PATTERN)] = None,
+    source: MasterSource = "original",
+    asset_id: str | None = None,
+    stem: str | None = None,
+) -> MediaUrlOut:
+    """The same medium signed as an attachment, so the browser saves it.
+
+    Admins only (owner rule 2026-12-12: a common user listens but downloads
+    nothing, single tracks and albums alike). The readable file name comes
+    from the medium (``vocals.wav``, ``master_fuego.wav``...).
+    """
+    return await _sign_media(
+        project_id, ctx, kind, preset_id, source, asset_id, stem, download=True
+    )
+
+
+async def _sign_media(
+    project_id: str,
+    ctx: UserContext,
+    kind: MediaKind,
+    preset_id: str | None,
+    source: MasterSource,
+    asset_id: str | None,
+    stem: str | None,
+    *,
+    download: bool,
+) -> MediaUrlOut:
+    """Resolve the medium's key, check its owner scope and sign it."""
     client = _client_for(ctx)
     _owned_project(client, project_id, ctx.user_id)
     if asset_id is not None:

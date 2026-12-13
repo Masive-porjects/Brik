@@ -118,6 +118,12 @@ def _media(token: str = "tok_a", **params: str) -> Any:
     return client.get(f"/api/projects/{PROJECT}/media", params=params, headers=_auth(token))
 
 
+def _media_download(token: str = "tok_a", **params: str) -> Any:
+    return client.get(
+        f"/api/projects/{PROJECT}/media/download", params=params, headers=_auth(token)
+    )
+
+
 def test_signs_only_owner_scoped_keys(db: _FakeClient, r2: R2) -> None:
     _seed(db)
     session = _open_session()
@@ -203,6 +209,7 @@ def test_without_an_open_session_is_409(db: _FakeClient, r2: R2) -> None:
     assert r2.presigned == []
 
 
+@pytest.mark.usefixtures("as_admin")
 def test_download_signs_an_attachment_with_a_readable_name(db: _FakeClient, r2: R2) -> None:
     # A signed URL is cross-origin, so the browser ignores the <a download>
     # attribute: only the storage response header can make it save the file.
@@ -217,11 +224,11 @@ def test_download_signs_an_attachment_with_a_readable_name(db: _FakeClient, r2: 
     session.mix_r2_key = _session_key(session, "mix")
 
     answers = [
-        _media(kind="stem", stem="vocals", download="true"),
-        _media(kind="master", preset_id="fuego", download="true"),
-        _media(kind="mix", download="true"),
-        _media(kind="original", download="true"),
-        _media(asset_id=ASSET, download="true"),
+        _media_download(kind="stem", stem="vocals"),
+        _media_download(kind="master", preset_id="fuego"),
+        _media_download(kind="mix"),
+        _media_download(kind="original"),
+        _media_download(asset_id=ASSET),
     ]
 
     assert [a.status_code for a in answers] == [200] * 5, [a.text for a in answers]
@@ -242,6 +249,19 @@ def test_playback_url_has_no_attachment_header(db: _FakeClient, r2: R2) -> None:
     assert _media(kind="original", download="false").status_code == 200
     assert all("ResponseContentDisposition" not in p for p in r2.signed_params)
     assert len(r2.signed_params) == 2
+
+
+def test_the_playback_route_never_signs_an_attachment(db: _FakeClient, r2: R2) -> None:
+    # Owner rule (2026-12-12): a common user listens but downloads nothing.
+    # Saving a file goes through /media/download (admin only); the playback
+    # route ignores a download flag instead of signing an attachment.
+    _seed(db)
+    _open_session()
+
+    resp = _media(kind="original", download="true")
+
+    assert resp.status_code == 200, resp.text
+    assert [p.get("ResponseContentDisposition") for p in r2.signed_params] == [None]
 
 
 def test_reference_uploaded_once_then_signed(db: _FakeClient, r2: R2) -> None:

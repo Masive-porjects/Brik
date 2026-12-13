@@ -1,7 +1,7 @@
 /**
  * Saving a project's media: a signed storage URL is cross-origin, so the
  * browser ignores the link's `download` attribute and plays the file instead.
- * The download is signed again as an attachment (`download=true`), which makes
+ * The download is signed again as an attachment (`/media/download`), which makes
  * the storage answer `Content-Disposition: attachment`.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";

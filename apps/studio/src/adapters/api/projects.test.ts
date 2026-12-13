@@ -168,11 +168,11 @@ describe('projects adapter', () => {
     expect(urlOf(0)).toBe(`${API}/projects/${PID}/media?kind=master&preset_id=fuego&source=original`);
   });
 
-  it('getMediaUrl asks for an attachment only when downloading', async () => {
+  it('getMediaUrl downloads from the admin-only route and plays from /media', async () => {
     fetchMock.mockImplementation(async () => json({ url: 'https://r2.example/get', expires_in: 900 }));
     await getMediaUrl(PID, { kind: 'stem', stem: 'vocals', download: true });
     await getMediaUrl(PID, { kind: 'stem', stem: 'vocals', download: false });
-    expect(urlOf(0)).toBe(`${API}/projects/${PID}/media?kind=stem&stem=vocals&download=true`);
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/media/download?kind=stem&stem=vocals`);
     expect(urlOf(1)).toBe(`${API}/projects/${PID}/media?kind=stem&stem=vocals`);
   });
   describe('master intent (S3c)', () => {

@@ -53,6 +53,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.config import settings
 from audiomind.models.brik import BrikRecommendationRecord
@@ -827,6 +828,8 @@ async def list_assets(
 @router.get(
     "/{project_id}/assets/{asset_id}/download",
     response_model=AssetDownloadOut,
+    # Admins only: a common user listens but downloads nothing (role gating S3).
+    dependencies=[Depends(require_full_access)],
 )
 async def download_asset(
     project_id: str,

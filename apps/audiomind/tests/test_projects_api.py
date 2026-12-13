@@ -474,6 +474,7 @@ class TestLibrary:
 # ── Asset download (presigned GET) ─────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("as_admin")
 class TestAssetDownload:
     @pytest.fixture(autouse=True)
     def _stub_presign(self, monkeypatch: pytest.MonkeyPatch) -> None:

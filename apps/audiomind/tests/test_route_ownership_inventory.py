@@ -109,6 +109,7 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/jobs/mix": "tests/test_project_jobs.py",
     "POST /api/projects/{project_id}/session": "tests/test_project_sessions.py",
     "GET /api/projects/{project_id}/media": "tests/test_project_media.py",
+    "GET /api/projects/{project_id}/media/download": "tests/test_project_media.py",
     "POST /api/projects/{project_id}/masters": "tests/test_project_masters.py",
     "GET /api/projects/{project_id}/dsp": _PROJECT_DSP,
     "PUT /api/projects/{project_id}/genre": "tests/test_project_genre.py",

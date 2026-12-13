@@ -329,7 +329,11 @@ export async function setProjectGenre(
   return res.json();
 }
 
-/** A signed, short-lived URL of a project's media (asset or session render). */
+/**
+ * A signed, short-lived URL of a project's media (asset or session render).
+ * `download` signs it as an attachment through the admin-only route: a
+ * common user listens but downloads nothing (role gating S3).
+ */
 export async function getMediaUrl(projectId: string, query: MediaQuery): Promise<SignedMedia> {
   const params = new URLSearchParams();
   if (query.kind) params.set("kind", query.kind);
@@ -337,8 +341,8 @@ export async function getMediaUrl(projectId: string, query: MediaQuery): Promise
   if (query.source) params.set("source", query.source);
   if (query.assetId) params.set("asset_id", query.assetId);
   if (query.stem) params.set("stem", query.stem);
-  if (query.download) params.set("download", "true");
-  const res = await apiRequest(projectUrl(projectId, `/media?${params.toString()}`));
+  const route = query.download ? "/media/download" : "/media";
+  const res = await apiRequest(projectUrl(projectId, `${route}?${params.toString()}`));
   return res.json();
 }
 
