@@ -398,7 +398,7 @@ function MezclasContent() {
 
         {/* Main Workspaces Layout */}
         <div
-          className={`flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 flex flex-col lg:flex-row gap-4 overflow-hidden transition-[padding] duration-300 ${
+          className={`flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 relative flex flex-col lg:flex-row gap-4 overflow-hidden transition-[padding] duration-300 ${
             brikOn && brikOpen && brikProjectId ? "md:pr-[22rem] 2xl:pr-[26rem]" : ""
           }`}
         >

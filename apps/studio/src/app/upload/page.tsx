@@ -83,36 +83,11 @@ export default function UploadPage() {
   return (
     <LicenseGuard>
       <main className="min-h-[100dvh] flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-y-auto font-sans relative selection:bg-[var(--accent-primary)] selection:text-[var(--text-on-accent)]">
-        {!authLoading && !user && (
-          <div
-            role="note"
-            className="fixed top-4 left-1/2 z-40 flex max-w-md -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2 text-sm backdrop-blur-2xl"
-            style={{
-              background: "var(--bg-glass-elevated)",
-              border: "1px solid var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <span>
-              {t(
-                "upload.guestSaveRequiresAccount",
-                "Modo demo: nada se guarda. Crea una cuenta para guardar tus proyectos.",
-              )}
-            </span>
-            <Link
-              href="/register"
-              className="shrink-0 font-semibold transition-opacity hover:opacity-80"
-              style={{ color: "var(--accent-primary)" }}
-            >
-              {t("upload.guestCreateAccountCta", "Crear cuenta")}
-            </Link>
-          </div>
-        )}
         {workflow.cloudUploadError && (
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-4 left-1/2 z-50 max-w-md -translate-x-1/2 rounded-xl px-4 py-3 text-sm backdrop-blur-2xl"
+            className="fixed bottom-4 left-1/2 z-50 w-max max-w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl px-4 py-3 text-sm backdrop-blur-2xl"
             style={{
               background: "var(--bg-glass-elevated)",
               border: "1px solid var(--accent-warning)",
@@ -164,6 +139,32 @@ export default function UploadPage() {
         />
 
         {/* Upload Workspace */}
+        {/* Guest note: in the flow under the sticky header, never covered by it. */}
+        {!authLoading && !user && (
+          <div
+            role="note"
+            className="mx-auto mt-3 flex w-[calc(100%-1.5rem)] max-w-md items-center gap-3 rounded-xl px-4 py-2 text-sm backdrop-blur-2xl"
+            style={{
+              background: "var(--bg-glass-elevated)",
+              border: "1px solid var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <span>
+              {t(
+                "upload.guestSaveRequiresAccount",
+                "Modo demo: nada se guarda. Crea una cuenta para guardar tus proyectos.",
+              )}
+            </span>
+            <Link
+              href="/register"
+              className="shrink-0 font-semibold transition-opacity hover:opacity-80"
+              style={{ color: "var(--accent-primary)" }}
+            >
+              {t("upload.guestCreateAccountCta", "Crear cuenta")}
+            </Link>
+          </div>
+        )}
         <div className="flex-1 flex flex-col justify-between py-6 px-4">
           <UploadView
             loading={workflow.loading}

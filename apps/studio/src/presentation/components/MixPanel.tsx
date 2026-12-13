@@ -993,7 +993,8 @@ export default function MixPanel({
         <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
           {t("mezcla.generatedHint")}
         </span>
-        <div className="flex items-center gap-2">
+        {/* Wraps on narrow phones (320-400px) instead of clipping a button. */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onMasterize}
             disabled={!hasMixed || mixing}

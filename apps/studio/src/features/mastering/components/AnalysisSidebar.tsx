@@ -56,11 +56,13 @@ export default function AnalysisSidebar({
 
   return (
     <aside
-      className={`shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-app)]/80 backdrop-blur-md transition-all duration-300 ease-out overflow-hidden ${
-        open ? "w-80 2xl:w-96" : "w-0"
+      // Below lg the panel floats over the workspace instead of squeezing it
+      // (tablets: 768-1023 px); from lg it sits beside it.
+      className={`absolute inset-y-0 right-0 z-30 shadow-2xl lg:static lg:z-auto lg:shadow-none shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-app)]/95 lg:bg-[var(--bg-app)]/80 backdrop-blur-md transition-all duration-300 ease-out overflow-hidden ${
+        open ? "w-80 2xl:w-96" : "w-0 border-l-0"
       }`}
     >
-      <div className="w-80 lg:w-96 h-full flex flex-col">
+      <div className="w-80 2xl:w-96 h-full flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] shrink-0">
           <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">

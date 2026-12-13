@@ -58,7 +58,9 @@ export default function MobileMasteringView({
   const sources = session ? playerSources(session, activePresetId) : null;
 
   return (
-    <div className="flex flex-1 w-full min-h-0 flex-col overflow-hidden">
+    /* Short phones (≤740px tall): the player, report and content scroll as one
+       column, otherwise the dock clearance leaves no room for the content. */
+    <div className="flex flex-1 w-full min-h-0 flex-col overflow-hidden [@media(max-height:740px)]:overflow-y-auto">
       {/* Player en la parte superior — siempre visible cuando hay sesión cargada */}
       <div className="relative z-[1] w-full shrink-0 px-3 sm:px-4 mt-2 pt-2 pb-1">
         {session ? (
@@ -92,11 +94,11 @@ export default function MobileMasteringView({
 
       {/* Contenido móvil según pestaña activa o flujo predeterminado */}
       {currentTab !== null && currentTab !== "modules" ? (
-        <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock">
+        <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock [@media(max-height:740px)]:flex-none [@media(max-height:740px)]:overflow-visible">
           {renderTabContent(currentTab)}
         </div>
       ) : (
-        <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock">
+        <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock [@media(max-height:740px)]:flex-none [@media(max-height:740px)]:overflow-visible">
           {/* Banner de error */}
           {error && (
             <motion.div className="mb-3" {...fadeUp(0)}>
