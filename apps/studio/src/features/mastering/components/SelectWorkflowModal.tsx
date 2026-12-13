@@ -123,7 +123,7 @@ export default function SelectWorkflowModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.22, ease: "easeOut" }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-2xl bg-black/80"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-3 sm:p-4 backdrop-blur-2xl bg-black/80"
           role="dialog"
           aria-modal="true"
           aria-labelledby="select-workflow-title"
@@ -134,7 +134,7 @@ export default function SelectWorkflowModal({
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.94, opacity: 0, y: 16 }}
             transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-            className="relative flex flex-col w-full max-w-2xl rounded-3xl border overflow-hidden p-6 sm:p-8 shadow-2xl"
+            className="relative flex flex-col w-full max-w-2xl max-h-[calc(100dvh-1.5rem)] rounded-3xl border overflow-x-hidden overflow-y-auto p-5 sm:p-6 shadow-2xl"
             style={{
               background:
                 "linear-gradient(135deg, rgba(26, 32, 34, 0.96) 0%, rgba(14, 18, 19, 0.98) 100%)",
@@ -179,8 +179,8 @@ export default function SelectWorkflowModal({
             )}
 
             {/* Header */}
-            <div className="relative z-10 text-center mb-6">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)] mb-3 shadow-sm">
+            <div className="relative z-10 text-center mb-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[var(--surface-elevated)] border border-[var(--border-subtle)] text-[var(--accent-primary)] mb-2 shadow-sm">
                 <span className="text-[var(--accent-primary)]">
                   <GhostIcon size={14} />
                 </span>
@@ -192,13 +192,13 @@ export default function SelectWorkflowModal({
 
               <h2
                 id="select-workflow-title"
-                className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight mb-2"
+                className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight mb-1"
               >
                 {t("workflow.title", "¿Cómo deseas trabajar esta pista?")}
               </h2>
 
               {trackTitle && (
-                <p className="text-xs text-[var(--text-muted)] truncate max-w-md mx-auto mb-2">
+                <p className="text-xs text-[var(--text-muted)] truncate max-w-md mx-auto mb-1">
                   <span className="text-[var(--text-secondary)] font-medium">Track:</span> {trackTitle}
                 </p>
               )}
@@ -212,7 +212,7 @@ export default function SelectWorkflowModal({
             </div>
 
             {/* Options Grid */}
-            <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-6 mb-7">
+            <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Option 1: Manual Mode (Active) */}
               <div
                 onClick={() => setSelectedMode("manual")}
@@ -220,11 +220,11 @@ export default function SelectWorkflowModal({
                 aria-checked={selectedMode === "manual"}
                 tabIndex={0}
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelectedMode("manual")}
-                className={`relative flex flex-col justify-between p-5 rounded-2xl border transition-all duration-300 cursor-pointer text-left ${selectedMode === "manual" ? "bg-[var(--surface-elevated)]/90 border-[var(--accent-primary)] shadow-[0_0_24px_rgba(98,126,132,0.25)] ring-1 ring-[var(--accent-primary)]" : "bg-[var(--surface-elevated)]/50 border-[var(--border-strong)] hover:border-[var(--border-strong)] opacity-100"}`}
+                className={`relative flex flex-col justify-between p-4 rounded-2xl border transition-all duration-300 cursor-pointer text-left ${selectedMode === "manual" ? "bg-[var(--surface-elevated)]/90 border-[var(--accent-primary)] shadow-[0_0_24px_rgba(98,126,132,0.25)] ring-1 ring-[var(--accent-primary)]" : "bg-[var(--surface-elevated)]/50 border-[var(--border-strong)] hover:border-[var(--border-strong)] opacity-100"}`}
               >
                 <div>
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="size-10 rounded-xl flex items-center justify-center bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)]">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="size-9 rounded-xl flex items-center justify-center bg-[var(--accent-primary)]/15 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)]">
                       <SlidersHorizontal size={20} />
                     </div>
 
@@ -273,11 +273,11 @@ export default function SelectWorkflowModal({
                   aria-checked={selectedMode === "ai"}
                   tabIndex={0}
                   onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSelectedMode("ai")}
-                  className={`relative flex flex-col justify-between p-5 rounded-2xl border transition-all duration-300 cursor-pointer text-left ${selectedMode === "ai" ? "bg-[var(--surface-elevated)]/90 border-[var(--accent-primary)] shadow-[0_0_24px_rgba(98,126,132,0.25)] ring-1 ring-[var(--accent-primary)]" : "bg-[var(--surface-elevated)]/50 border-[var(--border-strong)] hover:border-[var(--border-strong)] opacity-100"}`}
+                  className={`relative flex flex-col justify-between p-4 rounded-2xl border transition-all duration-300 cursor-pointer text-left ${selectedMode === "ai" ? "bg-[var(--surface-elevated)]/90 border-[var(--accent-primary)] shadow-[0_0_24px_rgba(98,126,132,0.25)] ring-1 ring-[var(--accent-primary)]" : "bg-[var(--surface-elevated)]/50 border-[var(--border-strong)] hover:border-[var(--border-strong)] opacity-100"}`}
                 >
                   <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="size-10 rounded-xl flex items-center justify-center bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)]">
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="size-9 rounded-xl flex items-center justify-center bg-[var(--accent-primary)]/20 border border-[var(--accent-primary)]/30 text-[var(--accent-primary)]">
                         <Sparkles size={20} />
                       </div>
 
@@ -325,11 +325,11 @@ export default function SelectWorkflowModal({
                   tabIndex={0}
                   aria-disabled={true}
                   aria-label={lockedTitle}
-                  className="relative flex flex-col justify-between p-5 rounded-2xl border border-white/5 bg-[var(--surface-elevated)]/20 opacity-60 text-left cursor-not-allowed select-none"
+                  className="relative flex flex-col justify-between p-4 rounded-2xl border border-white/5 bg-[var(--surface-elevated)]/20 opacity-60 text-left cursor-not-allowed select-none"
                 >
                   <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="size-10 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 text-[var(--text-muted)]">
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="size-9 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 text-[var(--text-muted)]">
                         <Sparkles size={20} />
                       </div>
 
@@ -381,7 +381,7 @@ export default function SelectWorkflowModal({
               </AnimatePresence>
 
               {/* Action Button */}
-              <div className="relative z-10 flex flex-col sm:flex-row items-center justify-end gap-3 pt-2 border-t border-white/5">
+              <div className="relative z-10 col-span-full flex flex-col sm:flex-row items-center justify-end gap-3 pt-3 border-t border-white/5">
                 {canDismiss && onClose && (
                   <button
                     type="button"
@@ -396,7 +396,7 @@ export default function SelectWorkflowModal({
                   type="button"
                   disabled={isLoading}
                   onClick={() => onConfirm(selectedMode === "ai" && !aiModeDisabled ? "ai" : "manual")}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl font-bold text-xs bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-white shadow-[0_4px_20px_rgba(98,126,132,0.35)] transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-85 disabled:cursor-wait"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-bold text-xs bg-[var(--accent-primary)] hover:bg-[var(--accent-hover)] text-white shadow-[0_4px_20px_rgba(98,126,132,0.35)] transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-85 disabled:cursor-wait"
                   title={buttonTitle}
                 >
                   {isLoading ? (
