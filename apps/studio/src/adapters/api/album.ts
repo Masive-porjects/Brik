@@ -5,7 +5,7 @@
 // when signed in and sends an anonymous request for guest/demo sessions.
 
 import { API_BASE } from "./config";
-import { authorizedFetch } from "./client";
+import { authorizedFetch, type MasteringReport } from "./client";
 
 export interface AlbumTrackInput {
   session_id: string;
@@ -56,6 +56,8 @@ export interface AlbumProcessTrack {
   lufs_deviation_db: number | null;
   within_tolerance: boolean;
   warnings: string[];
+  /** How the engine delivered this master; `null` when the track failed. */
+  mastering_report?: MasteringReport | null;
 }
 
 export interface AlbumProcessResponse {

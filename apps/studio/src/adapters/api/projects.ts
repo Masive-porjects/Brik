@@ -18,6 +18,7 @@ import {
   putProjectDocument,
   type MasterIntent,
   type MasteringParameters,
+  type MasteringReport,
   type ChatMessage,
   type ChatResponse,
 } from "./client";
@@ -294,16 +295,24 @@ export interface ProjectAlbumProcessTrack extends ProjectAlbumTrack {
   warnings: string[];
   /** What was mastered: the track's mix when it has one, otherwise its original. */
   source?: MasterSource;
+  /** How the engine delivered this master; `null` when the track failed. */
+  mastering_report?: MasteringReport | null;
 }
 
 export interface ProjectAlbumRequest {
   assetIds: string[];
   targetLufsDb?: number;
+  /**
+   * Mastering only: the whole album's LRA median (from negotiate) when only
+   * part of the album is mastered, so its offsets stay relative to the album.
+   */
+  lraMedianLu?: number;
 }
 
 const albumBody = (req: ProjectAlbumRequest) => ({
   asset_ids: req.assetIds,
   ...(req.targetLufsDb === undefined ? {} : { target_lufs_db: req.targetLufsDb }),
+  ...(req.lraMedianLu === undefined ? {} : { lra_median_lu: req.lraMedianLu }),
 });
 
 /** Measure every track of the album and negotiate its target, by asset. */
@@ -336,12 +345,21 @@ export async function downloadProjectAlbumTrack(
   return res.blob();
 }
 
+/** What can be heard of one album track: its album master, its delivered mix or its original. */
+export type AlbumMedium = "master" | "mix" | "original";
+
 /**
- * A signed, short-lived PLAYBACK URL of one mastered album track, by its
- * asset id. Open to every owner: listening is not downloading (S2, S6).
+ * A signed, short-lived PLAYBACK URL of one album track, by its asset id: its
+ * master unless `kind` asks for its mix or original. Open to every owner:
+ * listening is not downloading (S2, S6; album-mix-master-steps S3).
  */
-export async function getAlbumTrackMediaUrl(projectId: string, assetId: string): Promise<SignedMedia> {
-  const res = await apiRequest(projectUrl(projectId, `/album/media/${encodeURIComponent(assetId)}`));
+export async function getAlbumTrackMediaUrl(
+  projectId: string,
+  assetId: string,
+  kind?: AlbumMedium,
+): Promise<SignedMedia> {
+  const query = kind ? `?kind=${kind}` : "";
+  const res = await apiRequest(projectUrl(projectId, `/album/media/${encodeURIComponent(assetId)}${query}`));
   return res.json();
 }
 

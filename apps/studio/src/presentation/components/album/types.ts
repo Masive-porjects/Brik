@@ -1,3 +1,4 @@
+import type { MasteringReport, MixResult } from "@/adapters/api/client";
 import type { AlbumTrackAnalysis } from "@/adapters/api/projects";
 
 export type AlbumUploadStatus = "pending" | "uploading" | "completed" | "error";
@@ -18,6 +19,8 @@ export interface AlbumMaster {
   output_true_peak_dbtp: number | null;
   lufs_deviation_db: number | null;
   warnings: string[];
+  /** How the engine delivered this master (album-mix-master-steps S3). */
+  report: MasteringReport | null;
 }
 
 export interface AlbumTrackState {
@@ -36,6 +39,8 @@ export interface AlbumTrackState {
   /** While mixing: the DSP stage the engine reports, and its real progress (0..100). */
   mixStage: string | null;
   mixPercent: number;
+  /** What the delivered mix measured and did, as its job reported it (S3). */
+  mixReport: MixResult | null;
 }
 
 export type AlbumMixStatus = "idle" | "mixing" | "mixed" | "failed";

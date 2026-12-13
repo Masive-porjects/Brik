@@ -1188,6 +1188,19 @@
       "title": "Mix progress",
       "track": "Mixing track {index} of {total}: {name}",
       "hint": "Each stage is reported live by the DSP mix engine."
+    },
+    "report": {
+      "open": "Show the report for {name}",
+      "title": "Report for {name}",
+      "close": "Close the report",
+      "listenTitle": "Listen and compare",
+      "mixTitle": "How it was mixed",
+      "masterTitle": "How it was mastered"
+    },
+    "listen": {
+      "original": "Original",
+      "mix": "Mix",
+      "master": "Master"
     }
   },
   "studio": {

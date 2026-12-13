@@ -1188,6 +1188,19 @@
       "title": "Progreso de la mezcla",
       "track": "Mezclando canción {index} de {total}: {name}",
       "hint": "Cada etapa la reporta el motor de mezcla DSP en tiempo real."
+    },
+    "report": {
+      "open": "Ver el reporte de {name}",
+      "title": "Reporte de {name}",
+      "close": "Cerrar el reporte",
+      "listenTitle": "Escucha y compara",
+      "mixTitle": "Cómo se mezcló",
+      "masterTitle": "Cómo se masterizó"
+    },
+    "listen": {
+      "original": "Original",
+      "mix": "Mezcla",
+      "master": "Master"
     }
   },
   "studio": {

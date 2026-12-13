@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Loader2, Pause, Play, X } from "lucide-react";
+import { AlertCircle, FileText, Loader2, Pause, Play, X } from "lucide-react";
 
 import type { AlbumTrackAnalysis } from "@/adapters/api/projects";
 import { useTranslation } from "@/i18n/useTranslation";
@@ -44,7 +44,13 @@ interface AlbumTrackTableProps {
   preview: AlbumPreviewState;
   onTogglePlay: (track: AlbumTrackState) => void;
   onRemove: (key: string) => void;
+  /** Open the track's mix and master report (album-mix-master-steps S3). */
+  onOpenReport: (key: string) => void;
 }
+
+/** A track has a report once it was mixed or mastered. */
+export const hasReport = (track: AlbumTrackState): boolean =>
+  track.mixStatus === "mixed" || track.master !== null;
 
 const num = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
 
@@ -56,6 +62,7 @@ export default function AlbumTrackTable({
   preview,
   onTogglePlay,
   onRemove,
+  onOpenReport,
 }: AlbumTrackTableProps) {
   const { t } = useTranslation();
   const anyMaster = tracks.some((track) => track.master !== null);
@@ -199,7 +206,18 @@ export default function AlbumTrackTable({
                   </td>
                 )}
 
-                <td className="px-2 py-2 text-right">
+                <td className="whitespace-nowrap px-2 py-2 text-right">
+                  {hasReport(track) && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReport(track.key)}
+                      aria-label={t("album.report.open", { name })}
+                      title={t("album.report.open", { name })}
+                      className="rounded p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--accent-primary)]"
+                    >
+                      <FileText size={14} aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemove(track.key)}

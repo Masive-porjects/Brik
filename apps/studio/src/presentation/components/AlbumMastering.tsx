@@ -6,7 +6,7 @@ import { Activity, AlertCircle, Disc3, Loader2, Plus, SlidersHorizontal, Upload,
 import JSZip from "jszip";
 
 import { negotiateAlbum, processAlbum } from "@/adapters/api/album";
-import { downloadMastered, getAudioUrl, uploadAudio } from "@/adapters/api/client";
+import { downloadMastered, getAudioUrl, uploadAudio, type MixResult } from "@/adapters/api/client";
 import {
   addOriginalToProject,
   downloadProjectAlbumTrack,
@@ -16,6 +16,7 @@ import {
   getProjectJob,
   setProjectGenre,
   submitProjectSessionMix,
+  type AlbumMedium,
   type AlbumTrackAnalysis,
   type ProjectAlbumNegotiationTrack,
   type ProjectAlbumProcessTrack,
@@ -29,6 +30,7 @@ import AlbumGenreCard from "./album/AlbumGenreCard";
 import AlbumMixProgress from "./album/AlbumMixProgress";
 import { AlbumDoneCard, AlbumProcessingBar } from "./album/AlbumProgress";
 import AlbumSettingsPanel from "./album/AlbumSettingsPanel";
+import AlbumTrackReport, { mediumKey } from "./album/AlbumTrackReport";
 import AlbumTrackTable from "./album/AlbumTrackTable";
 import {
   DEFAULT_GUEST_SETTINGS,
@@ -50,23 +52,30 @@ interface MixJobProgress {
   status: string;
   progress?: number | null;
   stage?: string | null;
+  /** Once completed: what the mix measured and did, as the single-track mix reports it. */
+  result?: { analysis?: MixResult | null } | null;
+}
+
+/** A delivered mix, with its report when the job sent one. */
+interface DeliveredMix {
+  report: MixResult | null;
 }
 
 /**
- * Mix one album track and wait for its job; `true` once the mix is delivered.
- * Every poll hands on the DSP stage and progress the engine itself reports.
+ * Mix one album track and wait for its job; the delivered mix, or `null` when
+ * it failed. Every poll hands on the DSP stage and progress the engine reports.
  */
 async function mixAlbumTrack(
   projectId: string,
   assetId: string,
   onProgress: (stage: string | null, percent: number) => void,
-): Promise<boolean> {
+): Promise<DeliveredMix | null> {
   const { job_id: jobId } = await submitProjectSessionMix(projectId, {}, undefined, assetId);
   const deadline = Date.now() + MIX_TIMEOUT_MS;
   for (;;) {
     const job = await getProjectJob<MixJobProgress>(projectId, jobId);
-    if (job.status === "completed") return true;
-    if (job.status === "error" || Date.now() > deadline) return false;
+    if (job.status === "completed") return { report: job.result?.analysis ?? null };
+    if (job.status === "error" || Date.now() > deadline) return null;
     onProgress(job.stage ?? null, Math.round(job.progress ?? 0));
     await wait(MIX_POLL_MS);
   }
@@ -100,6 +109,10 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
 
   const [tracks, setTracks] = useState<AlbumTrackState[]>([]);
   const [albumTargetLufs, setAlbumTargetLufs] = useState<number | null>(null);
+  /** The whole album's LRA median: a partial master is offset against it (L8). */
+  const [albumLraMedian, setAlbumLraMedian] = useState<number | null>(null);
+  /** The row whose report is open (album-mix-master-steps S3). */
+  const [reportKey, setReportKey] = useState<string | null>(null);
   const [guestSettings, setGuestSettings] = useState<GuestAlbumSettings>(DEFAULT_GUEST_SETTINGS);
   const [phase, setPhase] = useState<Phase>("idle");
   const [summary, setSummary] = useState<AlbumSummary | null>(null);
@@ -196,10 +209,12 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             mixStatus: track.mixStatus === "mixed" ? "mixed" : "idle",
             mixStage: null,
             mixPercent: 0,
+            mixReport: track.mixStatus === "mixed" ? track.mixReport : null,
           })),
         );
         setSummary(null);
         setAlbumTargetLufs(response.target_base_lufs_db);
+        setAlbumLraMedian(response.lra_median_lu ?? null);
         setPhase("idle");
       } catch {
         setError(t("album.errors.analyze"));
@@ -224,6 +239,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         mixStatus: "idle",
         mixStage: null,
         mixPercent: 0,
+        mixReport: null,
       }));
 
       setTracks((prev) => [...prev, ...added]);
@@ -281,8 +297,13 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         patchTrack(track.key, { mixStatus: "mixing", mixStage: null, mixPercent: 0 });
         const mixed = await mixAlbumTrack(projectId, track.ref, (mixStage, mixPercent) =>
           patchTrack(track.key, { mixStage, mixPercent }),
-        ).catch(() => false);
-        patchTrack(track.key, { mixStatus: mixed ? "mixed" : "failed", mixStage: null, mixPercent: mixed ? 100 : 0 });
+        ).catch(() => null);
+        patchTrack(track.key, {
+          mixStatus: mixed ? "mixed" : "failed",
+          mixStage: null,
+          mixPercent: mixed ? 100 : 0,
+          mixReport: mixed?.report ?? null,
+        });
         if (!mixed) {
           setError(t("album.errors.mix", { name: track.file.name }));
           break;
@@ -315,6 +336,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         ? await processProjectAlbum<ProjectAlbumProcessTrack>(await albumProject(), {
             assetIds: refs,
             targetLufsDb: albumTargetLufs ?? undefined,
+            lraMedianLu: albumLraMedian ?? undefined,
           })
         : await processAlbum({
             session_ids: refs,
@@ -337,6 +359,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
           output_true_peak_dbtp: track.output_true_peak_dbtp ?? null,
           lufs_deviation_db: track.lufs_deviation_db ?? null,
           warnings: Array.isArray(track.warnings) ? track.warnings : [],
+          report: track.mastering_report ?? null,
         });
       }
       setTracks((prev) =>
@@ -362,6 +385,17 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     if (!ref) return;
     void preview.toggle(track.key, async () =>
       signedIn ? (await getAlbumTrackMediaUrl(await albumProject(), ref)).url : getAudioUrl(ref, "mastered"),
+    );
+  };
+
+  /** Play one medium of a track from its report; switching media keeps the position (S3). */
+  const listen = (track: AlbumTrackState, medium: AlbumMedium) => {
+    const ref = track.ref;
+    if (!ref) return;
+    void preview.toggle(mediumKey(track.key, medium), async () =>
+      signedIn
+        ? (await getAlbumTrackMediaUrl(await albumProject(), ref, medium)).url
+        : getAudioUrl(ref, medium === "master" ? "mastered" : "original"),
     );
   };
 
@@ -404,7 +438,9 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
   };
 
   const removeTrack = (key: string) => {
-    if (preview.playingKey === key || preview.loadingKey === key) stopPreview();
+    const ofTrack = (previewKey: string | null) => previewKey?.split(":")[0] === key;
+    if (ofTrack(preview.playingKey) || ofTrack(preview.loadingKey)) stopPreview();
+    if (reportKey === key) setReportKey(null);
     setTracks((prev) => prev.filter((track) => track.key !== key));
   };
 
@@ -415,6 +451,8 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     setTracks([]);
     setSummary(null);
     setAlbumTargetLufs(null);
+    setAlbumLraMedian(null);
+    setReportKey(null);
     setPhase("idle");
     setError(null);
   };
@@ -428,6 +466,7 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
   const mixingTrack = phase === "mixing" ? tracks.find((track) => track.mixStatus === "mixing") : undefined;
   const allUploaded = tracks.length > 0 && tracks.every((track) => track.uploadStatus === "completed");
   const allMeasured = allUploaded && tracks.every((track) => track.measure !== null);
+  const reportTrack = tracks.find((track) => track.key === reportKey) ?? null;
   const analyses = useMemo(
     () => tracks.map((track) => track.measure?.analysis).filter((a): a is AlbumTrackAnalysis => Boolean(a)),
     [tracks],
@@ -509,9 +548,25 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             preview={preview}
             onTogglePlay={togglePlay}
             onRemove={removeTrack}
+            onOpenReport={setReportKey}
           />
         </section>
       )}
+
+      <AnimatePresence>
+        {reportTrack && (
+          <AlbumTrackReport
+            key={reportTrack.key}
+            track={reportTrack}
+            signedIn={signedIn}
+            mode={signedIn ? "master" : guestSettings.processingMode}
+            platform={signedIn ? null : guestSettings.platformTarget}
+            preview={preview}
+            onListen={listen}
+            onClose={() => setReportKey(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* The genre changes every track's analysis: never while the album is busy. */}
       {signedIn && allMeasured && analyses.length > 0 && !busy && (

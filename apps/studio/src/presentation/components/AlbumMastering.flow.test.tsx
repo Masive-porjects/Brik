@@ -388,7 +388,12 @@ describe("AlbumMastering mix and master steps (album-mix-master-steps S1, S2)", 
     fireEvent.click(masterButton(1));
     await screen.findByText("album.doneTitle");
 
-    expect(api.processProjectAlbum).toHaveBeenCalledWith("p-album", { assetIds: ["a-2"], targetLufsDb: -14 });
+    // A partial master is offset against the whole album's LRA median (L8).
+    expect(api.processProjectAlbum).toHaveBeenCalledWith("p-album", {
+      assetIds: ["a-2"],
+      targetLufsDb: -14,
+      lraMedianLu: 6,
+    });
     expect(api.submitProjectSessionMix).not.toHaveBeenCalled();
     expect(within(rowOf("uno.wav")).getByText("album.status.needsMix")).toBeTruthy();
     // The track that needs a mix is still waiting for its own step.
