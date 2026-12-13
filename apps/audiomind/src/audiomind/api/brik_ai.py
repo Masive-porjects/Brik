@@ -23,6 +23,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
+from audiomind.analysis.genre_choice import apply_genre_choice
 from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.project_dsp import ProjectDspState, _dsp_session, project_dsp_state
@@ -32,6 +33,7 @@ from audiomind.api.projects import (
     mutate_document,
     read_document,
 )
+from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.models.audio import SessionData
 from audiomind.models.brik import (
@@ -43,6 +45,7 @@ from audiomind.models.brik import (
 )
 from audiomind.models.project_document import BRIK_RECOMMENDATIONS_KEPT, ProjectDocument
 from audiomind.services import brik_recommendation, brik_undo
+from audiomind.session_store import save_sessions
 
 router = APIRouter(tags=["brik-ai"])
 
@@ -173,6 +176,12 @@ async def create_recommendation(
         return document
 
     mutate_document(_client_for(ctx), project_id, ctx.user_id, add)
+    if forget or picked is not None:
+        # One choice for the project: the console's genre picker and the
+        # DSP follow the genre the card picked (see ``set_project_genre``).
+        session.user_genre = picked
+        session.analysis = apply_genre_choice(session.analysis, picked)
+        save_sessions(sessions)
     return record
 
 

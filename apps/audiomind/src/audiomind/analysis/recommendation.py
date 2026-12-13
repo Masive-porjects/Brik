@@ -716,7 +716,11 @@ def build_recommendation(
     heard_state = detected_mix_state(analysis, verdict)
     if mix_state_override is not None:
         analysis, verdict = _as_marked(analysis, verdict, mix_state_override)
-    detected = analysis.detected_genre or "other"
+    # A genre the user picked in the console replaces ``detected_genre``; the
+    # card still shows what the detector heard (``auto_genre``).
+    detected = (
+        analysis.auto_genre if analysis.genre_source == "user" else analysis.detected_genre
+    ) or "other"
     chosen = genre_override is not None
     genre: str = genre_override if genre_override is not None else detected
     confident = chosen or analysis.genre_confidence >= GENRE_CONFIDENT

@@ -37,8 +37,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
+from audiomind.analysis.genre_choice import apply_genre_choice
 from audiomind.api.auth import UserContext, get_user_context
-from audiomind.api.projects import _client_for, _get_owned_project
+from audiomind.api.projects import _client_for, _get_owned_project, read_document
 from audiomind.api.session_access import ensure_original_local
 from audiomind.api.upload import sessions
 from audiomind.models.audio import ProcessingStatus, SessionData
@@ -191,9 +192,25 @@ def _finish_analysis(session: SessionData, token: session_fencing.FenceToken) ->
     with session_fencing.hold(token, session) as verdict:
         if not (verdict.entry and session.status == ProcessingStatus.ANALYZING):
             return
-        session.analysis = analysis
+        # A fresh analysis is the detector's: the user's genre, if any, goes on top.
+        session.analysis = (
+            apply_genre_choice(analysis, session.user_genre) if session.user_genre else analysis
+        )
         session.status = ProcessingStatus.UPLOADED
     save_sessions(sessions)
+
+
+def _saved_genre(client: Any, ctx: UserContext, project_id: str) -> str | None:
+    """The genre the user picked for the project, or ``None`` (follow the detector).
+
+    A document that cannot be read never blocks opening the session: the
+    analysis then follows the detector until the user picks again.
+    """
+    try:
+        return read_document(client, project_id, ctx.user_id).brik_genre
+    except Exception:
+        logger.warning("Could not read the saved genre of project %s", project_id)
+        return None
 
 
 def _schedule_analysis(session: SessionData) -> None:
@@ -272,6 +289,7 @@ async def _resolve(
             project_id=project_id,
             project_asset_id=str(asset.get("id", "")),
         )
+        session.user_genre = _saved_genre(client, ctx, project_id)
         # Downloads the asset's own object; never writes to R2.
         if not await asyncio.to_thread(ensure_original_local, session):
             _discard_local(session)

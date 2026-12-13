@@ -60,6 +60,12 @@ class AnalysisResult(BaseModel):
     channels: int
     detected_genre: str = "other"
     genre_confidence: float = 0.0
+    #: ``"user"`` when ``detected_genre`` is the genre the user picked: it then
+    #: drives every genre-aware stage, and the detector's own guess is kept in
+    #: ``auto_genre`` / ``auto_genre_confidence`` (see ``analysis.genre_choice``).
+    genre_source: Literal["detected", "user"] = "detected"
+    auto_genre: str | None = None
+    auto_genre_confidence: float | None = None
     crest_factor_db: float = 0.0
     is_already_mastered: bool = False
     mastering_confidence: float = 0.0
@@ -1036,6 +1042,9 @@ class SessionData(BaseModel):
     # audio is never uploaded twice). ``None`` for every upload-born session.
     project_id: str | None = None
     project_asset_id: str | None = None
+    #: The genre the user picked for the project (``ProjectDocument.brik_genre``),
+    #: applied to every analysis of this session; ``None`` follows the detector.
+    user_genre: str | None = None
     reference_path: str | None = None
     reference_filename: str | None = None
     reference_comparison: ReferenceComparison | None = None

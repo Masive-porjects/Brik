@@ -21,19 +21,21 @@ added to ``SessionData`` later stays private until it is listed here.
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from audiomind.analysis.genre_choice import apply_genre_choice
 from audiomind.api import mastering
 from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.license import require_license
 from audiomind.api.project_sessions import find_project_session, owned_project_session
-from audiomind.api.projects import _client_for
+from audiomind.api.projects import _client_for, mutate_document
 from audiomind.api.session_access import ensure_original_local
+from audiomind.api.upload import sessions
 from audiomind.models.audio import (
     AnalysisResult,
     AudioVerdict,
@@ -47,6 +49,9 @@ from audiomind.models.audio import (
     SessionData,
     ValidationReport,
 )
+from audiomind.models.brik import GenreId
+from audiomind.models.project_document import ProjectDocument
+from audiomind.session_store import save_sessions
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -243,3 +248,37 @@ async def download_project(
     return await mastering.download_audio(
         session.session_id, session, fmt, preset_id=preset_id, _=None
     )
+
+
+class ProjectGenreIn(BaseModel):
+    """The genre the user picked, or ``"auto"`` to follow the detector again."""
+
+    genre: GenreId | Literal["auto"]
+
+
+@router.put("/{project_id}/genre", response_model=ProjectDspState)
+def set_project_genre(
+    project_id: str,
+    payload: ProjectGenreIn,
+    ctx: Annotated[UserContext, Depends(get_user_context)],
+    session: Annotated[SessionData, Depends(owned_project_session)],
+) -> ProjectDspState:
+    """Keep the user's genre on the project and apply it to the open session.
+
+    The detector can mislabel a track; the picked genre replaces it in the
+    session's analysis, so the auto EQ, the mix and the verdict follow it. It is
+    the same project field the Brik IA card writes (``brik_genre``), so both
+    pickers share one choice and a reopened session applies it again.
+    """
+    picked: str | None = None if payload.genre == "auto" else payload.genre
+
+    def keep(document: ProjectDocument) -> ProjectDocument:
+        document.brik_genre = picked
+        document.updated_by = "user"
+        return document
+
+    mutate_document(_client_for(ctx), project_id, ctx.user_id, keep)
+    session.user_genre = picked
+    session.analysis = apply_genre_choice(session.analysis, picked)
+    save_sessions(sessions)
+    return project_dsp_state(session)
