@@ -2,7 +2,7 @@
  * Bloque 4B U3: with the analysis panel open, the dock was still centred on
  * the whole viewport, so its right half (and the "Análisis" label) sat over
  * the panel and covered "Factor de Cresta". It now centres in the area left
- * of the panel (w-80, lg:w-96).
+ * of the panel (w-80, 2xl:w-96).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -41,7 +41,7 @@ describe("ModuleDock layout", () => {
     // Phones have no side panel: the dock keeps the full width there.
     expect(nav.className).toMatch(/(^| )right-0( |$)/);
     expect(nav.className).toMatch(/(^| )md:right-80( |$)/);
-    expect(nav.className).toMatch(/(^| )lg:right-96( |$)/);
+    expect(nav.className).toMatch(/(^| )2xl:right-96( |$)/);
     expect(nav.className).not.toMatch(/left-1\/2/);
   });
 

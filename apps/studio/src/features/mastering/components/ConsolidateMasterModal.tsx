@@ -120,7 +120,7 @@ export default function ConsolidateMasterModal({
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.94, opacity: 0, y: 16 }}
             transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-            className="relative flex flex-col w-full max-w-lg rounded-3xl border overflow-hidden p-6 sm:p-7 shadow-2xl"
+            className="relative flex flex-col w-full max-w-lg max-h-[calc(100dvh-2rem)] rounded-3xl border overflow-x-hidden overflow-y-auto p-5 sm:p-6 shadow-2xl"
             style={{
               background:
                 "linear-gradient(135deg, rgba(28, 36, 38, 0.96) 0%, rgba(16, 22, 23, 0.98) 100%)",

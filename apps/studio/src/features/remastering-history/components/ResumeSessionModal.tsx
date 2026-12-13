@@ -88,7 +88,7 @@ export default function ResumeSessionModal({
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.92, opacity: 0, y: 20 }}
           transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-          className="relative flex flex-col w-full max-w-md rounded-3xl border overflow-hidden p-6 sm:p-8"
+          className="relative flex flex-col w-full max-w-md max-h-[calc(100dvh-2rem)] rounded-3xl border overflow-x-hidden overflow-y-auto p-5 sm:p-6"
           style={{
             background:
               "linear-gradient(135deg, rgba(32, 40, 42, 0.95) 0%, rgba(18, 24, 25, 0.98) 100%)",

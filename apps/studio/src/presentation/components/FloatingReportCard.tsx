@@ -83,7 +83,7 @@ export default function FloatingReportCard({
   return (
     <div
       className="mx-auto w-full max-w-[380px] overflow-y-auto"
-      style={{ maxHeight: "60vh" }}
+      style={{ maxHeight: "min(35dvh, 18rem)" }}
     >
       <MasteringReportCard
         report={report}

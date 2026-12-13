@@ -55,7 +55,7 @@ export default function AnalysisSidebar({
   return (
     <aside
       className={`shrink-0 border-l border-[var(--border-subtle)] bg-[var(--bg-app)]/80 backdrop-blur-md transition-all duration-300 ease-out overflow-hidden ${
-        open ? "w-80 lg:w-96" : "w-0"
+        open ? "w-80 2xl:w-96" : "w-0"
       }`}
     >
       <div className="w-80 lg:w-96 h-full flex flex-col">

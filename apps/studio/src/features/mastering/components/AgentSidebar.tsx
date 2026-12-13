@@ -168,7 +168,7 @@ export default function AgentSidebar({
       {!locked && (
       <div
         hidden={!open}
-        className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[440px] max-w-[calc(100vw-3rem)] max-h-[calc(100dvh-9rem)] overflow-hidden shadow-2xl rounded-2xl
+        className={`${open ? "flex" : "hidden"} fixed bottom-[120px] right-6 z-[100] w-[440px] max-w-[calc(100vw-3rem)] max-h-[calc(100dvh-13rem)] overflow-hidden shadow-2xl rounded-2xl
           bg-[var(--bg-elevated)] text-[var(--text-primary)] flex-col border border-[var(--border-subtle)]`}
       >
           <header

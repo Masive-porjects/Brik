@@ -399,7 +399,7 @@ function MezclasContent() {
         {/* Main Workspaces Layout */}
         <div
           className={`flex-1 min-h-0 w-full px-3 sm:px-6 md:px-10 pt-2 pb-4 flex flex-col lg:flex-row gap-4 overflow-hidden transition-[padding] duration-300 ${
-            brikOn && brikOpen && brikProjectId ? "md:pr-[22rem] lg:pr-[26rem]" : ""
+            brikOn && brikOpen && brikProjectId ? "md:pr-[22rem] 2xl:pr-[26rem]" : ""
           }`}
         >
           <main className="flex-1 h-full w-full flex flex-col min-w-0 relative">
@@ -519,7 +519,7 @@ function MezclasContent() {
                   ) : (
                     <>
                     <motion.div
-                      className="flex-1 w-full flex flex-col min-h-0 relative"
+                      className="flex-1 w-full flex flex-col min-h-0 relative overflow-y-auto overflow-x-hidden"
                       initial={VIEW_TRANSITION.initial}
                       animate={VIEW_TRANSITION.animate}
                       transition={VIEW_TRANSITION.transition}
@@ -527,14 +527,14 @@ function MezclasContent() {
                       {/* Desktop Player — margin-top prevents any collision with MasteringHeader */}
                       <div
                         className={`relative z-[1] w-full px-4 lg:px-6 mt-3 pt-2 pb-2 ${
-                          currentTab === null || currentTab === "productor"
-                            ? "flex-1 flex flex-col justify-center min-h-0 pb-dock"
+                          currentTab === null
+                            ? "shrink-0 my-auto pb-dock"
                             : "shrink-0"
                         }`}
                       >
                         {workflow.session && (
                           <div className="w-full origin-center">
-                            <div className="flex w-full flex-col justify-center space-y-6">
+                            <div className="flex w-full flex-col justify-center space-y-4">
                               <PanelErrorBoundary panel="player">
                                 <Player
                                   originalUrl={playerSrc?.original ?? null}
@@ -586,10 +586,10 @@ function MezclasContent() {
 
                       {/* Scrollable Tab Canvas */}
                       <div
-                        className={`relative z-[1] w-full min-h-0 overflow-y-auto px-4 lg:px-6 pt-4 pb-dock ${
+                        className={`relative z-[1] w-full overflow-y-auto px-4 lg:px-6 pt-4 pb-dock ${
                           sheetTab !== null || currentTab === null
                             ? "hidden"
-                            : "flex-1"
+                            : "flex-1 min-h-[min(30rem,75dvh)]"
                         }`}
                       >
                         {workflow.error && (
@@ -799,7 +799,7 @@ function MezclasContent() {
             <div
               key="brik-card"
               data-testid="brik-card-layer"
-              className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex items-end md:inset-x-auto md:bottom-28 md:right-4 md:top-20 md:z-40 md:w-[20rem] md:items-stretch lg:w-[24rem]"
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-[60] flex items-end md:inset-x-auto md:bottom-28 md:right-4 md:top-20 md:z-40 md:w-[20rem] md:items-stretch 2xl:w-[24rem]"
             >
               <BrikRecommendationCard
                 record={brik.record}
