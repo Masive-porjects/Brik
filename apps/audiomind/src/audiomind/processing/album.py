@@ -50,6 +50,7 @@ def _clamp_offset(offset_db: float) -> float:
 def negotiate_targets(
     lras: list[float | None],
     base_lufs_db: float | None = None,
+    median_lu: float | None = None,
 ) -> list[float | None]:
     """Negotiate one loudness target per track for an album/EP master.
 
@@ -57,6 +58,9 @@ def negotiate_targets(
         lras: One EBU 3342-style LRA value (LU) per track, in album order;
             None marks tracks whose dynamics could not be measured.
         base_lufs_db: Album-wide loudness base. None → the default (-14.0).
+        median_lu: The album's LRA median when ``lras`` is only part of the
+            album (a partial master): offsets stay relative to the whole
+            album. None → the median of ``lras`` itself.
 
     Returns:
         One target per input track, same order. ``target = round(base +
@@ -72,7 +76,7 @@ def negotiate_targets(
     valid = [lra for lra in lras if lra is not None]
     if not valid:
         return [base] * len(lras)
-    median = statistics.median(valid)
+    median = median_lu if median_lu is not None else statistics.median(valid)
     targets: list[float | None] = []
     for lra in lras:
         if lra is None:

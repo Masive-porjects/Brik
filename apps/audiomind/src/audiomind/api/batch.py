@@ -253,6 +253,7 @@ async def _measure_and_negotiate(
     session_ids: list[str],
     base_lufs_db: float | None,
     ctx: UserContext | None,
+    median_lu: float | None = None,
 ) -> tuple[
     list[tuple[str, SessionData]],
     list[float | None],
@@ -265,6 +266,8 @@ async def _measure_and_negotiate(
     Returns ``(resolved, lras, targets, base, median)``. Per-track load
     failures contribute None to ``lras`` (never aborting the album); the
     negotiation then gives those tracks the album base unchanged.
+    ``median_lu`` (the album's LRA median, for a partial master) replaces the
+    median of the measured tracks, and is the median returned.
     """
     resolved = _resolve_sessions(session_ids, ctx)
     lras: list[float | None] = []
@@ -283,9 +286,13 @@ async def _measure_and_negotiate(
         if base_lufs_db is not None
         else DEFAULT_ALBUM_TARGET_LUFS_DB
     )
-    targets = negotiate_targets(lras, base_lufs_db)
+    targets = negotiate_targets(lras, base_lufs_db, median_lu)
     valid_lras = [lra for lra in lras if lra is not None]
-    median = statistics.median(valid_lras) if valid_lras else None
+    median = (
+        median_lu
+        if median_lu is not None and valid_lras
+        else statistics.median(valid_lras) if valid_lras else None
+    )
     return resolved, lras, targets, base, median
 
 
@@ -426,7 +433,7 @@ async def process_album(
     continues with the remaining tracks.
     """
     resolved, lras, targets, base, median = await _measure_and_negotiate(
-        req.session_ids, req.target_lufs_db, ctx
+        req.session_ids, req.target_lufs_db, ctx, req.lra_median_lu
     )
 
     tracks: list[AlbumProcessTrack] = []
@@ -534,6 +541,7 @@ async def process_album(
                 within_tolerance=within,
                 warnings=warnings,
                 source=master_input.source,
+                mastering_report=_mastering_report_from_engine(result),
             )
         )
 

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -48,6 +49,7 @@ from audiomind.models.audio import (
     AlbumProcessRequest,
     MasteringParameters,
     ProcessingStatus,
+    SessionData,
 )
 from audiomind.services import object_keys, storage
 
@@ -78,6 +80,9 @@ class ProjectAlbumRequest(BaseModel):
 
 class ProjectAlbumProcessRequest(ProjectAlbumRequest):
     parameters: MasteringParameters = MasteringParameters()
+    #: The whole album's LRA median (from negotiate) when only part of the
+    #: album is mastered: its offsets stay relative to the album.
+    lra_median_lu: float | None = None
 
 
 class AlbumTrackAnalysis(BaseModel):
@@ -112,13 +117,28 @@ async def _await_analysis(session_id: str) -> None:
         await asyncio.sleep(_ANALYSIS_POLL_SECONDS)
 
 
+def _band_energies(path: str, sample_rate: int) -> list[float] | None:
+    """Per-band levels of the original: the same reading as the single-track verdict."""
+    from audiomind.services.agent_jobs import _band_energies as read_bands
+
+    return read_bands(path, sample_rate)
+
+
 def _track_analysis(session_id: str) -> dict[str, Any] | None:
-    """The track's analysis summary and verdict, or ``None`` when not measured."""
+    """The track's analysis summary and verdict, or ``None`` when not measured.
+
+    The verdict reads the original's spectrum like the single-track one
+    (agent_jobs), so a clear tonal imbalance sends the track to mixing here
+    too. An unreadable spectrum leaves the route to the loudness metrics.
+    Decodes the file: run it off the event loop.
+    """
     session = sessions.get(session_id)
     analysis = session.analysis if session is not None else None
-    if analysis is None:
+    if session is None or analysis is None:
         return None
-    verdict = build_verdict(analysis)
+    path = session.original_path
+    bands = _band_energies(path, analysis.sample_rate) if path and Path(path).exists() else None
+    verdict = build_verdict(analysis, bands)
     return AlbumTrackAnalysis(
         integrated_lufs=analysis.integrated_lufs,
         true_peak_dbtp=analysis.true_peak_dbtp,
@@ -174,7 +194,9 @@ async def negotiate_project_album(
     session_of = {asset_id: session_id for session_id, asset_id in by_session.items()}
     body = _by_asset(result, by_session)
     for track in body["tracks"]:
-        track["analysis"] = _track_analysis(session_of[track["asset_id"]])
+        track["analysis"] = await asyncio.to_thread(
+            _track_analysis, session_of[track["asset_id"]]
+        )
     return body
 
 
@@ -192,6 +214,7 @@ async def process_project_album(
             session_ids=list(by_session),
             target_lufs_db=req.target_lufs_db,
             parameters=req.parameters,
+            lra_median_lu=req.lra_median_lu,
         ),
         _=None,
         ctx=ctx,
@@ -217,32 +240,45 @@ async def download_project_album_track(
     return await mastering.download_audio(session.session_id, session, fmt, preset_id=None, _=None)
 
 
+AlbumMediaKind = Literal["master", "mix", "original"]
+
+
+def _album_media_key(session: SessionData, kind: AlbumMediaKind) -> str | None:
+    """The stored key of one album track's medium, or ``None`` when not ready."""
+    if kind == "mix":
+        return session.mix_r2_key if session.mix_status == "completed" else None
+    if kind == "original":
+        return session.original_r2_key
+    if session.status != ProcessingStatus.COMPLETED:
+        return None
+    return session.master_r2_key
+
+
 @router.get("/{project_id}/album/media/{asset_id}", response_model=MediaUrlOut)
 async def project_album_track_media(
     project_id: str,
     asset_id: str,
     ctx: Annotated[UserContext, Depends(get_user_context)],
     _: object = Depends(require_license),
+    kind: AlbumMediaKind = "master",
 ) -> MediaUrlOut:
-    """A signed URL to PLAY one track's album master, by its asset id (S6).
+    """A signed URL to PLAY one track's album master, mix or original (S6).
 
-    Open to every owner: listening is for everyone, so the URL is never an
-    attachment (saving the file stays admin-only, S2). Read-only: it never
-    opens a session; a track with no album master yet is 409 ``not_ready``.
+    ``kind`` picks the medium: the album ``master`` (default), the delivered
+    ``mix`` or the uploaded ``original``, so every owner can compare them by
+    ear (album-mix-master-steps S3). Listening is for everyone, so the URL is
+    never an attachment (saving the file stays admin-only, S2). Read-only: it
+    never opens a session; a medium not there yet is 409 ``not_ready``.
     """
     # ``_owned_original`` first (404 for a foreign or unknown project or
     # asset), then the track's live session, without opening one.
     session = find_project_session(_client_for(ctx), ctx, project_id, asset_id)
-    if (
-        session is None
-        or session.status != ProcessingStatus.COMPLETED
-        or not session.master_r2_key
-    ):
+    key = _album_media_key(session, kind) if session is not None else None
+    if not key:
         raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
-    key = session.master_r2_key
     # Only a key in the caller's own scope is ever signed.
     if not object_keys.belongs_to_owner(key, ctx.user_id):
-        logger.warning("Project %s album master key is outside its owner's scope", project_id)
+        logger.warning("Project %s album %s key is outside its owner's scope", project_id, kind)
         raise HTTPException(status.HTTP_404_NOT_FOUND, _MEDIA_NOT_FOUND)
     try:
         url = storage.presigned_url(key, expires_in=_URL_EXPIRES_SECONDS)

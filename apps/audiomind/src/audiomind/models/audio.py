@@ -1209,6 +1209,10 @@ class AlbumProcessRequest(BaseModel):
     session_ids: list[str] = Field(default_factory=list)
     target_lufs_db: float | None = None  # album base; None -> -14.0
     parameters: MasteringParameters = MasteringParameters()
+    #: The whole album's LRA median when ``session_ids`` is only part of it
+    #: (a partial master): offsets stay relative to the album. None -> the
+    #: median of the tracks sent.
+    lra_median_lu: float | None = None
 
 
 class AlbumNegotiationTrack(BaseModel):
@@ -1260,6 +1264,8 @@ class AlbumProcessTrack(BaseModel):
     #: The input this track was mastered from: its delivered mix when the
     #: session has a completed one, otherwise the uploaded original.
     source: MasterSource = "original"
+    #: The delivery report of this track's master (None when it failed).
+    mastering_report: MasteringReport | None = None
 
 
 class AlbumProcessResult(BaseModel):
