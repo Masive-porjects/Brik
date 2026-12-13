@@ -33,6 +33,9 @@ export interface AlbumTrackState {
   master: AlbumMaster | null;
   /** Where this track's mix stands; a delivered mix survives re-analysis. */
   mixStatus: AlbumMixStatus;
+  /** While mixing: the DSP stage the engine reports, and its real progress (0..100). */
+  mixStage: string | null;
+  mixPercent: number;
 }
 
 export type AlbumMixStatus = "idle" | "mixing" | "mixed" | "failed";
@@ -42,6 +45,18 @@ export type AlbumMixStatus = "idle" | "mixing" | "mixed" | "failed";
  * (album-mix-master-steps S1): there is no manual override to disagree with it.
  */
 export const wantsMix = (track: AlbumTrackState): boolean => track.measure?.analysis?.needs_mix ?? false;
+
+/** The Mix step's group: tracks the analysis sent to mixing whose mix isn't delivered yet. */
+export const inMixGroup = (track: AlbumTrackState): boolean =>
+  track.ref !== null && wantsMix(track) && track.mixStatus !== "mixed";
+
+/**
+ * The Master step's group: measured tracks that go straight to mastering or
+ * whose mix is delivered, and have no master yet. A track waiting for its mix
+ * is never mastered (album-mix-master-steps S1).
+ */
+export const inMasterGroup = (track: AlbumTrackState): boolean =>
+  track.ref !== null && track.measure !== null && !inMixGroup(track) && track.master === null;
 
 /** Guest-only processing settings: the project route ignores them. */
 export interface GuestAlbumSettings {

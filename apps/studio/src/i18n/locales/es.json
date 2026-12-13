@@ -1148,7 +1148,6 @@
     },
     "strictMode": "Modo estricto (rechaza canciones con clipping o true peak alto)",
     "analyze": "Analizar álbum",
-    "process": "Masterizar álbum",
     "processing": "Masterizando el álbum…",
     "processingHint": "Masterizando {count} canciones hacia el mismo objetivo. Esto puede tardar unos minutos.",
     "doneTitle": "Álbum masterizado",
@@ -1181,6 +1180,14 @@
       "range": "Rango dinámico",
       "genre": "Género",
       "source": "Medido por el análisis DSP de esta canción."
+    },
+    "mixGroup": "Mezclar ({count})",
+    "masterGroup": "Masterizar ({count})",
+    "mixing": "Mezclando…",
+    "mixProgress": {
+      "title": "Progreso de la mezcla",
+      "track": "Mezclando canción {index} de {total}: {name}",
+      "hint": "Cada etapa la reporta el motor de mezcla DSP en tiempo real."
     }
   },
   "studio": {

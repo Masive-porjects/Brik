@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Activity, AlertCircle, Disc3, Loader2, Plus, Upload, X } from "lucide-react";
+import { Activity, AlertCircle, Disc3, Loader2, Plus, SlidersHorizontal, Upload, X } from "lucide-react";
 import JSZip from "jszip";
 
 import { negotiateAlbum, processAlbum } from "@/adapters/api/album";
@@ -26,6 +26,7 @@ import { createProject } from "@/lib/api";
 import { MAX_UPLOAD_MB, isUploadTooLarge } from "@/shared/config/upload";
 
 import AlbumGenreCard from "./album/AlbumGenreCard";
+import AlbumMixProgress from "./album/AlbumMixProgress";
 import { AlbumDoneCard, AlbumProcessingBar } from "./album/AlbumProgress";
 import AlbumSettingsPanel from "./album/AlbumSettingsPanel";
 import AlbumTrackTable from "./album/AlbumTrackTable";
@@ -35,7 +36,8 @@ import {
   type AlbumMeasure,
   type AlbumTrackState,
   type GuestAlbumSettings,
-  wantsMix,
+  inMasterGroup,
+  inMixGroup,
 } from "./album/types";
 
 /** How often a track's mix job is polled, and how long it may take. */
@@ -44,20 +46,34 @@ const MIX_TIMEOUT_MS = 20 * 60 * 1000;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Mix one album track (S5) and wait for its job; `true` once the mix is delivered. */
-async function mixAlbumTrack(projectId: string, assetId: string): Promise<boolean> {
+interface MixJobProgress {
+  status: string;
+  progress?: number | null;
+  stage?: string | null;
+}
+
+/**
+ * Mix one album track and wait for its job; `true` once the mix is delivered.
+ * Every poll hands on the DSP stage and progress the engine itself reports.
+ */
+async function mixAlbumTrack(
+  projectId: string,
+  assetId: string,
+  onProgress: (stage: string | null, percent: number) => void,
+): Promise<boolean> {
   const { job_id: jobId } = await submitProjectSessionMix(projectId, {}, undefined, assetId);
   const deadline = Date.now() + MIX_TIMEOUT_MS;
   for (;;) {
-    const job = await getProjectJob<{ status: string }>(projectId, jobId);
+    const job = await getProjectJob<MixJobProgress>(projectId, jobId);
     if (job.status === "completed") return true;
     if (job.status === "error" || Date.now() > deadline) return false;
+    onProgress(job.stage ?? null, Math.round(job.progress ?? 0));
     await wait(MIX_POLL_MS);
   }
 }
 import { useAlbumPreview } from "./album/useAlbumPreview";
 
-type Phase = "idle" | "uploading" | "analyzing" | "processing" | "completed";
+type Phase = "idle" | "uploading" | "analyzing" | "mixing" | "processing" | "completed";
 
 interface AlbumSummary {
   target_base_lufs_db: number | null;
@@ -87,6 +103,10 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
   const [guestSettings, setGuestSettings] = useState<GuestAlbumSettings>(DEFAULT_GUEST_SETTINGS);
   const [phase, setPhase] = useState<Phase>("idle");
   const [summary, setSummary] = useState<AlbumSummary | null>(null);
+  /** The rows of the running Mix step, in order ("track 2 of 3"). */
+  const [mixQueue, setMixQueue] = useState<string[]>([]);
+  /** How many tracks the running Master step masters. */
+  const [processingCount, setProcessingCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [zipping, setZipping] = useState(false);
 
@@ -174,6 +194,8 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             measure: (track.ref && byRef.get(track.ref)) || null,
             master: null,
             mixStatus: track.mixStatus === "mixed" ? "mixed" : "idle",
+            mixStage: null,
+            mixPercent: 0,
           })),
         );
         setSummary(null);
@@ -200,6 +222,8 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
         measure: null,
         master: null,
         mixStatus: "idle",
+        mixStage: null,
+        mixPercent: 0,
       }));
 
       setTracks((prev) => [...prev, ...added]);
@@ -237,30 +261,55 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
     [uploadTrack, analyzeAlbum, patchTrack, t],
   );
 
+  /**
+   * The Mix step (album-mix-master-steps S1, S2): mixes, one at a time, only the
+   * tracks the analysis sent to mixing. Tracks bound for mastering are never
+   * touched. A failed mix stops the step and says which track.
+   */
+  const mixAlbum = async () => {
+    const group = tracksRef.current.filter(inMixGroup);
+    if (!signedIn || group.length === 0) return;
+    stopPreview();
+    const after: Phase = summary ? "completed" : "idle";
+    setMixQueue(group.map((track) => track.key));
+    setPhase("mixing");
+    setError(null);
+    try {
+      const projectId = await albumProject();
+      for (const track of group) {
+        if (!track.ref) continue;
+        patchTrack(track.key, { mixStatus: "mixing", mixStage: null, mixPercent: 0 });
+        const mixed = await mixAlbumTrack(projectId, track.ref, (mixStage, mixPercent) =>
+          patchTrack(track.key, { mixStage, mixPercent }),
+        ).catch(() => false);
+        patchTrack(track.key, { mixStatus: mixed ? "mixed" : "failed", mixStage: null, mixPercent: mixed ? 100 : 0 });
+        if (!mixed) {
+          setError(t("album.errors.mix", { name: track.file.name }));
+          break;
+        }
+      }
+    } catch {
+      setError(t("album.errors.process"));
+    }
+    setPhase(after);
+  };
+
+  /**
+   * The Master step: masters only the tracks ready for it (straight to master,
+   * or already mixed), toward the album's one target. Tracks still waiting for
+   * their mix are left alone; their masters already made are kept.
+   */
   const processAlbumMaster = async () => {
-    const refs = refsOf(tracks);
+    const refs = (signedIn ? tracksRef.current.filter(inMasterGroup) : tracksRef.current)
+      .map((track) => track.ref)
+      .filter((ref): ref is string => ref !== null);
     if (refs.length === 0) return;
     stopPreview();
+    setProcessingCount(refs.length);
     setPhase("processing");
     setError(null);
 
     try {
-      // Signed in, the tracks that need a mix are mixed first, one at a time (S5).
-      if (signedIn) {
-        const projectId = await albumProject();
-        for (const track of tracksRef.current) {
-          if (!track.ref || !wantsMix(track) || track.mixStatus === "mixed") continue;
-          patchTrack(track.key, { mixStatus: "mixing" });
-          const mixed = await mixAlbumTrack(projectId, track.ref).catch(() => false);
-          patchTrack(track.key, { mixStatus: mixed ? "mixed" : "failed" });
-          if (!mixed) {
-            setError(t("album.errors.mix", { name: track.file.name }));
-            setPhase("idle");
-            return;
-          }
-        }
-      }
-
       // The project route takes only the album's tracks and target.
       const response = signedIn
         ? await processProjectAlbum<ProjectAlbumProcessTrack>(await albumProject(), {
@@ -290,7 +339,9 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
           warnings: Array.isArray(track.warnings) ? track.warnings : [],
         });
       }
-      setTracks((prev) => prev.map((track) => ({ ...track, master: (track.ref && byRef.get(track.ref)) || null })));
+      setTracks((prev) =>
+        prev.map((track) => ({ ...track, master: (track.ref && byRef.get(track.ref)) || track.master })),
+      );
       setSummary({ target_base_lufs_db: response.target_base_lufs_db, lra_median_lu: response.lra_median_lu });
       setPhase("completed");
     } catch {
@@ -370,7 +421,11 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
 
   const triggerFileInput = () => fileInputRef.current?.click();
 
-  const busy = phase === "uploading" || phase === "analyzing" || phase === "processing";
+  // Every step locks the others: one decision runs at a time (album-mix-master-steps S1).
+  const busy = phase === "uploading" || phase === "analyzing" || phase === "mixing" || phase === "processing";
+  const mixGroup = signedIn ? tracks.filter(inMixGroup) : [];
+  const masterGroup = signedIn ? tracks.filter(inMasterGroup) : tracks.filter((track) => track.ref !== null);
+  const mixingTrack = phase === "mixing" ? tracks.find((track) => track.mixStatus === "mixing") : undefined;
   const allUploaded = tracks.length > 0 && tracks.every((track) => track.uploadStatus === "completed");
   const allMeasured = allUploaded && tracks.every((track) => track.measure !== null);
   const analyses = useMemo(
@@ -491,26 +546,57 @@ export default function AlbumMastering({ signedIn = false }: AlbumMasteringProps
             )}
             {phase === "analyzing" ? t("album.analyzing") : t("album.analyze")}
           </button>
-          {allMeasured && (
+          {/* Step 2, signed in only: mix the tracks the analysis sent to mixing. */}
+          {allMeasured && (mixGroup.length > 0 || phase === "mixing") && (
+            <button
+              type="button"
+              onClick={() => void mixAlbum()}
+              disabled={busy}
+              className={`${actionButton} bg-[var(--accent-primary)] text-[var(--bg-base)] hover:brightness-110`}
+            >
+              {phase === "mixing" ? (
+                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <SlidersHorizontal size={16} aria-hidden="true" />
+              )}
+              {phase === "mixing" ? t("album.mixing") : t("album.mixGroup", { count: mixGroup.length })}
+            </button>
+          )}
+          {/* Step 3: master the tracks ready for it; tracks waiting for a mix are left alone. */}
+          {allMeasured && (masterGroup.length > 0 || phase === "processing") && (
             <button
               type="button"
               onClick={() => void processAlbumMaster()}
               disabled={busy}
-              className={`${actionButton} bg-[var(--accent-primary)] text-[var(--bg-base)] hover:brightness-110`}
+              className={`${actionButton} ${
+                mixGroup.length > 0
+                  ? "border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/10"
+                  : "bg-[var(--accent-primary)] text-[var(--bg-base)] hover:brightness-110"
+              }`}
             >
               {phase === "processing" ? (
                 <Loader2 size={16} className="animate-spin" aria-hidden="true" />
               ) : (
                 <Disc3 size={16} aria-hidden="true" />
               )}
-              {phase === "processing" ? t("album.processing") : t("album.process")}
+              {phase === "processing" ? t("album.processing") : t("album.masterGroup", { count: masterGroup.length })}
             </button>
           )}
         </div>
       )}
 
       <AnimatePresence>
-        {phase === "processing" && <AlbumProcessingBar key="processing" trackCount={tracks.length} />}
+        {mixingTrack && (
+          <AlbumMixProgress
+            key="mixing"
+            name={mixingTrack.file.name}
+            index={mixQueue.indexOf(mixingTrack.key) + 1}
+            total={mixQueue.length}
+            stage={mixingTrack.mixStage}
+            percent={mixingTrack.mixPercent}
+          />
+        )}
+        {phase === "processing" && <AlbumProcessingBar key="processing" trackCount={processingCount} />}
       </AnimatePresence>
 
       <AnimatePresence>

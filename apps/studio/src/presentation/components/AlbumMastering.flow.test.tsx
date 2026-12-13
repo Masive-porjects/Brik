@@ -118,10 +118,10 @@ const negotiated = (genreSource: "detected" | "user" = "detected") => ({
   ],
 });
 
-const mastered = () => ({
+const mastered = (ids: string[] = ["a-2", "a-1"]) => ({
   target_base_lufs_db: -14,
   lra_median_lu: 6,
-  tracks: ["a-2", "a-1"].map((id) => ({
+  tracks: ids.map((id) => ({
     asset_id: id,
     original_filename: null,
     negotiated_target_lufs_db: -14,
@@ -145,7 +145,7 @@ function signedInAlbum() {
   }));
   api.negotiateProjectAlbum.mockResolvedValue(negotiated());
   api.processProjectAlbum.mockResolvedValue(mastered());
-  // uno.wav needs a mix by its verdict: mastering mixes it first (S5).
+  // uno.wav needs a mix by its verdict: the Mix step handles it (album-mix-master-steps S1).
   api.submitProjectSessionMix.mockResolvedValue({ job_id: "job-1", status: "processing", poll_url: "" });
   api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "completed", progress: 100 });
 }
@@ -159,7 +159,8 @@ async function masterSignedIn(role: "user" | "admin") {
   );
   drop(container);
   await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(1));
-  fireEvent.click(await screen.findByRole("button", { name: "album.process" }));
+  fireEvent.click(await screen.findByRole("button", { name: "album.mixGroup:1" }));
+  fireEvent.click(await screen.findByRole("button", { name: "album.masterGroup:2" }));
   await screen.findByText("album.doneTitle");
 }
 
@@ -250,7 +251,7 @@ describe("AlbumMastering mastering progress", () => {
     const { container } = render(<AlbumMastering signedIn />);
     drop(container);
 
-    const process = await screen.findByRole("button", { name: "album.process" });
+    const process = await screen.findByRole("button", { name: "album.masterGroup:1" });
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(container.querySelector(".animate-spin")).toBeNull();
 
@@ -308,7 +309,9 @@ describe("AlbumMastering preview and download by role (S2, S6)", () => {
     const { container } = render(<AlbumMastering />);
     drop(container);
     await waitFor(() => expect(api.negotiateAlbum).toHaveBeenCalledTimes(1));
-    fireEvent.click(await screen.findByRole("button", { name: "album.process" }));
+    // A guest has no mix step: the whole album is mastered.
+    fireEvent.click(await screen.findByRole("button", { name: "album.masterGroup:2" }));
+    expect(screen.queryByRole("button", { name: /album\.mixGroup/ })).toBeNull();
     await screen.findByText("album.doneTitle");
 
     fireEvent.click(within(rowOf("uno.wav")).getByRole("button", { name: "album.playTrack:uno.wav" }));
@@ -318,14 +321,16 @@ describe("AlbumMastering preview and download by role (S2, S6)", () => {
   });
 });
 
-describe("AlbumMastering mix follows the verdict (S1, S4)", () => {
+describe("AlbumMastering mix and master steps (album-mix-master-steps S1, S2)", () => {
   async function measuredAlbum() {
     signedInAlbum();
     const { container } = render(<AlbumMastering signedIn />);
     drop(container);
     await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(1));
-    await screen.findByRole("button", { name: "album.process" });
+    await screen.findByRole("button", { name: "album.mixGroup:1" });
   }
+  const masterButton = (count: number) =>
+    screen.getByRole("button", { name: `album.masterGroup:${count}` }) as HTMLButtonElement;
 
   it("offers no manual mix switch: the analysis alone decides each track's group", async () => {
     await measuredAlbum();
@@ -333,25 +338,68 @@ describe("AlbumMastering mix follows the verdict (S1, S4)", () => {
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     expect(within(rowOf("uno.wav")).getByText("album.status.needsMix")).toBeTruthy();
     expect(within(rowOf("dos.wav")).getByText("album.status.alreadyMastered")).toBeTruthy();
+    // One step per group: mix the track that needs it, master the one that is ready.
+    expect(masterButton(1)).toBeTruthy();
   });
 
-  it("mixes only the tracks whose analysis needs it, and the badge says so", async () => {
+  it("Mix mixes only the tracks that need it and masters nothing", async () => {
     await measuredAlbum();
 
-    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
-    await screen.findByText("album.doneTitle");
+    fireEvent.click(screen.getByRole("button", { name: "album.mixGroup:1" }));
 
+    await waitFor(() => expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy());
     expect(api.submitProjectSessionMix).toHaveBeenCalledTimes(1);
     expect(api.submitProjectSessionMix).toHaveBeenCalledWith("p-album", {}, undefined, "a-1");
-    expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy();
-    expect(within(rowOf("dos.wav")).getByText("album.status.alreadyMastered")).toBeTruthy();
+    expect(api.processProjectAlbum).not.toHaveBeenCalled();
+    // Nothing left to mix; the mixed track joins the master group.
+    expect(screen.queryByRole("button", { name: /album\.mixGroup/ })).toBeNull();
+    expect(masterButton(2)).toBeTruthy();
   });
 
-  it("a failed mix stops before mastering and the badge says so", async () => {
+  it("while a track mixes, every other step is locked and the real DSP stage is shown", async () => {
+    await measuredAlbum();
+    let finish: (() => void) | null = null;
+    api.getProjectJob
+      .mockResolvedValueOnce({ job_id: "job-1", status: "processing", progress: 40, stage: "eq" })
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ job_id: "job-1", status: "completed", progress: 100 });
+          }),
+      );
+
+    fireEvent.click(screen.getByRole("button", { name: "album.mixGroup:1" }));
+
+    await screen.findByText("mezcla.stages.eq");
+    expect(within(rowOf("uno.wav")).getByText("40%")).toBeTruthy();
+    expect(masterButton(1).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "album.analyze" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByLabelText("analysis.genreEdit")).toBeNull();
+
+    await waitFor(() => expect(finish).not.toBeNull(), { timeout: 5000 });
+    (finish as unknown as () => void)();
+    await waitFor(() => expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy());
+  }, 10000);
+
+  it("Master first masters only the ready tracks and leaves the ones that need a mix alone", async () => {
+    await measuredAlbum();
+    api.processProjectAlbum.mockResolvedValue(mastered(["a-2"]));
+
+    fireEvent.click(masterButton(1));
+    await screen.findByText("album.doneTitle");
+
+    expect(api.processProjectAlbum).toHaveBeenCalledWith("p-album", { assetIds: ["a-2"], targetLufsDb: -14 });
+    expect(api.submitProjectSessionMix).not.toHaveBeenCalled();
+    expect(within(rowOf("uno.wav")).getByText("album.status.needsMix")).toBeTruthy();
+    // The track that needs a mix is still waiting for its own step.
+    expect(screen.getByRole("button", { name: "album.mixGroup:1" })).toBeTruthy();
+  });
+
+  it("a failed mix says so and masters nothing", async () => {
     await measuredAlbum();
     api.getProjectJob.mockResolvedValue({ job_id: "job-1", status: "error", progress: 0 });
 
-    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
+    fireEvent.click(screen.getByRole("button", { name: "album.mixGroup:1" }));
 
     await screen.findByText("album.errors.mix:uno.wav");
     expect(api.processProjectAlbum).not.toHaveBeenCalled();
@@ -360,8 +408,8 @@ describe("AlbumMastering mix follows the verdict (S1, S4)", () => {
 
   it("a mixed track stays mixed after the album is measured again", async () => {
     await measuredAlbum();
-    fireEvent.click(screen.getByRole("button", { name: "album.process" }));
-    await screen.findByText("album.doneTitle");
+    fireEvent.click(screen.getByRole("button", { name: "album.mixGroup:1" }));
+    await waitFor(() => expect(within(rowOf("uno.wav")).getByText("album.status.mixed")).toBeTruthy());
 
     fireEvent.click(screen.getByRole("button", { name: "album.analyze" }));
     await waitFor(() => expect(api.negotiateProjectAlbum).toHaveBeenCalledTimes(2));

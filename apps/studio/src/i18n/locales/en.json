@@ -1148,7 +1148,6 @@
     },
     "strictMode": "Strict mode (rejects songs with clipping or a high true peak)",
     "analyze": "Analyze album",
-    "process": "Master album",
     "processing": "Mastering the album…",
     "processingHint": "Mastering {count} songs toward the same target. This can take a few minutes.",
     "doneTitle": "Album mastered",
@@ -1181,6 +1180,14 @@
       "range": "Loudness range",
       "genre": "Genre",
       "source": "Measured by this track's DSP analysis."
+    },
+    "mixGroup": "Mix ({count})",
+    "masterGroup": "Master ({count})",
+    "mixing": "Mixing…",
+    "mixProgress": {
+      "title": "Mix progress",
+      "track": "Mixing track {index} of {total}: {name}",
+      "hint": "Each stage is reported live by the DSP mix engine."
     }
   },
   "studio": {

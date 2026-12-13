@@ -128,6 +128,9 @@ export default function AlbumTrackTable({
                                 <Loader2 size={10} className="animate-spin" aria-hidden="true" />
                               )}
                               {t(`album.status.${trackStatusOf(analysis, track.mixStatus)}`)}
+                              {track.mixStatus === "mixing" && analysis.needs_mix && (
+                                <span className="tabular-nums">{`${track.mixPercent}%`}</span>
+                              )}
                             </span>
                             <AlbumAnalysisInfo name={name} analysis={analysis} lraLu={measure.input_lra_lu} />
                           </span>
