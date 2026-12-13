@@ -10,6 +10,7 @@ import type { StemSplitResult } from "@/lib/api";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 import { saveMedia } from "@/adapters/api/mediaDownload";
 
@@ -310,8 +311,9 @@ function StemCard({
           </button>
         </div>
 
-        {/* Download: admins only (role gating S3) */}
-        {canDownload && stemHref && (
+        {/* Download: admins only (role gating S3); locked for a common user */}
+        {stemHref && (
+          <PremiumLock locked={!canDownload}>
           <a
             href={stemHref}
             download={`${stem.name}.wav`}
@@ -330,6 +332,7 @@ function StemCard({
           >
             <Download size={13} />
           </a>
+          </PremiumLock>
         )}
       </div>
     </div>

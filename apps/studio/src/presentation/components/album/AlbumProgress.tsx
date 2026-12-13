@@ -6,6 +6,7 @@ import { CheckCircle2, Download, Headphones, Loader2 } from "lucide-react";
 import { useTranslation } from "@/i18n/useTranslation";
 
 import { formatDb } from "./types";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 
 /**
  * Mastering is one synchronous request: there is no real percentage to show,
@@ -42,7 +43,7 @@ interface AlbumDoneCardProps {
   trackCount: number;
   targetLufs: number | null;
   lraMedian: number | null;
-  /** Admins only (S2): a common user listens in the app and downloads nothing. */
+  /** Admins only (S2): a common user listens in the app and sees the download locked. */
   canDownload: boolean;
   zipping: boolean;
   onDownloadZip: () => void;
@@ -81,7 +82,7 @@ export function AlbumDoneCard({
           {t("album.listenHint")}
         </p>
       </div>
-      {canDownload && (
+      <PremiumLock locked={!canDownload}>
         <button
           type="button"
           onClick={onDownloadZip}
@@ -96,7 +97,7 @@ export function AlbumDoneCard({
           )}
           {zipping ? t("album.preparingZip") : t("album.downloadZip")}
         </button>
-      )}
+      </PremiumLock>
     </motion.section>
   );
 }

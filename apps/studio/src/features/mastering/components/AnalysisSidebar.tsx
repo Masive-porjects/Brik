@@ -12,6 +12,7 @@ import { isPresetCompleted } from "@/lib/audioUtils";
 import type { MasteringTab } from "@/presentation/components/dock/types";
 import { useTranslation } from "@/i18n/useTranslation";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 
 // Loaded on demand like the canvas panels (Bloque 5C F).
 const AnalysisPanel = dynamic(() => import("@/presentation/components/AnalysisPanel"), {
@@ -49,7 +50,8 @@ export default function AnalysisSidebar({
   // The genre is editable on a project session only (the change is kept on the project).
   const mastering = useOptionalMastering();
   const onGenreChange = session?.project_id ? mastering?.handleGenreChange : undefined;
-  // Downloads are for admins only (role gating S3); the share card stays.
+  // Downloads are for admins only (role gating S3): a common user sees them
+  // locked, with a "premium users only" note. The share card stays.
   const canDownload = useHasFullAccess();
 
   return (
@@ -88,14 +90,11 @@ export default function AnalysisSidebar({
               {/* Botones de Descarga */}
               {session?.mastered_path && (
                 <div className="space-y-2">
-                  {canDownload && (
                   <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-widest">
                     {t("common.download", "Descargar")}
                   </p>
-                  )}
                   <div className="flex gap-2">
-                    {canDownload && (
-                    <>
+                    <PremiumLock locked={!canDownload}>
                     <button
                       onClick={() => onDownload("wav")}
                       disabled={isDownloading}
@@ -124,6 +123,8 @@ export default function AnalysisSidebar({
                         "WAV"
                       )}
                     </button>
+                    </PremiumLock>
+                    <PremiumLock locked={!canDownload}>
                     <button
                       onClick={() => onDownload("mp3")}
                       disabled={isDownloading}
@@ -152,8 +153,7 @@ export default function AnalysisSidebar({
                         "MP3"
                       )}
                     </button>
-                    </>
-                    )}
+                    </PremiumLock>
                     <ShareCard
                       sessionId={session.session_id}
                       originalPath={session.original_path}

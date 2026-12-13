@@ -801,7 +801,24 @@
     "warnings": "Advertencias detectadas",
     "pillMaster": "Master",
     "showFullReport": "Ver reporte completo",
-    "backToSummary": "Volver al resumen compacto"
+    "backToSummary": "Volver al resumen compacto",
+    "engine": {
+      "title": "Reporte del motor",
+      "modeTransparent": "Transparente",
+      "modeCreative": "Creativo",
+      "noPlatform": "sin plataforma",
+      "platformCustom": "Personalizado",
+      "targetLufs": "LUFS objetivo",
+      "measuredLufs": "LUFS medidos",
+      "truePeak": "Pico verdadero",
+      "lra": "LRA",
+      "crest": "Factor de cresta",
+      "sampleRate": "Muestreo",
+      "bitDepth": "Profundidad de bits",
+      "passthrough": "Paso directo: tu audio salió igual que entró ({detail}).",
+      "containerOnly": "solo cambio de contenedor",
+      "containerOnlyBits": "solo cambio de contenedor a {bits} bits"
+    }
   },
   "errors": {
     "fileTooLarge": "El archivo es demasiado grande (máximo {maxMb} MB). Prueba comprimirlo o exportar en WAV 16-bit / MP3 320 kbps.",
@@ -1411,6 +1428,7 @@
   "access": {
     "aiAdminOnly": "Las funciones de IA están disponibles solo para cuentas de administrador.",
     "voiceAdminOnlyTitle": "El asistente de voz no está disponible",
-    "voiceAdminOnlyBody": "Esta función de IA está disponible solo para cuentas de administrador. Puedes seguir cargando, analizando y masterizando tu audio en el estudio."
+    "voiceAdminOnlyBody": "Esta función de IA está disponible solo para cuentas de administrador. Puedes seguir cargando, analizando y masterizando tu audio en el estudio.",
+    "premiumOnly": "Solo para usuarios premium"
   }
 }

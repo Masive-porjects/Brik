@@ -267,16 +267,20 @@ describe("AlbumMastering mastering progress", () => {
 });
 
 describe("AlbumMastering preview and download by role (S2, S6)", () => {
-  it("a common user can play every master in the app but gets no ZIP download", async () => {
+  it("a common user can play every master in the app and sees the ZIP download locked, with a premium note", async () => {
     await masterSignedIn("user");
     expect(within(rowOf("uno.wav")).getByRole("button", { name: "album.playTrack:uno.wav" })).toBeTruthy();
     expect(within(rowOf("dos.wav")).getByRole("button", { name: "album.playTrack:dos.wav" })).toBeTruthy();
-    expect(screen.queryByText("album.downloadZip")).toBeNull();
+    const zip = screen.getByRole("button", { name: "album.downloadZip" });
+    expect(zip.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(zip);
+    expect(api.downloadProjectAlbumTrack).not.toHaveBeenCalled();
+    expect(screen.getByText("access.premiumOnly")).toBeTruthy();
   });
 
   it("an admin gets the ZIP download", async () => {
     await masterSignedIn("admin");
-    expect(screen.getByRole("button", { name: "album.downloadZip" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "album.downloadZip" }).getAttribute("aria-disabled")).toBeNull();
   });
 
   it("play asks the album's playback URL of that track by asset id", async () => {

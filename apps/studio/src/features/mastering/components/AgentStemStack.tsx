@@ -14,6 +14,7 @@ import { useAgentStudioStore } from "../store/agentStudioStore";
 import { useAudioPlayerStore } from "@/features/audio/store/audioPlayerStore";
 import { useShallow } from "zustand/react/shallow";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 import { attachmentHref } from "@/adapters/api/mediaDownload";
 
 /**
@@ -96,8 +97,10 @@ interface StemLaneProps {
   isActive: boolean;
   onToggle: (name: StemName) => void;
   onLoaded: (index: number) => void;
-  /** Descarga el stem individual. Sin él (usuario sin acceso total) no hay botón. */
+  /** Descarga el stem individual. Sin él no hay botón. */
   onDownload?: (name: StemName) => void;
+  /** Usuario sin acceso total: el botón se ve bloqueado y avisa que es premium. */
+  downloadLocked: boolean;
   /** Está descargando este stem en este momento. */
   downloading: StemName | null;
 }
@@ -112,6 +115,7 @@ function StemLane({
   onToggle,
   onLoaded,
   onDownload,
+  downloadLocked,
   downloading,
 }: StemLaneProps) {
   const { t } = useTranslation();
@@ -241,6 +245,7 @@ function StemLane({
       </motion.button>
 
       {onDownload && (
+      <PremiumLock locked={downloadLocked}>
       <motion.button
         type="button"
         onClick={() => onDownload(stem.name)}
@@ -259,6 +264,7 @@ function StemLane({
           <Download size={12} />
         )}
       </motion.button>
+      </PremiumLock>
       )}
 
       <span className="flex w-[68px] min-w-[44px] shrink items-center gap-1 sm:w-[86px] sm:shrink-0">
@@ -429,7 +435,8 @@ export default function AgentStemStack({
   }, [playGlobalAudio, studio]);
 
   const [downloading, setDownloading] = useState<StemName | null>(null);
-  // Downloads are for admins only (role gating S3); playback stays for everyone.
+  // Downloads are for admins only (role gating S3): a common user sees them
+  // locked, with a "premium users only" note. Playback stays for everyone.
   const canDownload = useHasFullAccess();
 
   const handleDownload = useCallback(
@@ -522,7 +529,8 @@ export default function AgentStemStack({
             isActive={active === stem.name}
             onToggle={handleToggle}
             onLoaded={handleLoaded}
-            onDownload={canDownload ? handleDownload : undefined}
+            onDownload={handleDownload}
+            downloadLocked={!canDownload}
             downloading={downloading === stem.name ? stem.name : null}
           />
         ))}

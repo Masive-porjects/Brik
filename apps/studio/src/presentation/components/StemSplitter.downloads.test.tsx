@@ -1,6 +1,7 @@
 /**
  * The splitter's per-stem WAV links are downloads: admins only (role gating
- * S3). A common user still hears and mixes the stems.
+ * S3). A common user sees them locked with a premium note on click
+ * (album-mix-master-steps S5), and still hears and mixes the stems.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -56,10 +57,14 @@ function splitterAs(role: "user" | "admin") {
 }
 
 describe("StemSplitter stem downloads by role", () => {
-  it("a common user gets no WAV download link", () => {
+  it("a common user sees each WAV download locked, with no file link, and a click shows the premium note", () => {
     const { container } = splitterAs("user");
-    expect(container.querySelectorAll("a[download]")).toHaveLength(0);
-    expect(screen.queryAllByTitle("Descargar WAV")).toHaveLength(0);
+    expect(container.querySelectorAll("a[download], a[href]")).toHaveLength(0);
+    const locked = screen.getAllByTitle("Descargar WAV");
+    expect(locked.length).toBeGreaterThan(0);
+    expect(locked.every((el) => el.getAttribute("aria-disabled") === "true")).toBe(true);
+    fireEvent.click(locked[0]);
+    expect(screen.getByText("access.premiumOnly")).toBeTruthy();
   });
 
   it("an admin gets a WAV download link per stem", () => {

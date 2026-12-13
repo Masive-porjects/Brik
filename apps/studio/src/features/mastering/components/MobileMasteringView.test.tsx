@@ -4,7 +4,7 @@
  * is now reserved while the session loads.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("@/i18n/useTranslation", () => ({
   useTranslation: () => ({
@@ -76,7 +76,7 @@ describe("MobileMasteringView master report (Bloque 5B review H1)", () => {
 
 describe("MobileMasteringView master download by role (role gating S3)", () => {
   const mastered = { session_id: "s-1", mastered_path: "/m.wav" };
-  const viewAs = (role: "user" | "admin") =>
+  const viewAs = (role: "user" | "admin", onDownload = vi.fn()) =>
     render(
       <AuthRoleProvider role={role}>
         <MobileMasteringView
@@ -90,24 +90,29 @@ describe("MobileMasteringView master download by role (role gating S3)", () => {
           error={null}
           onPresetSelect={vi.fn()}
           onProcess={vi.fn()}
-          onDownload={vi.fn()}
+          onDownload={onDownload}
           isDownloading={false}
           renderTabContent={() => null}
         />
       </AuthRoleProvider>,
     );
 
-  it("a common user keeps the player and gets no download buttons", () => {
-    viewAs("user");
+  it("a common user keeps the player and sees the downloads locked, with a premium note on click", () => {
+    const onDownload = vi.fn();
+    viewAs("user", onDownload);
     expect(screen.getByTestId("player")).toBeTruthy();
-    expect(screen.queryByText("WAV (24-bit)")).toBeNull();
-    expect(screen.queryByText("MP3 (320kbps)")).toBeNull();
-    expect(screen.queryByText("Descargar master")).toBeNull();
+    const wav = screen.getByRole("button", { name: "WAV (24-bit)" });
+    expect(wav.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "MP3 (320kbps)" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(wav);
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(screen.getByText("access.premiumOnly")).toBeTruthy();
   });
 
   it("an admin gets the WAV and MP3 downloads", () => {
     viewAs("admin");
     expect(screen.getByText("WAV (24-bit)")).toBeTruthy();
     expect(screen.getByText("MP3 (320kbps)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "WAV (24-bit)" }).getAttribute("aria-disabled")).toBeNull();
   });
 });

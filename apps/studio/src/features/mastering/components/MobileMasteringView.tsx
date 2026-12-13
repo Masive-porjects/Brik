@@ -14,6 +14,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
 import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 
 interface MobileMasteringViewProps {
   session: SessionData | null;
@@ -51,7 +52,8 @@ export default function MobileMasteringView({
   mixGate,
 }: MobileMasteringViewProps) {
   const { t } = useTranslation();
-  // Downloads are for admins only (role gating S3); playback stays for everyone.
+  // Downloads are for admins only (role gating S3): a common user sees them
+  // locked, with a "premium users only" note. Playback stays for everyone.
   const canDownload = useHasFullAccess();
   const sources = session ? playerSources(session, activePresetId) : null;
 
@@ -154,12 +156,13 @@ export default function MobileMasteringView({
           </button>
 
           {/* Botones de descarga */}
-          {canDownload && session?.mastered_path && (
+          {session?.mastered_path && (
             <div className="mt-4 space-y-2">
               <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-widest text-center">
                 {t("mastering.downloadMaster", "Descargar master")}
               </p>
               <div className="flex gap-2">
+                <PremiumLock locked={!canDownload}>
                 <button
                   onClick={() => onDownload("wav")}
                   disabled={isDownloading}
@@ -188,6 +191,8 @@ export default function MobileMasteringView({
                     "WAV (24-bit)"
                   )}
                 </button>
+                </PremiumLock>
+                <PremiumLock locked={!canDownload}>
                 <button
                   onClick={() => onDownload("mp3")}
                   disabled={isDownloading}
@@ -216,6 +221,7 @@ export default function MobileMasteringView({
                     "MP3 (320kbps)"
                   )}
                 </button>
+                </PremiumLock>
               </div>
             </div>
           )}

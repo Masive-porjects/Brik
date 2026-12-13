@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { MasteringReport } from "@/lib/api";
 import { AlertTriangle, Info } from "lucide-react";
+import { useTranslation } from "@/i18n/useTranslation";
 
 /* ── MasteringReportCard ────────────────────────────────────
    Makes the engine's delivery work VISIBLE: the mode + platform
@@ -20,12 +21,12 @@ interface MasteringReportCardProps {
   headerAction?: ReactNode;
 }
 
+/* Brand names stay as they are; `custom` is translated in the card. */
 const PLATFORM_LABELS: Record<string, string> = {
   spotify: "Spotify",
   apple_music: "Apple Music",
   youtube: "YouTube",
   tidal: "Tidal",
-  custom: "Personalizado",
 };
 
 /* 44100 → "44.1k", 48000 → "48k" */
@@ -61,7 +62,12 @@ export default function MasteringReportCard({
   platform,
   headerAction,
 }: MasteringReportCardProps) {
-  const platformLabel = platform ? (PLATFORM_LABELS[platform] ?? platform) : "sin plataforma";
+  const { t } = useTranslation();
+  const platformLabel = !platform
+    ? t("report.engine.noPlatform")
+    : platform === "custom"
+      ? t("report.engine.platformCustom")
+      : (PLATFORM_LABELS[platform] ?? platform);
   const srSame =
     report.input_sr !== null &&
     report.output_sr !== null &&
@@ -86,7 +92,7 @@ export default function MasteringReportCard({
       {/* ── Header: mode + platform badge ── */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          Reporte del motor
+          {t("report.engine.title")}
         </span>
         <span
           className="ml-auto text-[9px] font-medium uppercase tracking-widest px-2 py-0.5 rounded-full"
@@ -96,7 +102,10 @@ export default function MasteringReportCard({
             color: "var(--accent-primary)",
           }}
         >
-          {mode === "transparent" ? "Transparente" : "Creativo"} · {platformLabel}
+          {mode === "transparent"
+            ? t("report.engine.modeTransparent")
+            : t("report.engine.modeCreative")}{" "}
+          · {platformLabel}
         </span>
         {headerAction && <div className="ml-2 shrink-0">{headerAction}</div>}
       </div>
@@ -104,23 +113,23 @@ export default function MasteringReportCard({
       {/* ── Metrics grid ── */}
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-x-4 gap-y-2.5">
         <Metric
-          label="LUFS objetivo"
+          label={t("report.engine.targetLufs")}
           value={report.target_lufs === null ? "—" : formatNum(report.target_lufs, "LUFS")}
         />
-        <Metric label="LUFS medidos" value={formatNum(report.lufs_i, "LUFS")} />
+        <Metric label={t("report.engine.measuredLufs")} value={formatNum(report.lufs_i, "LUFS")} />
         <Metric
-          label="True peak"
+          label={t("report.engine.truePeak")}
           value={
             report.true_peak_dbtp === null
               ? "—"
               : `${report.true_peak_dbtp.toFixed(2)} dBTP`
           }
         />
-        <Metric label="LRA" value={formatNum(report.lra, "LU")} />
-        <Metric label="Crest" value={formatNum(report.crest_factor_db, "dB")} />
-        <Metric label="Sample rate" value={srCell} />
+        <Metric label={t("report.engine.lra")} value={formatNum(report.lra, "LU")} />
+        <Metric label={t("report.engine.crest")} value={formatNum(report.crest_factor_db, "dB")} />
+        <Metric label={t("report.engine.sampleRate")} value={srCell} />
         <Metric
-          label="Bit depth"
+          label={t("report.engine.bitDepth")}
           value={report.output_bit_depth === null ? "—" : `${report.output_bit_depth}-bit`}
         />
       </div>
@@ -137,11 +146,12 @@ export default function MasteringReportCard({
         >
           <Info size={12} className="shrink-0 mt-0.5" />
           <span>
-            Passthrough: tu audio salió igual que entró (
-            {report.output_bit_depth === null
-              ? "solo cambio de contenedor"
-              : `solo cambio de contenedor a ${report.output_bit_depth}-bit`}
-            ).
+            {t("report.engine.passthrough", {
+              detail:
+                report.output_bit_depth === null
+                  ? t("report.engine.containerOnly")
+                  : t("report.engine.containerOnlyBits", { bits: report.output_bit_depth }),
+            })}
           </span>
         </div>
       )}

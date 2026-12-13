@@ -113,7 +113,8 @@ describe("AgentStemStack on a project with stems", () => {
 });
 
 describe("AgentStemStack stem downloads by role (role gating S3)", () => {
-  it("a common user can play the stems but gets no download button", async () => {
+  it("a common user can play the stems and sees each download locked, with a premium note on click", async () => {
+    vi.mocked(attachmentHref).mockClear();
     render(
       <AuthRoleProvider role="user">
         <AgentStemStack studio={fakeStudio(["vocals", "drums"])} />
@@ -121,7 +122,12 @@ describe("AgentStemStack stem downloads by role (role gating S3)", () => {
     );
 
     await waitFor(() => expect(screen.getAllByLabelText("productor.stemPlay").length).toBe(2));
-    expect(screen.queryAllByLabelText("productor.downloadStem")).toHaveLength(0);
+    const locked = screen.getAllByLabelText("productor.downloadStem");
+    expect(locked).toHaveLength(2);
+    expect(locked.every((el) => el.getAttribute("aria-disabled") === "true")).toBe(true);
+    fireEvent.click(locked[0]);
+    expect(attachmentHref).not.toHaveBeenCalled();
+    expect(screen.getByText("access.premiumOnly")).toBeTruthy();
   });
 
   it("an admin gets a download button per stem", async () => {

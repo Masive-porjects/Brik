@@ -28,7 +28,7 @@ const TRACK = {
   masters: [],
 };
 
-const legacy = vi.hoisted(() => ({ tracks: [] as unknown[], totalCount: 0 }));
+const legacy = vi.hoisted(() => ({ tracks: [] as unknown[], totalCount: 0, download: vi.fn() }));
 
 vi.mock("../hooks/useTrackHistory", () => ({
   useTrackHistory: () => ({
@@ -45,7 +45,7 @@ vi.mock("../hooks/useTrackHistory", () => ({
     handlePageChange: vi.fn(),
     handlePageSizeChange: vi.fn(),
     handleDeleteTrack: vi.fn(),
-    handleDownloadMaster: vi.fn(),
+    handleDownloadMaster: legacy.download,
     refresh: vi.fn(),
   }),
 }));
@@ -139,14 +139,19 @@ describe("LibraryView master download by role (role gating S3)", () => {
     legacy.totalCount = 1;
   });
 
-  it("a common user gets no master download button", () => {
+  it("a common user sees the master download locked, a click only shows the premium note", () => {
+    legacy.download.mockClear();
     render(
       <AuthRoleProvider role="user">
         <LibraryView {...base} />
       </AuthRoleProvider>
     );
     expect(screen.getByText("Toma vieja")).toBeTruthy();
-    expect(screen.queryByTitle("Descargar Master")).toBeNull();
+    const button = screen.getByTitle("Descargar Master");
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(legacy.download).not.toHaveBeenCalled();
+    expect(screen.getByText("access.premiumOnly")).toBeTruthy();
   });
 
   it("an admin gets the master download button", () => {
@@ -155,6 +160,6 @@ describe("LibraryView master download by role (role gating S3)", () => {
         <LibraryView {...base} />
       </AuthRoleProvider>
     );
-    expect(screen.getByTitle("Descargar Master")).toBeTruthy();
+    expect(screen.getByTitle("Descargar Master").getAttribute("aria-disabled")).toBeNull();
   });
 });

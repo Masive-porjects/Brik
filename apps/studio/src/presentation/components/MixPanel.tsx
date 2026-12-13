@@ -26,6 +26,7 @@ import AgentStemStack from "@/features/mastering/components/AgentStemStack";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { useTranslation } from "@/i18n";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 
 /* ── Módulo: tokens semánticos de globals.css (dark por defecto,
    light con html[data-theme="light"]). Los acentos de marca (verde
@@ -392,7 +393,8 @@ export default function MixPanel({
     : null;
   // The file behind the download button: a blob (guest) or a signed URL.
   const mixDownloadHref = useMediaSrc(audioSrc).src;
-  // Downloads are for admins only (role gating S3); playback stays.
+  // Downloads are for admins only (role gating S3): a common user sees them
+  // locked, with a "premium users only" note. Playback stays.
   const canDownload = useHasFullAccess();
   const analysis = mixResult ?? sessionMixAnalysis ?? null;
 
@@ -1026,7 +1028,8 @@ export default function MixPanel({
             <X size={13} strokeWidth={2.5} />
             {t("mezcla.cancelMixLabel")}
           </button>
-          {canDownload && hasMixed && mixDownloadHref && studioKey && (
+          {hasMixed && mixDownloadHref && studioKey && (
+            <PremiumLock locked={!canDownload}>
             <a
               href={mixDownloadHref}
               download="mix.wav"
@@ -1050,6 +1053,7 @@ export default function MixPanel({
               <Download size={13} />
               {t("mezcla.downloadWav")}
             </a>
+            </PremiumLock>
           )}
         </div>
       </div>

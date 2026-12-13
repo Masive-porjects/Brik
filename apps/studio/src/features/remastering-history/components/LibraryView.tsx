@@ -28,6 +28,7 @@ import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { useTrackHistory } from "../hooks/useTrackHistory";
 import ProjectList from "@/features/projects/components/ProjectList";
 import Pagination from "@/presentation/components/ui/Pagination";
+import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 import type { Track, TrackFilterStatus } from "@/features/tracks";
 
 interface LibraryViewProps {
@@ -81,7 +82,8 @@ export default function LibraryView({
 }: LibraryViewProps) {
   const legacyReadOnly = Boolean(onOpenProject);
   const { t } = useTranslation();
-  // Downloads are for admins only (role gating S3).
+  // Downloads are for admins only (role gating S3): a common user sees them
+  // locked, with a "premium users only" note.
   const canDownload = useHasFullAccess();
   const {
     tracks,
@@ -479,8 +481,9 @@ export default function LibraryView({
 
                       {/* Actions */}
                       <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                        {/* Download Master Button if mastered (admins only) */}
-                        {canDownload && hasMasters && (
+                        {/* Download Master Button if mastered (locked for common users) */}
+                        {hasMasters && (
+                          <PremiumLock locked={!canDownload}>
                           <button
                             type="button"
                             onClick={() => handleDownload(track)}
@@ -493,6 +496,7 @@ export default function LibraryView({
                               {downloadingId === track.id ? "..." : "Master"}
                             </span>
                           </button>
+                          </PremiumLock>
                         )}
 
                         {/* Continue Mastering Button / Active Return Button. Next to

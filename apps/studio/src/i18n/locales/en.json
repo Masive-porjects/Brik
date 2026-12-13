@@ -801,7 +801,24 @@
     "warnings": "Detected warnings",
     "pillMaster": "Master",
     "showFullReport": "Show the full report",
-    "backToSummary": "Back to the summary"
+    "backToSummary": "Back to the summary",
+    "engine": {
+      "title": "Engine report",
+      "modeTransparent": "Transparent",
+      "modeCreative": "Creative",
+      "noPlatform": "no platform",
+      "platformCustom": "Custom",
+      "targetLufs": "Target LUFS",
+      "measuredLufs": "Measured LUFS",
+      "truePeak": "True peak",
+      "lra": "LRA",
+      "crest": "Crest factor",
+      "sampleRate": "Sample rate",
+      "bitDepth": "Bit depth",
+      "passthrough": "Passthrough: your audio came out as it went in ({detail}).",
+      "containerOnly": "container change only",
+      "containerOnlyBits": "container change only, to {bits}-bit"
+    }
   },
   "errors": {
     "fileTooLarge": "The file is too large (maximum {maxMb} MB). Try compressing it or exporting as 16-bit WAV / 320 kbps MP3.",
@@ -1411,6 +1428,7 @@
   "access": {
     "aiAdminOnly": "AI features are available to admin accounts only.",
     "voiceAdminOnlyTitle": "The voice assistant is not available",
-    "voiceAdminOnlyBody": "This AI feature is available to admin accounts only. You can still upload, analyze and master your audio in the studio."
+    "voiceAdminOnlyBody": "This AI feature is available to admin accounts only. You can still upload, analyze and master your audio in the studio.",
+    "premiumOnly": "Premium users only"
   }
 }
