@@ -16,6 +16,12 @@ describe("auth middleware matcher", () => {
     expect(runsOn("/sitemap.xml")).toBe(false);
   });
 
+  it("leaves the PWA manifest to a signed-out phone (mobile shell S7)", () => {
+    expect(runsOn("/manifest.webmanifest")).toBe(false);
+    // Only that exact file: a lookalike page is still guarded.
+    expect(runsOn("/manifest.webmanifest/x")).toBe(true);
+  });
+
   it("still guards the studio pages", () => {
     expect(runsOn("/mezclas")).toBe(true);
     expect(runsOn("/upload")).toBe(true);
