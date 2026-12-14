@@ -529,6 +529,14 @@ body {
   }
 }
 
+/* Mobile shell (NEXT_PUBLIC_MOBILE_SHELL=1 on a mobile context): the floating
+   dock and delivery button give way to the 56px bottom bar, which marks the
+   document while it is up. Scroll areas then clear only the bar, the home
+   indicator and a small gap. Higher specificity than the :root rules above. */
+:root[data-mobile-shell="on"] {
+  --dock-clearance: calc(56px + env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
 .pb-dock {
   padding-bottom: var(--dock-clearance);
 }

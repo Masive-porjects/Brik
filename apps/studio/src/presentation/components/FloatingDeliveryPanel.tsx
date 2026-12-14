@@ -6,12 +6,15 @@ import DeliveryPanel from "@/components/DeliveryPanel";
 import IconButton from "@/components/ui/IconButton";
 import { SlidersVertical, X } from "lucide-react";
 import { useTranslation } from "@/i18n";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
 
 /* ── FloatingDeliveryPanel ────────────────────────────────
    FAB + floating sheet for the delivery controls. The studio canvas
    stays clean: nothing pushes the module column down — the sheet is a
    fixed overlay (z-50, por debajo de modales/error y del ModuleSheet)
-   que el usuario abre solo cuando quiere configurar la entrega. */
+   que el usuario abre solo cuando quiere configurar la entrega.
+   With the mobile shell on, "Entrega" lives in the bottom bar
+   (MobileBottomBar) instead, so this floating button renders nothing. */
 
 interface FloatingDeliveryPanelProps {
   params: MasteringParameters;
@@ -27,6 +30,8 @@ export default function FloatingDeliveryPanel({
 }: FloatingDeliveryPanelProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const mobileShell = useMobileShell();
+  if (mobileShell) return null;
   const right = avoidRight ? "right-4 md:right-[22rem] 2xl:right-[26rem]" : "right-4";
 
   return (

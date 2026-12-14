@@ -514,6 +514,7 @@ function MezclasContent() {
                           rightPanelOpen={rightPanelOpen}
                           processingProgress={workflow.processing ? workflow.progress : 0}
                           lufs={lufsReading(workflow.session)}
+                          delivery={{ params: workflow.params, onChange: workflow.setParams }}
                         />
                       )}
                     </>
@@ -663,6 +664,7 @@ function MezclasContent() {
                         rightPanelOpen={rightPanelOpen}
                         processingProgress={workflow.processing ? workflow.progress : 0}
                         lufs={lufsReading(workflow.session)}
+                        delivery={{ params: workflow.params, onChange: workflow.setParams }}
                       />
                     )}
                     </>

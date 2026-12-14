@@ -20,6 +20,14 @@ vi.mock("@/shared/hooks/useFeatures", () => ({
   }),
 }));
 vi.mock("./DockTelemetryTile", () => ({ LufsTile: () => null, MotorTile: () => null, ProgressTile: () => null }));
+vi.mock("@/components/DeliveryPanel", () => ({
+  default: ({ params, onChange }: { params: unknown; onChange: unknown }) => (
+    <div data-testid="delivery-panel" data-params={JSON.stringify(params)} data-same-onchange={String(onChange === deliveryOnChange)} />
+  ),
+}));
+
+const deliveryOnChange = vi.fn();
+const deliveryParams = { target_lufs_db: -14 } as never;
 
 import ModuleNavigator from "./ModuleNavigator";
 
@@ -30,17 +38,18 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const navigator = (onSelect = vi.fn()) => {
-  render(
+const navigator = (onSelect = vi.fn(), withDelivery = true) => {
+  const view = render(
     <ModuleNavigator
       activeTab="analysis"
       onSelect={onSelect}
       processingProgress={0}
       lufs={{ value: null, source: null }}
       rightPanelOpen={false}
+      delivery={withDelivery ? { params: deliveryParams, onChange: deliveryOnChange } : undefined}
     />,
   );
-  return onSelect;
+  return Object.assign(onSelect, { unmount: view.unmount });
 };
 
 describe("ModuleNavigator with the mobile shell off", () => {
@@ -52,6 +61,81 @@ describe("ModuleNavigator with the mobile shell off", () => {
     expect(nav.className).toMatch(/(^| )right-0( |$)/);
     for (const mod of DOCK_MODULES) expect(screen.getByTestId(`dock-tab-${mod.key}`)).toBeTruthy();
     expect(screen.queryByTestId("mobile-bottom-bar")).toBeNull();
+  });
+
+  it("keeps the desktop dock clearance: no mobile-shell marker on the document", () => {
+    navigator();
+    expect(document.documentElement.hasAttribute("data-mobile-shell")).toBe(false);
+    expect(screen.queryByTestId("bottom-bar-delivery")).toBeNull();
+  });
+});
+
+describe("ModuleNavigator delivery item with the mobile shell on (T3, S3)", () => {
+  beforeEach(() => {
+    shell.on = true;
+  });
+
+  it("shows Entrega in the bar with a 44x44px touch target", () => {
+    navigator();
+    const item = within(screen.getByTestId("mobile-bottom-bar")).getByTestId("bottom-bar-delivery");
+    expect(item.textContent).toContain("Entrega");
+    expect(item.className).toMatch(/(^| )min-h-11( |$)/);
+    expect(item.className).toMatch(/(^| )min-w-11( |$)/);
+    expect(item.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("has no Entrega item where delivery is not available", () => {
+    navigator(vi.fn(), false);
+    expect(screen.getByTestId("mobile-bottom-bar")).toBeTruthy();
+    expect(screen.queryByTestId("bottom-bar-delivery")).toBeNull();
+  });
+
+  it("opens the same DeliveryPanel, with the page's params and handler, in a bottom sheet", () => {
+    navigator();
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    const sheet = screen.getByRole("dialog", { name: "Configuración de entrega" });
+    expect(sheet.className).toContain("backdrop-blur-2xl");
+    expect(sheet.className).toMatch(/(^| )bottom-0( |$)/);
+    const panel = within(sheet).getByTestId("delivery-panel");
+    expect(panel.dataset.params).toBe(JSON.stringify(deliveryParams));
+    expect(panel.dataset.sameOnchange).toBe("true");
+    expect(screen.getByTestId("bottom-bar-delivery").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes the delivery sheet with Escape", async () => {
+    navigator();
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("delivery-panel")).toBeNull());
+  });
+
+  it("closes the delivery sheet with a backdrop tap", async () => {
+    navigator();
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    fireEvent.click(screen.getByRole("button", { name: "Cerrar panel de entrega" }));
+    await waitFor(() => expect(screen.queryByTestId("delivery-panel")).toBeNull());
+  });
+
+  it("closes the delivery sheet when Entrega is tapped again", async () => {
+    navigator();
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    await waitFor(() => expect(screen.queryByTestId("delivery-panel")).toBeNull());
+  });
+
+  it("shows one sheet at a time: More replaces Entrega", async () => {
+    navigator();
+    fireEvent.click(screen.getByTestId("bottom-bar-delivery"));
+    fireEvent.click(screen.getByTestId("bottom-bar-more"));
+    expect(screen.getByRole("dialog", { name: "Más módulos" })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("delivery-panel")).toBeNull());
+  });
+
+  it("marks the document so the dock clearance shrinks to the bar, and clears it on unmount", () => {
+    const { unmount } = navigator();
+    expect(document.documentElement.getAttribute("data-mobile-shell")).toBe("on");
+    unmount();
+    expect(document.documentElement.hasAttribute("data-mobile-shell")).toBe(false);
   });
 });
 
