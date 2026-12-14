@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { VIEW_TRANSITION, fadeUp } from "@/shared/motion";
 import LicenseGuard from "@/components/LicenseGuard";
 import MobileDrawer from "@/components/MobileDrawer";
-import ModuleDock from "@/components/dock/ModuleDock";
+import ModuleNavigator from "@/components/dock/ModuleNavigator";
 import { lufsReading } from "@/components/dock/DockTelemetryTile";
 import type { MasteringTab } from "@/components/dock/types";
 import ModuleSheet from "@/components/ModuleSheet";
@@ -508,7 +508,7 @@ function MezclasContent() {
                         )}
                       />
                       {sheetTab === null && (
-                        <ModuleDock
+                        <ModuleNavigator
                           activeTab={currentTab}
                           onSelect={handleModuleClick}
                           rightPanelOpen={rightPanelOpen}
@@ -657,7 +657,7 @@ function MezclasContent() {
                         against the container and jump to the viewport bottom
                         when the animation ended (CLS 0.125 at 768 px, Bloque 4B U3). */}
                     {sheetTab === null && (
-                      <ModuleDock
+                      <ModuleNavigator
                         activeTab={currentTab}
                         onSelect={handleModuleClick}
                         rightPanelOpen={rightPanelOpen}

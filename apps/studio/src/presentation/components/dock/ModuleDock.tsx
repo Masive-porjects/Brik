@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { motion, useReducedMotion } from "framer-motion";
 import DockItem from "./DockItem";
 import { LufsTile, MotorTile, ProgressTile, type LufsReading } from "./DockTelemetryTile";
-import { DOCK_MODULES, type DockModuleDef, type MasteringTab } from "./types";
+import type { DockModuleDef, MasteringTab } from "./types";
+import { useDockModules } from "./useDockModules";
 import { useTranslation } from "@/i18n/useTranslation";
-import { useFeatures } from "@/shared/hooks/useFeatures";
 
 /* ── Onboarding micro ───────────────────────────────────
    The first time the dock mounts in a session, every label
@@ -16,7 +16,7 @@ import { useFeatures } from "@/shared/hooks/useFeatures";
 const ONBOARD_KEY = "brikmaster-dock-labels-v1";
 const ONBOARD_MS = 2200;
 
-interface ModuleDockProps {
+export interface ModuleDockProps {
   activeTab: MasteringTab | null;
   onSelect: (tab: MasteringTab) => void;
   /** 0 when idle; live % while processing. */
@@ -195,12 +195,7 @@ export default function ModuleDock({
   }, [fisheyeEnabled, reduceMotion]);
 
   const { t } = useTranslation();
-  const { filterDockModules } = useFeatures();
-
-  const enabledModules = useMemo(
-    () => filterDockModules(DOCK_MODULES),
-    [filterDockModules],
-  );
+  const enabledModules = useDockModules();
 
   const splitIndex = Math.min(3, Math.ceil(enabledModules.length / 2));
   const leftModules = enabledModules.slice(0, splitIndex);

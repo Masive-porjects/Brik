@@ -57,7 +57,11 @@
     "studio": "Mastering Studio",
     "openMenu": "Abrir el menú",
     "closeMenu": "Cerrar el menú",
-    "accountMenu": "Menú de tu cuenta ({name})"
+    "accountMenu": "Menú de tu cuenta ({name})",
+    "studioModules": "Módulos del estudio",
+    "more": "Más",
+    "moreModules": "Más módulos",
+    "closeMoreModules": "Cerrar más módulos"
   },
   "workflow": {
     "stepBadge": "Configuración de Flujo",
