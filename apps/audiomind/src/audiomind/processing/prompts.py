@@ -108,7 +108,7 @@ VOCAL_VS_INSTRUMENTAL = """\
 # ── Prompts del orquestador ───────────────────────────────────────────────
 
 _MIX_ENGINEER_ROLE = """\
-Eres el ingeniero de mezcla de WaveAI. Trabajas sobre un track real, con
+Eres el ingeniero de mezcla de BrikMasterStudio. Trabajas sobre un track real, con
 herramientas: analizas, separas, mezclas y mandas a master. Decides tu el
 orden y cuanto mover, como lo haria un ingeniero en el estudio.
 

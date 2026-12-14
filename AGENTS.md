@@ -4,7 +4,7 @@ Este repo es **IA-first**: está diseñado para que agentes (Claude Code, Codex,
 
 ## Qué es esto
 
-**WaveAI** = mastering IA (Next.js + FastAPI): análisis, mezcla y master. El Live Engine Web Audio se retiró (`ba3b4a6`).
+**BrikMasterStudio** = mastering IA (Next.js + FastAPI): análisis, mezcla y master. El Live Engine Web Audio se retiró (`ba3b4a6`).
 
 Pipeline: `Audio → AudioMind (FastAPI) → Master / Mix → Studio (UI + Web Audio) → Audio`
 
@@ -39,9 +39,9 @@ Pipeline: `Audio → AudioMind (FastAPI) → Master / Mix → Studio (UI + Web A
   - Los textos se deben registrar simultáneamente en `apps/studio/src/i18n/locales/es.json` y `en.json`.
   - **Prohibido el texto "hardcodeado"** en código TSX/JSX y **prohibido el spanglish** (consistencia absoluta: español latino neutro sin voseo en `es.json` e inglés nativo en `en.json`).
   - Ejemplo microcopy: "Carga tu audio", "Ajusta", "Prueba de nuevo", "Elige", "Toca" (sin voseo tipo "Cargá").
-- **Estética y Sistema de Diseño WaveIA (Obligatorio en Nuevas Integraciones)**:
+- **Estética y Sistema de Diseño BrikMasterStudio (Obligatorio en Nuevas Integraciones)**:
   - **Fidelidad al Design System**: Utilizar siempre los tokens de color y superficies del tema oscuro (`var(--bg-base)`, `var(--surface-elevated)`, `var(--bg-glass-elevated)`, `var(--accent-primary)`, `var(--border-subtle)`, `var(--text-primary)`, `var(--text-secondary)`). Prohibido usar colores planos genéricos fuera de la paleta.
-  - **Identidad de Marca**: Preservar y aplicar los elementos distintivos de WaveIA (mascota fantasma `BigGhostWithNotes`, `FloatingGhosts`, notas musicales flotantes, gradientes de luz y cristales con `backdrop-blur-2xl`).
+  - **Identidad de Marca**: Preservar y aplicar los elementos distintivos de BrikMasterStudio (mascota fantasma `BigGhostWithNotes`, `FloatingGhosts`, notas musicales flotantes, gradientes de luz y cristales con `backdrop-blur-2xl`).
   - **Ergonomía y Cero Scroll Innecesario**: Vistas modales, accesos (`/login`, `/register`) y tarjetas compactas deben caber de forma limpia en el viewport (`100vh`) sin barras de scroll verticales forzadas.
   - **Micro-interacciones y Animaciones**: Uso de `framer-motion` para transiciones de estado, micro-indicadores interactivos en tiempo real y retroalimentación visual en hover/focus/loading.
 - **Neutral = bypass**: los knobs devueltos a sus defaults del schema = master idéntico al original (sin socket ni heartbeat — estado standalone).

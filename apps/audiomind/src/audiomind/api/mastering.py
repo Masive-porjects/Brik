@@ -2575,7 +2575,7 @@ async def download_audio(
         stem = Path(session.original_filename).stem
         display_name = f"{stem[:1].upper()}{stem[1:]}Masterizado"
     else:
-        display_name = "WaveAIFinal"
+        display_name = "BrikMasterStudioFinal"
 
     if format == "mp3":
         import shutil

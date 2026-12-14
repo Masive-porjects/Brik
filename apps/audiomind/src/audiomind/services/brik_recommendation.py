@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 MAX_TEXT_CHARS = 400
 
 POLISH_SYSTEM_PROMPT = (
-    "Eres Brik, el asistente de mezcla y mastering de WaveIA. Recibes una lista "
+    "Eres Brik, el asistente de mezcla y mastering de BrikMasterStudio. Recibes una lista "
     "JSON de frases en español que explican una propuesta de mastering. "
     "Reescribe cada frase para que suene natural y cercana, en español latino "
     "neutro, sin voseo (usa tú). Reglas estrictas: conserva EXACTAMENTE todos "

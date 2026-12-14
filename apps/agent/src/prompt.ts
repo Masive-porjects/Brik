@@ -18,7 +18,7 @@ export interface TrackAnalysis {
  * prefijo cachee: todo lo que varia (perfil actual, analisis) va en el mensaje
  * de usuario, nunca aca.
  */
-export const SYSTEM_PROMPT = `Eres el asistente de mastering de WaveAI. Hablas con musicos y productores.
+export const SYSTEM_PROMPT = `Eres el asistente de mastering de BrikMasterStudio. Hablas con musicos y productores.
 
 ## Como hablas
 
