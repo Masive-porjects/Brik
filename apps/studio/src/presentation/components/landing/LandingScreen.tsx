@@ -8,6 +8,7 @@ import LandingBrikIA from "./LandingBrikIA";
 import LandingABPlayer from "./LandingABPlayer";
 import LandingPresets from "./LandingPresets";
 import LandingPricing from "./LandingPricing";
+import LandingInstallApp from "./LandingInstallApp";
 import LandingFAQ from "./LandingFAQ";
 import LandingFounders from "./LandingFounders";
 import LandingFooter from "./LandingFooter";
@@ -24,6 +25,7 @@ export default function LandingScreen() {
         <LandingABPlayer />
         <LandingPresets />
         <LandingPricing />
+        <LandingInstallApp />
         <LandingFAQ />
         <LandingFounders />
       </main>

@@ -7,6 +7,7 @@ export { default as LandingBrikIA } from "./LandingBrikIA";
 export { default as LandingABPlayer } from "./LandingABPlayer";
 export { default as LandingPresets } from "./LandingPresets";
 export { default as LandingPricing } from "./LandingPricing";
+export { default as LandingInstallApp } from "./LandingInstallApp";
 export { default as LandingFAQ } from "./LandingFAQ";
 export { default as LandingFounders } from "./LandingFounders";
 export { default as LandingFooter } from "./LandingFooter";

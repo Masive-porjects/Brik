@@ -60,6 +60,8 @@ export async function updateSession(request: NextRequest) {
 
   const isPublicRoute =
     pathname === "/" ||
+    // Install page: opened from the landing QR on a phone that is signed out.
+    pathname === "/instalar" ||
     isAuthRoute ||
     pathname.startsWith("/api") ||
     pathname.startsWith("/voz");
