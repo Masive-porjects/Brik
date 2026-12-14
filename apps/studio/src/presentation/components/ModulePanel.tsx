@@ -271,15 +271,29 @@ function MacroCard({
     });
   };
 
+  /* Keyboard access (QA-01): Enter or Space applies the preset like a click. */
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    if (!disabled) onClick();
+  };
+
   return (
     <div
       ref={cardRef}
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-pressed={active}
+      aria-disabled={disabled ? true : undefined}
+      aria-label={`${title} · ${genre}`}
       onClick={disabled ? undefined : onClick}
+      onKeyDown={handleKeyDown}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
-      className="rounded-lg p-4 cursor-pointer select-none transition-colors hover:bg-neutral-800"
+      className="rounded-lg p-4 cursor-pointer select-none transition-colors hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
       style={{
         background: active ? "rgba(98, 126, 132, 0.06)" : undefined,
         backdropFilter: "blur(16px)",

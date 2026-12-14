@@ -44,7 +44,8 @@ export default function MixActionBar({ hasMixed, mixing, onMasterize, onCancel, 
       style={{ borderColor: "var(--border-subtle)" }}
     >
       <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
-        {t("mezcla.generatedHint")}
+        {/* QA-02: only announce a mix once one exists. */}
+        {hasMixed ? t("mezcla.generatedHint") : mixing ? null : t("mezcla.readyHint")}
       </span>
       {/* Wraps on narrow phones (320-400px) instead of clipping a button. */}
       <div

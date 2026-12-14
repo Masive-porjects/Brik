@@ -26,19 +26,22 @@ import AttachBeatToProject from "@/features/projects/components/AttachBeatToProj
 
 /* ── Constants ─────────────────────────────────────── */
 
-const SCALES: { label: string; value: string }[] = [
-  { label: "Mayor", value: "major" },
-  { label: "Menor Natural", value: "natural_minor" },
-  { label: "Dórico", value: "dorian" },
-  { label: "Frigio", value: "phrygian" },
-  { label: "Lidio", value: "lydian" },
-  { label: "Mixolidio", value: "mixolydian" },
-  { label: "Eólico", value: "natural_minor" },
-  { label: "Locrio", value: "locrian" },
-  { label: "Pentatónica Mayor", value: "pentatonic_major" },
-  { label: "Pentatónica Menor", value: "pentatonic_minor" },
-  { label: "Armónica Menor", value: "harmonic_minor" },
-  { label: "Disminuido", value: "locrian" },
+/* `key` names the i18n label (songstarter.scales.*); several labels share a
+   backend `value` (Eólico/Menor Natural, Locrio/Disminuido), so the label
+   key cannot be derived from the value. */
+const SCALES: { key: string; label: string; value: string }[] = [
+  { key: "major", label: "Mayor", value: "major" },
+  { key: "naturalMinor", label: "Menor Natural", value: "natural_minor" },
+  { key: "dorian", label: "Dórico", value: "dorian" },
+  { key: "phrygian", label: "Frigio", value: "phrygian" },
+  { key: "lydian", label: "Lidio", value: "lydian" },
+  { key: "mixolydian", label: "Mixolidio", value: "mixolydian" },
+  { key: "aeolian", label: "Eólico", value: "natural_minor" },
+  { key: "locrian", label: "Locrio", value: "locrian" },
+  { key: "pentatonicMajor", label: "Pentatónica Mayor", value: "pentatonic_major" },
+  { key: "pentatonicMinor", label: "Pentatónica Menor", value: "pentatonic_minor" },
+  { key: "harmonicMinor", label: "Armónica Menor", value: "harmonic_minor" },
+  { key: "diminished", label: "Disminuido", value: "locrian" },
 ];
 
 const ROOT_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -191,6 +194,7 @@ export default function SongStarter({
   const { t } = useTranslation();
   const [params, setParams] = useState<BeatParams>(DEFAULT_BEAT_PARAMS);
   const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState(false);
   const [beat, setBeat] = useState<BeatResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -469,12 +473,15 @@ export default function SongStarter({
     if (disabled || !sessionId) return;
     setGenerating(true);
     setSaved(false);
+    setGenerateError(false);
     try {
       const result = await generateBeat(sessionId, params);
       setAudioMode("outputs");
       setBeat(result);
     } catch {
       setBeat(null);
+      // QA-06: say it failed instead of silently going back to the start.
+      setGenerateError(true);
     } finally {
       setGenerating(false);
     }
@@ -561,6 +568,19 @@ export default function SongStarter({
         </div>
       </div>
 
+      {generateError && (
+        <div
+          role="alert"
+          className="rounded-xl px-4 py-3 text-sm text-[var(--text-primary)] backdrop-blur-2xl"
+          style={{
+            background: "var(--bg-glass-elevated)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          {t("songstarter.generateError")}
+        </div>
+      )}
+
       {identityError && (
         <div
           role="alert"
@@ -635,7 +655,7 @@ export default function SongStarter({
             >
               {SCALES.map((s) => (
                 <option key={`${s.value}-${s.label}`} value={s.value} className="bg-[var(--bg-secondary)] text-[var(--text-primary)]">
-                  {s.label}
+                  {t(`songstarter.scales.${s.key}`, s.label)}
                 </option>
               ))}
             </select>

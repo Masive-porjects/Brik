@@ -371,7 +371,7 @@ function MezclasContent() {
           autosaveStatus={workflow.autosaveStatus}
           onOpenLibrary={() => setLibraryOpen(true)}
           onConsolidate={() => setConsolidateModalOpen(true)}
-          draftName={workflow.currentTrack?.draft_name || workflow.currentTrack?.active_preset || "Mezcla Principal"}
+          draftName={workflow.currentTrack?.draft_name || workflow.currentTrack?.active_preset || t("mastering.defaultDraftName")}
           canOpenLibrary={Boolean(user)}
           onOpenWorkflowModal={() => setWorkflowModalOpen(true)}
           onRenameDraft={async (newName) => {

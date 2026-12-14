@@ -95,3 +95,31 @@ describe("MixActionBar with the mobile shell on", () => {
     expect((cancel as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("MixActionBar status hint (QA-02)", () => {
+  it("does not announce a generated mix before there is one", () => {
+    bar({ hasMixed: false });
+    expect(screen.queryByText("mezcla.generatedHint")).toBeNull();
+    expect(screen.getByText("mezcla.readyHint")).toBeTruthy();
+  });
+
+  it("announces the generated mix once it exists (previous text)", () => {
+    bar({ hasMixed: true });
+    expect(screen.getByText("mezcla.generatedHint")).toBeTruthy();
+    expect(screen.queryByText("mezcla.readyHint")).toBeNull();
+  });
+
+  it("shows the same hint with the mobile shell on", () => {
+    shell.on = true;
+    bar({ hasMixed: false });
+    expect(screen.getByText("mezcla.readyHint")).toBeTruthy();
+  });
+});
+
+describe("MixActionBar status hint while mixing (QA-02)", () => {
+  it("shows neither hint while the first mix runs", () => {
+    bar({ hasMixed: false, mixing: true });
+    expect(screen.queryByText("mezcla.readyHint")).toBeNull();
+    expect(screen.queryByText("mezcla.generatedHint")).toBeNull();
+  });
+});

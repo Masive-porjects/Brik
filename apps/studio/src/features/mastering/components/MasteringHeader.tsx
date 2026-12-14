@@ -114,7 +114,7 @@ export default function MasteringHeader({
         {currentView === "mastering" && session && (
           <div className="hidden sm:flex items-center gap-1 px-3 py-1 rounded-full text-xs border border-[var(--border-subtle)] bg-[var(--surface-elevated)] backdrop-blur-md">
             <span className="text-[var(--text-muted)] text-[10px] uppercase font-bold tracking-wider mr-1">
-              Borrador:
+              {t("mastering.draftLabel")}
             </span>
             {isEditingDraftName ? (
               <div className="flex items-center gap-1">
@@ -139,14 +139,14 @@ export default function MasteringHeader({
               <button
                 type="button"
                 onClick={() => {
-                  setTempDraftName(draftName || "Mezcla Principal");
+                  setTempDraftName(draftName || t("mastering.defaultDraftName"));
                   setIsEditingDraftName(true);
                 }}
-                title="Clic para renombrar este borrador"
+                title={t("mastering.renameDraftHint")}
                 className="flex items-center gap-1.5 text-[var(--text-primary)] font-semibold hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
               >
                 <span className="truncate max-w-[130px]">
-                  {draftName || "Mezcla Principal"}
+                  {draftName || t("mastering.defaultDraftName")}
                 </span>
                 <Pencil size={11} className="text-[var(--text-muted)]" />
               </button>
