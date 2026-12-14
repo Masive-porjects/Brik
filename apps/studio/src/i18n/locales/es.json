@@ -263,6 +263,8 @@
     "restart": "Volver al inicio",
     "expand": "Expandir",
     "collapse": "Minimizar",
+    "collapsePlayer": "Plegar reproductor",
+    "expandPlayer": "Expandir reproductor",
     "matchLoudnessOn": "Volumen igualado",
     "matchLoudnessOff": "Volumen real",
     "matchLoudnessHint": "Compensamos {db} dB para que compares el sonido, no el volumen."

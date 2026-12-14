@@ -14,6 +14,8 @@ import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
 import type { StudioBackend } from "@/features/mastering/studioBackend";
 import { useTranslation } from "@/i18n";
 import { usePublishPlaybackSource } from "@/features/audio/store/playbackSourceStore";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
+import { PLAYER_STRIP_KEY, useSessionFlag } from "@/shared/hooks/useSessionFlag";
 
 /** Listening sources for the fair A/B (Original / Referencia / Master). */
 type SourceKind = "original" | "reference" | "mastered";
@@ -240,6 +242,11 @@ export default function Player({
   const [isDragging, setIsDragging] = useState(false);
   const [noteBurst, setNoteBurst] = useState(0);
   const [minimized, setMinimized] = useState(false);
+  // Mobile shell (S4): the player folds into a slim strip that reuses this
+  // state and these handlers; the folded state lasts for the session.
+  const mobileShell = useMobileShell();
+  const [stripFolded, setStripFolded] = useSessionFlag(PLAYER_STRIP_KEY);
+  const folded = mobileShell && stripFolded;
   const [playingNotes, setPlayingNotes] = useState<
     Array<{ id: number; left: number; color: string }>
   >([]);
@@ -834,8 +841,81 @@ export default function Player({
     : null;
 
   return (
-    <div className="w-full rounded-2xl py-2 px-3 overflow-hidden bg-transparent border-none">
+    <div className={`w-full rounded-2xl ${folded ? "py-1.5" : "py-2"} px-3 overflow-hidden bg-transparent border-none`}>
+      {folded && (
+        <motion.div
+          data-testid="player-strip"
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+          className="flex items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={disabled || !activeUrl}
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full
+              bg-[var(--accent-primary)] text-[var(--bg-primary)]
+              hover:brightness-110 active:scale-95
+              disabled:opacity-30 disabled:cursor-not-allowed transition-all duration-150"
+            aria-label={isPlaying ? t("player.pause", "Pausar") : t("player.play", "Reproducir")}
+          >
+            {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+          </button>
+          <div
+            role="group"
+            aria-label={t("player.compareAB", "Comparar A/B")}
+            className="grid min-w-0 flex-1 grid-cols-2 gap-0.5 rounded-full p-0.5 bg-[var(--surface-hover)] border border-[var(--border-subtle)]"
+          >
+            {(["original", "mastered"] as const).map((kind) => {
+              const url = kind === "original" ? originalUrl : masteredUrl;
+              const active = source === kind;
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={kind === "original" ? handleToggleOriginal : handleToggleMastered}
+                  disabled={disabled || !url}
+                  className="min-h-11 min-w-0 truncate rounded-full border px-2 text-xs font-semibold transition-all duration-200 disabled:cursor-not-allowed"
+                  style={
+                    active
+                      ? {
+                          background: "var(--surface-elevated)",
+                          borderColor: "var(--accent-primary)",
+                          color: "var(--accent-primary)",
+                        }
+                      : {
+                          background: "transparent",
+                          borderColor: "transparent",
+                          color: "var(--text-secondary)",
+                          opacity: disabled || !url ? 0.45 : 1,
+                        }
+                  }
+                >
+                  {kind === "original" ? t("player.original", "Original") : t("player.master", "Master")}
+                </button>
+              );
+            })}
+          </div>
+          <span className="w-10 shrink-0 text-right font-mono text-xs text-[var(--text-muted)]">
+            {formatTime(currentTime)}
+          </span>
+          <button
+            type="button"
+            data-testid="player-expand"
+            onClick={() => setStripFolded(false)}
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full
+              text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-all"
+            aria-label={t("player.expandPlayer", "Expandir reproductor")}
+          >
+            <ChevronUp size={18} />
+          </button>
+        </motion.div>
+      )}
+
       {/* A/B/C Toggle */}
+      {!folded && (
       <div className="flex items-center justify-center gap-3 mb-2">
         <div className="relative grid grid-cols-2 gap-1 rounded-full p-1 w-full max-w-[280px] sm:min-w-[240px] bg-[var(--surface-hover)] border border-[var(--border-subtle)]">
           <button
@@ -921,9 +1001,10 @@ export default function Player({
           <span className="text-[10px] text-[var(--text-muted)] whitespace-nowrap">{t("player.instantSwitch", "Cambio instantáneo")}</span>
         ) : null}
       </div>
+      )}
 
       {/* Reference hint / status line */}
-      {(renderingReference || referenceError || source === "reference") && (
+      {!folded && (renderingReference || referenceError || source === "reference") && (
         <p
           className={`text-[10px] mb-1 ${
             referenceError
@@ -944,8 +1025,9 @@ export default function Player({
           collapsed player stays alive. */}
       <div
         className={`relative overflow-hidden transition-all duration-300 ease-out ${
-          minimized ? "h-5" : "h-16"
+          folded ? "h-0" : minimized ? "h-5" : "h-16"
         }`}
+        aria-hidden={folded || undefined}
       >
         <div
           className={
@@ -1097,6 +1179,7 @@ export default function Player({
       </div>
 
       {/* Transport */}
+      {!folded && (
       <div className="flex items-center gap-3 mt-1">
         <button
           onClick={handleRestart}
@@ -1147,6 +1230,19 @@ export default function Player({
           {formatTime(duration)}
         </span>
 
+        {mobileShell ? (
+          <button
+            type="button"
+            data-testid="player-collapse"
+            onClick={() => setStripFolded(true)}
+            /* Mobile shell: folds the whole player into the strip above. */
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-full
+              text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-all"
+            aria-label={t("player.collapsePlayer", "Plegar reproductor")}
+          >
+            <ChevronDown size={18} />
+          </button>
+        ) : (
         <button
           onClick={() => setMinimized((m) => !m)}
           /* 28px visual, 44px hit area (8px per side). Its only neighbour is
@@ -1164,7 +1260,9 @@ export default function Player({
             <ChevronDown size={14} />
           )}
         </button>
+        )}
       </div>
+      )}
     </div>
   );
 }

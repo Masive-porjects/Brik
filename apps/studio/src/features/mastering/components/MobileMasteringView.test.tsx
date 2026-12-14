@@ -54,6 +54,20 @@ describe("MobileMasteringView player slot", () => {
     expect(screen.queryByTestId("player")).toBeNull();
   });
 
+  it("reserves only the folded strip when the player was folded (mobile shell S4)", () => {
+    window.sessionStorage.setItem("brik.player.collapsed", "1");
+    view(null);
+    expect(screen.getByTestId("player-placeholder").className.split(" ")).toContain("h-41");
+    cleanup();
+
+    shell.on = true;
+    view(null);
+    const classes = screen.getByTestId("player-placeholder").className.split(" ");
+    expect(classes).toContain("h-16");
+    expect(classes).not.toContain("h-41");
+    window.sessionStorage.clear();
+  });
+
   it("shows the Player once the session is there", () => {
     view({ session_id: "s-1" });
     expect(screen.getByTestId("player")).toBeTruthy();

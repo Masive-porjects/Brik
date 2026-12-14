@@ -263,6 +263,8 @@
     "restart": "Back to start",
     "expand": "Expand",
     "collapse": "Minimize",
+    "collapsePlayer": "Collapse player",
+    "expandPlayer": "Expand player",
     "matchLoudnessOn": "Loudness matched",
     "matchLoudnessOff": "Actual loudness",
     "matchLoudnessHint": "We offset {db} dB so you compare the sound, not the volume."

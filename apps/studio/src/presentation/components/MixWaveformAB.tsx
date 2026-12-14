@@ -6,12 +6,15 @@ import { motion } from "framer-motion";
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Pause,
   Play,
   SkipBack,
 } from "lucide-react";
 import { useTranslation } from "@/i18n";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
+import { MIX_AB_STRIP_KEY, useSessionFlag } from "@/shared/hooks/useSessionFlag";
 
 interface MixWaveformABProps {
   /** Audio original: URL de la sesión demo o pedido firmado del proyecto. */
@@ -186,9 +189,12 @@ interface WaveSideProps {
   hasMix?: boolean;
   /** Etiqueta explícita; sin ella se usa la de mezcla. */
   label?: string;
+  /** Mobile shell (S4): folded strip. Only play/pause, label and time show;
+   *  the waveform stays mounted (zero height) so playback is never rebuilt. */
+  compact?: boolean;
 }
 
-function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
+function WaveSide({ url, kind, mixedDuration, hasMix, label, compact = false }: WaveSideProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
   const isCleaningRef = useRef(false);
@@ -277,10 +283,16 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
   }, []);
 
   const playheadPct = duration > 0 ? (currentTime / duration) * 100 : 0;
+  const sideLabel =
+    label ??
+    (isMixed
+      ? t("mezcla.mixedSideLabel", "Audio mezclado (Final)")
+      : t("mezcla.originalSideLabel", "Original (Raw)"));
+  const sideColor = isMixed ? "#10b981" : "var(--text-secondary)";
 
   return (
     <div
-      className="flex min-w-0 flex-col rounded-2xl"
+      className={compact ? "flex min-w-0 flex-1 flex-col rounded-2xl" : "flex min-w-0 flex-col rounded-2xl"}
       style={{
         background: "var(--bg-glass)",
         backdropFilter: "blur(12px)",
@@ -288,15 +300,13 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
       }}
     >
       {/* Etiqueta + insignia */}
+      {!compact && (
       <div className="flex items-center justify-between gap-2 px-3 pt-3">
         <p
           className="text-[10px] font-bold uppercase tracking-[0.14em]"
-          style={{ color: isMixed ? "#10b981" : "var(--text-secondary)" }}
+          style={{ color: sideColor }}
         >
-          {label ??
-            (isMixed
-              ? t("mezcla.mixedSideLabel", "Audio mezclado (Final)")
-              : t("mezcla.originalSideLabel", "Original (Raw)"))}
+          {sideLabel}
         </p>
         {isMixed && hasMix && (
           <motion.span
@@ -316,13 +326,19 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
           </motion.span>
         )}
       </div>
+      )}
 
       {/* Onda + playhead — el contenedor queda transparente: la textura
           del waveform flota sobre el glass del lado */}
       <div
-        className="relative mx-3 mt-2 w-full min-w-0 overflow-hidden rounded-lg"
+        className={
+          compact
+            ? "relative w-full min-w-0 overflow-hidden"
+            : "relative mx-3 mt-2 w-full min-w-0 overflow-hidden rounded-lg"
+        }
+        aria-hidden={compact || undefined}
         style={{
-          height: 72,
+          height: compact ? 0 : 72,
           background: "transparent",
           cursor: "pointer",
         }}
@@ -355,7 +371,38 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
         )}
       </div>
 
+      {/* Strip (mobile shell S4): same play/pause handler and time. */}
+      {compact && (
+        <div className="flex min-w-0 items-center gap-2 px-1.5 py-1.5">
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={!ready}
+            aria-label={playing ? t("player.pause") : t("player.play")}
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+            style={{
+              background: sideColor,
+              color: isMixed ? "var(--text-on-mix)" : "var(--bg-base)",
+            }}
+          >
+            {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+          </button>
+          <div className="flex min-w-0 flex-col">
+            <span
+              className="truncate text-[10px] font-bold uppercase tracking-[0.12em]"
+              style={{ color: sideColor }}
+            >
+              {sideLabel}
+            </span>
+            <span className="font-mono text-xs" style={{ color: "var(--text-secondary)" }}>
+              {formatTime(currentTime)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Transporte */}
+      {!compact && (
       <div className="flex items-center gap-2 px-3 pb-3">
         <button
           onClick={restart}
@@ -402,6 +449,7 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
           </>
         )}
       </div>
+      )}
     </div>
   );
 }
@@ -416,16 +464,59 @@ export default function MixWaveformAB({
   mixedLabel,
   originalLabel,
 }: MixWaveformABProps) {
+  const { t } = useTranslation();
+  // Mobile shell (S4): both sides fold into one strip; the folded state
+  // lasts for the session. The children keep their slots so the sides (and
+  // their WaveSurfer instances) are never remounted by folding.
+  const mobileShell = useMobileShell();
+  const [stripFolded, setStripFolded] = useSessionFlag(MIX_AB_STRIP_KEY);
+  const folded = mobileShell && stripFolded;
+
   return (
-    <div className="w-full min-w-0 grid grid-cols-1 gap-3 md:grid-cols-2">
-      <WaveSide url={originalUrl} kind="original" label={originalLabel} />
+    <div
+      data-testid={folded ? "mixab-strip" : undefined}
+      className={
+        folded
+          ? "w-full min-w-0 flex items-center gap-2"
+          : "w-full min-w-0 grid grid-cols-1 gap-3 md:grid-cols-2"
+      }
+    >
+      {mobileShell && !folded && (
+        <div className="-mb-2 flex justify-end md:col-span-2">
+          <button
+            type="button"
+            data-testid="mixab-collapse"
+            onClick={() => setStripFolded(true)}
+            className="flex min-h-11 items-center gap-1 rounded-full px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <ChevronDown size={16} />
+            {t("player.collapsePlayer", "Plegar reproductor")}
+          </button>
+        </div>
+      )}
+      <WaveSide url={originalUrl} kind="original" label={originalLabel} compact={folded} />
       <WaveSide
         url={mixedUrl}
         kind="mixed"
         mixedDuration={mixedDuration}
         hasMix={hasMix}
         label={mixedLabel}
+        compact={folded}
       />
+      {folded && (
+        <motion.button
+          type="button"
+          data-testid="mixab-expand"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.22, ease: "easeOut" }}
+          onClick={() => setStripFolded(false)}
+          aria-label={t("player.expandPlayer", "Expandir reproductor")}
+          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <ChevronUp size={18} />
+        </motion.button>
+      )}
     </div>
   );
 }

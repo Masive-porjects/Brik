@@ -16,6 +16,7 @@ import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
 import { useMobileShell } from "@/shared/hooks/useMobileShell";
+import { PLAYER_STRIP_KEY, useSessionFlag } from "@/shared/hooks/useSessionFlag";
 
 interface MobileMasteringViewProps {
   session: SessionData | null;
@@ -60,6 +61,9 @@ export default function MobileMasteringView({
   // Mobile shell (S6): flow actions stack in the scroll column instead of
   // floating over it; pb-dock keeps them clear of the bottom bar.
   const mobileShell = useMobileShell();
+  // A player folded earlier in the session (S4) arrives as the slim strip.
+  const [playerStripFolded] = useSessionFlag(PLAYER_STRIP_KEY);
+  const placeholderHeight = mobileShell && playerStripFolded ? "h-16" : "h-41";
   const backToFlowLabel = t("common.backToMainFlow", "← Volver al flujo principal");
   const backToFlow = () => setCurrentTab("modules");
 
@@ -81,7 +85,7 @@ export default function MobileMasteringView({
         ) : (
           // The Player's height on a phone (164 px), held while the session
           // loads so its arrival does not push the studio down (Bloque 4B U3).
-          <div data-testid="player-placeholder" aria-hidden="true" className="h-41" />
+          <div data-testid="player-placeholder" aria-hidden="true" className={placeholderHeight} />
         )}
       </div>
 
