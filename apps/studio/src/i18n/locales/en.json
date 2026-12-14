@@ -43,6 +43,8 @@
     "aiMode": "AI Assistant",
     "aiDesc": "Recommendations",
     "mezcla": "Audio Mix",
+    "shortMix": "Mix",
+    "shortMaster": "Master",
     "modules": "Master Audio",
     "splitter": "Stem Splitter",
     "songstarter": "Beats",
@@ -110,6 +112,7 @@
   },
   "auth": {
     "signIn": "Sign In",
+    "account": "Account",
     "signOut": "Sign Out",
     "loginTitle": "Sign In",
     "loginSubtitle": "Access your cloud projects and masters",

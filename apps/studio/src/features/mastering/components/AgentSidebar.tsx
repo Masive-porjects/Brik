@@ -109,7 +109,7 @@ export default function AgentSidebar({
         aria-expanded={open}
         aria-label={toggleLabel}
         data-testid="brik-ghost"
-        className="fixed bottom-48 right-20 md:bottom-6 md:right-6 z-[101] grid size-11 place-items-center rounded-full border
+        className="above-mobile-bar fixed bottom-48 right-20 md:bottom-6 md:right-6 z-[101] grid size-11 place-items-center rounded-full border
           transition-colors duration-300 hover:border-[var(--accent-primary)]
           focus-visible:outline focus-visible:outline-2
           focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"

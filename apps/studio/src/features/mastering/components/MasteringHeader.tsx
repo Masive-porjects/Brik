@@ -23,6 +23,7 @@ import ThemeToggle from "@/presentation/components/ThemeToggle";
 import { BASE_PATH } from "@/lib/basePath";
 import { UserMenu } from "@/features/auth";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
 import type { SessionData } from "@/lib/api";
 import type { AutosaveStatus } from "../hooks/useAutosaveDraft";
 
@@ -67,6 +68,9 @@ export default function MasteringHeader({
   onOpenWorkflowModal,
 }: MasteringHeaderProps) {
   const { t } = useTranslation();
+  // Mobile shell (S11): the account menu and the language live in the
+  // hamburger drawer; the header keeps dark mode, my songs and the disc.
+  const mobileShell = useMobileShell();
   const [isEditingDraftName, setIsEditingDraftName] = useState(false);
   const [tempDraftName, setTempDraftName] = useState("");
 
@@ -243,8 +247,8 @@ export default function MasteringHeader({
         )}
 
         <ThemeToggle />
-        <LanguageSwitcher />
-        <UserMenu onOpenLibrary={canOpenLibrary ? onOpenLibrary : undefined} />
+        {!mobileShell && <LanguageSwitcher />}
+        {!mobileShell && <UserMenu onOpenLibrary={canOpenLibrary ? onOpenLibrary : undefined} />}
 
         {currentView === "mastering" && (
           <button

@@ -43,6 +43,8 @@
     "aiMode": "Asistente IA",
     "aiDesc": "Recomendaciones",
     "mezcla": "Mezcla de Audio",
+    "shortMix": "Mezcla",
+    "shortMaster": "Master",
     "modules": "Masterizar Audio",
     "splitter": "Splitter",
     "songstarter": "Beats",
@@ -110,6 +112,7 @@
   },
   "auth": {
     "signIn": "Iniciar sesión",
+    "account": "Cuenta",
     "signOut": "Cerrar sesión",
     "loginTitle": "Iniciar Sesión",
     "loginSubtitle": "Accede a tus proyectos y masters en la nube",

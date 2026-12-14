@@ -11,6 +11,8 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { DOCK_MODULES, type MasteringTab } from "@/components/dock/types";
 import { useFeatures } from "@/shared/hooks/useFeatures";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
+import { UserMenu } from "@/features/auth";
 
 interface MobileDrawerProps {
   open: boolean;
@@ -39,6 +41,8 @@ export default function MobileDrawer({
   const { t } = useTranslation();
   const { filterDockModules } = useFeatures();
   const enabledModules = filterDockModules(DOCK_MODULES);
+  // Mobile shell (S11): the account menu moves here from the header.
+  const mobileShell = useMobileShell();
 
   /* Close on ESC */
   useEffect(() => {
@@ -200,6 +204,21 @@ export default function MobileDrawer({
                 <span>Subir nuevo track</span>
               </button>
 
+              {mobileShell && (
+                <div className="flex min-h-11 items-center justify-between pt-2">
+                  <span className="text-xs text-[var(--text-secondary)]">{t("auth.account", "Cuenta")}</span>
+                  <UserMenu
+                    onOpenLibrary={
+                      onOpenLibrary
+                        ? () => {
+                            onOpenLibrary();
+                            onClose();
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              )}
               <div className="flex items-center justify-between pt-2">
                 <span className="text-xs text-[var(--text-secondary)]">{t("common.language")}</span>
                 <LanguageSwitcher />

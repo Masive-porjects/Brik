@@ -12,6 +12,12 @@ import { useTranslation } from "@/i18n/useTranslation";
 /** Items the bar shows before the rest move into the "More" sheet. */
 const MAX_VISIBLE = 4;
 
+/** Short labels for module names that do not fit a 57px bar item. */
+const SHORT_LABEL_KEYS: Partial<Record<MasteringTab, string>> = {
+  mezcla: "nav.shortMix",
+  modules: "nav.shortMaster",
+};
+
 /** The delivery state the floating "Entrega" button edits on desktop. */
 export interface DeliveryControls {
   params: MasteringParameters;
@@ -149,7 +155,11 @@ export default function MobileBottomBar({ activeTab, onSelect, delivery }: Mobil
     <BarItem
       key={mod.key}
       icon={mod.icon}
-      label={t(`nav.${mod.key}`, mod.label)}
+      label={
+        SHORT_LABEL_KEYS[mod.key]
+          ? t(SHORT_LABEL_KEYS[mod.key] as string)
+          : t(`nav.${mod.key}`, mod.label)
+      }
       testId={`bottom-bar-tab-${mod.key}`}
       active={activeTab === mod.key}
       onClick={() => select(mod.key)}

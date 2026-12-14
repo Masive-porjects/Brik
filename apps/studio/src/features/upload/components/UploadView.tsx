@@ -11,6 +11,7 @@ import DropZone from "@/presentation/components/DropZone";
 import WaveformBars from "./WaveformBars";
 import { useTranslation } from "@/i18n/useTranslation";
 import { VIEW_TRANSITION } from "@/shared/motion";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
 
 const NOTE_COLORS = ["#ff5a5f", "#ffb347", "#4ecdc4", "#7b68ee", "#ff6b9d"];
 
@@ -47,9 +48,19 @@ export default function UploadView({
     { scope: uploadCardRef },
   );
 
+  // Mobile shell (S10): the ghost sat beside the card and squeezed it on a
+  // phone; it now stacks above, smaller, and the card keeps the full width.
+  const mobileShell = useMobileShell();
+
   return (
-    <div className="flex-1 flex items-center justify-center px-6 py-8 min-h-[360px] overflow-y-auto relative">
-      <BigGhostWithNotes className="left-1/2 -top-8" />
+    <div
+      className={
+        mobileShell
+          ? "flex-1 flex flex-col items-center justify-center px-2 py-4 min-h-[360px] overflow-y-auto relative"
+          : "flex-1 flex items-center justify-center px-6 py-8 min-h-[360px] overflow-y-auto relative"
+      }
+    >
+      <BigGhostWithNotes className={mobileShell ? "scale-75 -mb-6" : "left-1/2 -top-8"} />
       <AnimatePresence mode="wait">
         <motion.div
           key="upload"

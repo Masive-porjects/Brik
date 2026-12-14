@@ -839,8 +839,9 @@ function MezclasContent() {
               // header. Bottom-left: the bottom-right corner holds the chat
               // ghost and the delivery panel. Phones: in the row above the
               // two-row dock (bottom-48); from md: above the one-row dock and
-              // the global player bar (bottom-28).
-              className="fixed left-4 bottom-48 md:bottom-28 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
+              // the global player bar (bottom-28). Mobile shell: right above
+              // the 56px bar (`.above-mobile-bar`, globals.css).
+              className="above-mobile-bar fixed left-4 bottom-48 md:bottom-28 z-40 rounded-full border border-[var(--accent-primary)]/40 bg-[var(--bg-glass-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-2xl transition-colors hover:bg-[var(--accent-primary)]/15"
             >
               {t("brik.open")}
             </motion.button>
