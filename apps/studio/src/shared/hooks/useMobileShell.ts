@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { isMobileShellEnabled } from "./mobileShellFlag";
 
 /**
  * Mobile context: phone-sized viewport (below the Tailwind md breakpoint) or a
@@ -8,10 +9,6 @@ import { useSyncExternalStore } from "react";
  */
 const MOBILE_CONTEXT_QUERY = "(max-width: 767px), (pointer: coarse)";
 
-/** The mobile shell ships dark until NEXT_PUBLIC_MOBILE_SHELL is exactly "1". */
-function isMobileShellEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_MOBILE_SHELL === "1";
-}
 
 function subscribe(onChange: () => void): () => void {
   const mql = window.matchMedia(MOBILE_CONTEXT_QUERY);

@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Info } from "lucide-react";
+import { useHoverTooltips } from "@/shared/hooks/useHoverTooltips";
 
 interface PresetTooltipProps {
   text: string;
@@ -33,6 +34,11 @@ export default function PresetTooltip({ text, color }: PresetTooltipProps) {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
   }, []);
+
+  // On touch (mobile shell) a tap fires hover/focus and the tooltip sticks;
+  // the preset card already shows its description.
+  const hoverTooltips = useHoverTooltips();
+  if (!hoverTooltips) return null;
 
   return (
     <div

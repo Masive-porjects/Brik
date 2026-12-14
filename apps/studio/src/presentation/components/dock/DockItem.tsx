@@ -2,6 +2,7 @@
 
 import type { LucideIcon } from "lucide-react";
 import PedestalBase from "./PedestalBase";
+import { useHoverTooltips } from "@/shared/hooks/useHoverTooltips";
 
 interface DockItemProps {
   icon: LucideIcon;
@@ -34,6 +35,11 @@ export default function DockItem({
   testId,
 }: DockItemProps) {
   const labelVisible = active || revealLabels;
+  // On touch (mobile shell) a tap fires hover/focus and the pill would stick.
+  const hoverTooltips = useHoverTooltips();
+  const hiddenLabel = hoverTooltips
+    ? "opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100"
+    : "opacity-0 scale-95";
 
   return (
     <div className="group relative flex flex-col items-center">
@@ -43,9 +49,7 @@ export default function DockItem({
       <span
         aria-hidden="true"
         className={`pointer-events-none absolute bottom-full mb-2 z-50 whitespace-nowrap rounded-md px-2 py-1 text-[10px] font-medium transition-all duration-200 ${
-          labelVisible
-            ? "opacity-100 scale-100"
-            : "opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100"
+          labelVisible ? "opacity-100 scale-100" : hiddenLabel
         } ${
           active
             ? "text-[var(--accent-primary)] bg-[var(--bg-elevated)] border border-[var(--accent-primary)]/40 shadow-[0_0_14px_rgba(98,126,132,0.35)]"
