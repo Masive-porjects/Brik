@@ -517,7 +517,7 @@ export default function AdminDashboard() {
             <span className="flex-1">{successNotice}</span>
             <button
               onClick={() => setSuccessNotice(null)}
-              className="text-xs text-emerald-300 hover:underline ml-2"
+              className="text-xs text-[var(--text-success)] hover:underline ml-2"
             >
               ✕
             </button>

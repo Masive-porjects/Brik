@@ -226,7 +226,7 @@ function StemCard({
             background: "rgba(0,0,0,0.15)",
             cursor: "crosshair",
           }}
-          title={`${playing ? "Pausar" : "Reproducir"} • Clic para buscar • Arrastra para scrub`}
+          title={t("splitter.waveHint", { action: playing ? t("player.pause") : t("player.play") })}
         />
       )}
 
@@ -238,7 +238,7 @@ function StemCard({
             disabled={disabled || isMuted}
             className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all hover:brightness-110"
             style={{ background: `${stem.color}18`, color: stem.color }}
-            title={playing ? "Pausar" : "Escuchar"}
+            title={playing ? t("player.pause") : t("splitter.listen")}
           >
             {playing ? <Pause size={16} /> : <Play size={16} />}
           </button>

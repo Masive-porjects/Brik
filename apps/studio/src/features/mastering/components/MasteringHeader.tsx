@@ -222,7 +222,7 @@ export default function MasteringHeader({
             disabled={processing || loading}
             title={t("mastering.defineFinalMix", "Definir Mezcla Final")}
             aria-label={t("mastering.defineFinalMix", "Definir Mezcla Final")}
-            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 hover:border-emerald-400 text-emerald-300 hover:text-[var(--text-primary)] transition-all shadow-sm shadow-emerald-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-500/40 hover:border-emerald-400 text-[var(--text-success)] hover:text-[var(--text-primary)] transition-all shadow-sm shadow-emerald-500/10 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Disc3 size={14} className="text-emerald-400" />
             <span className="hidden sm:inline">{t("mastering.defineFinalMix", "Definir Mezcla Final")}</span>

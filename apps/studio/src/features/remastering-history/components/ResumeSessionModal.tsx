@@ -164,7 +164,7 @@ export default function ResumeSessionModal({
                   <span>{t("resume.draftBadge", "Borrador activo")}</span>
                 </span>
               ) : isMastered ? (
-                <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
+                <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/30 text-[var(--text-success)] shadow-[0_0_12px_rgba(16,185,129,0.2)]">
                   <CheckCircle2 size={11} />
                   <span>{t("resume.masteredBadge", "Master listo")}</span>
                 </span>

@@ -304,7 +304,7 @@ export default function ConsolidateMasterModal({
 
               {/* Success banner */}
               {saved && (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-emerald-300 font-semibold animate-in fade-in">
+                <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-[var(--text-success)] font-semibold animate-in fade-in">
                   <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
                   <span>
                     {t(

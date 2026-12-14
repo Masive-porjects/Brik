@@ -3,6 +3,7 @@
 import { useRef, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Radio } from "lucide-react";
+import { useTranslation } from "@/i18n";
 import { useStereoField } from "@/application/hooks/useStereoField";
 import type { MediaLocator } from "@/adapters/api/useMediaSrc";
 import { useSignedMediaUrl } from "@/adapters/api/useSignedMediaUrl";
@@ -34,6 +35,7 @@ function Goniometer({
   correlation: number;
   color: string;
 }) {
+  const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const prevPointsRef = useRef<Array<{ x: number; y: number }>>([]);
 
@@ -131,7 +133,7 @@ function Goniometer({
         background: "rgba(0, 0, 0, 0.4)",
         imageRendering: "auto",
       }}
-      aria-label="Goniómetro estéreo — muestra la imagen de campo estéreo en tiempo real"
+      aria-label={t("stereo.goniometerAria")}
     />
   );
 }
@@ -159,9 +161,9 @@ function CorrelationMeter({
         <span
           className={`text-[9px] font-mono font-medium ${
             isWide
-              ? "text-[#4ecdc4]"
+              ? "text-[var(--accent-hover)]"
               : isMono
-                ? "text-[#ffb347]"
+                ? "text-[var(--accent-warning)]"
                 : "text-[var(--text-secondary)]"
           }`}
         >
@@ -185,9 +187,9 @@ function CorrelationMeter({
           className="absolute top-0 bottom-0 rounded-full"
           style={{
             background: isWide
-              ? "#4ecdc4"
+              ? "var(--accent-hover)"
               : isMono
-                ? "#ffb347"
+                ? "var(--accent-warning)"
                 : "var(--accent-primary)",
           }}
           initial={{ width: "0%" }}
@@ -235,7 +237,7 @@ function ChannelLevels({
           style={{
             width: compact ? 6 : 8,
             height: `${Math.max(2, levelL * barHeight)}px`,
-            background: levelL > 0.8 ? "#ff3b30" : "#4ecdc4",
+            background: levelL > 0.8 ? "var(--text-danger)" : "var(--accent-hover)",
             opacity: 0.8,
           }}
         />
@@ -248,7 +250,7 @@ function ChannelLevels({
           style={{
             width: compact ? 6 : 8,
             height: `${Math.max(2, levelR * barHeight)}px`,
-            background: levelR > 0.8 ? "#ff3b30" : "#4ecdc4",
+            background: levelR > 0.8 ? "var(--text-danger)" : "var(--accent-hover)",
             opacity: 0.8,
           }}
         />
@@ -277,6 +279,7 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
     start,
     stop,
   } = useStereoField(resolvedUrl);
+  const { t } = useTranslation();
 
   return (
     <div className={`w-full ${compact ? "" : "py-3"}`}>
@@ -286,7 +289,7 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
           <div className="flex items-center gap-2">
             <Radio size={13} className="text-[var(--text-muted)]" />
             <span className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-              Campo Estéreo
+              {t("stereo.title")}
             </span>
           </div>
           <button
@@ -296,7 +299,7 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
               text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]
               disabled:opacity-30 disabled:cursor-not-allowed"
           >
-            {active ? "Detener" : ready ? "Analizar" : "Cargando…"}
+            {active ? t("stereo.stop") : ready ? t("stereo.analyze") : t("stereo.loading")}
           </button>
         </div>
       )}
@@ -341,9 +344,9 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
                   className="absolute top-1 right-1 w-5 h-5 rounded-full
                     flex items-center justify-center
                     bg-black/40 hover:bg-black/60 transition-colors z-10"
-                  aria-label="Detener análisis estéreo"
+                  aria-label={t("stereo.stopAria")}
                 >
-                  <div className="w-2 h-2 rounded-sm bg-[#ff3b30]" />
+                  <div className="w-2 h-2 rounded-sm bg-[var(--text-danger)]" />
                 </button>
               )}
             </div>
@@ -353,18 +356,18 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
               disabled={(!ready && !active) || !!error}
               className="absolute inset-0 flex items-center justify-center
                 hover:bg-white/5 transition-colors disabled:cursor-not-allowed"
-              aria-label={active ? "Detener análisis estéreo" : "Iniciar análisis estéreo"}
+              aria-label={active ? t("stereo.stopAria") : t("stereo.startAria")}
             >
               <p className="text-[9px] text-center px-2 pointer-events-none"
                 style={{ color: error ? "var(--accent-error)" : "var(--text-muted)" }}
               >
                 {error
-                  ? "Error"
+                  ? t("stereo.error")
                   : active
-                    ? "Procesando…"
+                    ? t("stereo.processing")
                     : ready
-                      ? "▶ Analizar"
-                      : "Cargando…"}
+                      ? `▶ ${t("stereo.analyze")}`
+                      : t("stereo.loading")}
               </p>
             </button>
           )}
@@ -389,9 +392,9 @@ export default function StereoField({ audioUrl, compact }: StereoFieldProps) {
               style={{
                 background:
                   width > 0.5
-                    ? "#4ecdc4"
+                    ? "var(--accent-hover)"
                     : width > 0.2
-                      ? "#ffb347"
+                      ? "var(--accent-warning)"
                       : "var(--text-muted)",
               }}
             />

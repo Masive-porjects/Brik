@@ -1022,8 +1022,8 @@ export default function MixPanel({
             }
             className="flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-white transition-all duration-200 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
             style={{
-              background: "#ef4444",
-              boxShadow: "0 4px 12px rgba(239, 68, 68, 0.3)",
+              background: "var(--accent-error)",
+              boxShadow: "0 4px 12px color-mix(in srgb, var(--accent-error) 30%, transparent)",
             }}
           >
             <X size={13} strokeWidth={2.5} />

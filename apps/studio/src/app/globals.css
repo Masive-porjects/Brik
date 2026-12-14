@@ -70,6 +70,11 @@ html[data-theme="light"] {
   --accent-warning: #ff9500;
   --accent-error: #dc2626;
   --accent-success: #34c759;
+  /* Color pass: amber accent (SongStarter), its ink, and readable success/danger text. */
+  --accent-amber: #f59e0b;
+  --text-on-amber: #000000;
+  --text-success: #6ee7b7;
+  --text-danger: #ff3b30;
   --border: #262833;
   --border-hover: #363947;
   --waveform-original: #484855;
@@ -157,6 +162,10 @@ html[data-theme="light"] {
   --accent-warning: #d97706;
   --accent-error: #dc2626;
   --accent-success: #15803d;
+  --accent-amber: #b45309;
+  --text-on-amber: #ffffff;
+  --text-success: #047857;
+  --text-danger: #b91c1c;
   --border: #d6d6d2;
   --border-hover: #c4c4bf;
   --waveform-original: #9a9aa6;

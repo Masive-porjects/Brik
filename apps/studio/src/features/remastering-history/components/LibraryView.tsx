@@ -403,7 +403,7 @@ export default function LibraryView({
 
                             {/* Active Session Badge */}
                             {isCurrentActive && (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm shadow-emerald-500/10">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-500/20 text-[var(--text-success)] border border-emerald-500/40 shadow-sm shadow-emerald-500/10">
                                 <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
                                 <span>{t("library.activeSessionBadge", "Sesión Activa")}</span>
                               </span>
@@ -510,7 +510,7 @@ export default function LibraryView({
                               "library.alreadyInSession",
                               "Ya estás en esta sesión. Haz clic para volver al estudio."
                             )}
-                            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 hover:text-[var(--text-primary)] transition-all cursor-pointer shadow-sm shadow-emerald-500/15"
+                            className="flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-xs font-bold text-[var(--text-success)] hover:text-[var(--text-primary)] transition-all cursor-pointer shadow-sm shadow-emerald-500/15"
                           >
                             <Sparkles size={13} className="text-emerald-400" />
                             <span>{t("library.inStudio", "En Estudio")}</span>

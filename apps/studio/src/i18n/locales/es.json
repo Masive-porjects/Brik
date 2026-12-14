@@ -193,7 +193,8 @@
     "resetPasswordDone": "Listo, tu contraseña se actualizó.",
     "resetPasswordSame": "La nueva contraseña debe ser distinta de la anterior.",
     "resetPasswordFailed": "No pudimos actualizar la contraseña. Prueba de nuevo.",
-    "requestNewLink": "Pide un enlace nuevo"
+    "requestNewLink": "Pide un enlace nuevo",
+    "footerTagline": "Motor de audio de nueva generación"
   },
   "admin": {
     "menuLink": "Panel de Administración",
@@ -473,7 +474,9 @@
     "rest": "Otros (sintes, teclados, efectos)",
     "downloadWav": "Descargar WAV",
     "mute": "Silenciar",
-    "solo": "Solo"
+    "solo": "Solo",
+    "waveHint": "{action} • Haz clic para buscar • Arrastra para desplazarte",
+    "listen": "Escuchar"
   },
   "delivery": {
     "processingMode": "Modo de procesamiento",
@@ -1430,5 +1433,16 @@
     "voiceAdminOnlyTitle": "El asistente de voz no está disponible",
     "voiceAdminOnlyBody": "Esta función de IA está disponible solo para cuentas de administrador. Puedes seguir cargando, analizando y masterizando tu audio en el estudio.",
     "premiumOnly": "Solo para usuarios premium"
+  },
+  "stereo": {
+    "title": "Campo estéreo",
+    "stop": "Detener",
+    "analyze": "Analizar",
+    "loading": "Cargando…",
+    "processing": "Procesando…",
+    "error": "Error",
+    "stopAria": "Detener análisis estéreo",
+    "startAria": "Iniciar análisis estéreo",
+    "goniometerAria": "Goniómetro estéreo: muestra la imagen estéreo en tiempo real"
   }
 }

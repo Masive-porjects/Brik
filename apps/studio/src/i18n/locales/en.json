@@ -193,7 +193,8 @@
     "resetPasswordDone": "Done, your password was updated.",
     "resetPasswordSame": "The new password must be different from the old one.",
     "resetPasswordFailed": "We couldn't update your password. Please try again.",
-    "requestNewLink": "Request a new link"
+    "requestNewLink": "Request a new link",
+    "footerTagline": "Next-Gen Audio Engine"
   },
   "admin": {
     "menuLink": "Admin Panel",
@@ -473,7 +474,9 @@
     "rest": "Other (synths, keys, effects)",
     "downloadWav": "Download WAV",
     "mute": "Mute",
-    "solo": "Solo"
+    "solo": "Solo",
+    "waveHint": "{action} • Click to seek • Drag to scrub",
+    "listen": "Listen"
   },
   "delivery": {
     "processingMode": "Processing Mode",
@@ -1430,5 +1433,16 @@
     "voiceAdminOnlyTitle": "The voice assistant is not available",
     "voiceAdminOnlyBody": "This AI feature is available to admin accounts only. You can still upload, analyze and master your audio in the studio.",
     "premiumOnly": "Premium users only"
+  },
+  "stereo": {
+    "title": "Stereo field",
+    "stop": "Stop",
+    "analyze": "Analyze",
+    "loading": "Loading…",
+    "processing": "Processing…",
+    "error": "Error",
+    "stopAria": "Stop stereo analysis",
+    "startAria": "Start stereo analysis",
+    "goniometerAria": "Stereo goniometer: shows the stereo image in real time"
   }
 }

@@ -370,8 +370,8 @@ function WaveSide({ url, kind, mixedDuration, hasMix, label }: WaveSideProps) {
         <button
           onClick={togglePlay}
           disabled={!ready}
-          aria-label={playing ? "Pausar" : "Reproducir"}
-          title={playing ? "Pausar" : "Reproducir"}
+          aria-label={playing ? t("player.pause") : t("player.play")}
+          title={playing ? t("player.pause") : t("player.play")}
           className="flex h-8 w-8 items-center justify-center rounded-full transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
           style={{
             background: isMixed ? "#10b981" : "var(--text-secondary)",

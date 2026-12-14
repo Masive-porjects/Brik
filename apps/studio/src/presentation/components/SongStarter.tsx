@@ -93,6 +93,7 @@ function StemRow({
   onToggle: () => void;
   onVolumeChange: (name: string, vol: number) => void;
 }) {
+  const { t } = useTranslation();
   const [gain, setGain] = useState(0);
   const [muted, setMuted] = useState(false);
   const pct = ((gain + 60) / 66) * 100;
@@ -119,7 +120,7 @@ function StemRow({
           disabled={disabled || muted}
           className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all hover:brightness-110"
           style={{ background: `${color}18`, color }}
-          title={playing ? "Pausar" : "Reproducir"}
+          title={playing ? t("player.pause") : t("player.play")}
         >
           {playing ? <Pause size={14} /> : <Play size={14} />}
         </button>
@@ -160,7 +161,7 @@ function StemRow({
         disabled={disabled}
         className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all shrink-0 ${
           muted
-            ? "bg-[rgba(255,59,48,0.2)] text-[#ff3b30]"
+            ? "bg-[color-mix(in_srgb,var(--text-danger)_20%,transparent)] text-[var(--text-danger)]"
             : "bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
         }`}
         title="Mute"
@@ -587,11 +588,11 @@ export default function SongStarter({
         {/* Rack ears */}
         <div className="flex items-center justify-center mb-5">
           <div className="flex items-center gap-3">
-            <Music2 size={16} className="text-[#f59e0b]" />
+            <Music2 size={16} className="text-[var(--accent-amber)]" />
             <span className="text-[10px] font-semibold text-[var(--text-muted)] tracking-[0.2em] uppercase">
               SongStarter — WaveEngine
             </span>
-            <Music2 size={16} className="text-[#f59e0b]" />
+            <Music2 size={16} className="text-[var(--accent-amber)]" />
           </div>
         </div>
 
@@ -600,7 +601,7 @@ export default function SongStarter({
           {/* BPM */}
           <div className="flex flex-col gap-2">
             <label className="text-xs text-[var(--text-secondary)] font-medium tracking-wide">
-              {t("songstarter.bpm", "BPM")} <span className="text-[#f59e0b] font-bold">{params.bpm}</span>
+              {t("songstarter.bpm", "BPM")} <span className="text-[var(--accent-amber)] font-bold">{params.bpm}</span>
             </label>
             <input
               type="range"
@@ -610,7 +611,7 @@ export default function SongStarter({
               value={params.bpm}
               onChange={(e) => setParams({ ...params, bpm: parseInt(e.target.value) })}
               disabled={disabled}
-              className="w-full accent-[#f59e0b]"
+              className="w-full accent-[var(--accent-amber)]"
               style={{ height: 6, borderRadius: 3, background: "var(--border-subtle)" }}
             />
             <div className="flex justify-between text-[9px] text-[var(--text-muted)]">
@@ -629,7 +630,7 @@ export default function SongStarter({
               value={params.scale}
               onChange={(e) => setParams({ ...params, scale: e.target.value })}
               disabled={disabled}
-              className="w-full rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-hover)] border border-[var(--border-subtle)] focus:border-[#f59e0b] outline-none transition-all"
+              className="w-full rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] bg-[var(--surface-hover)] border border-[var(--border-subtle)] focus:border-[var(--accent-amber)] outline-none transition-all"
               style={{ appearance: "auto" }}
             >
               {SCALES.map((s) => (
@@ -653,7 +654,7 @@ export default function SongStarter({
                   disabled={disabled}
                   className={`w-8 h-8 rounded-lg text-xs font-bold transition-all ${
                     params.root_note === note
-                      ? "bg-[#f59e0b] text-black shadow-lg shadow-[rgba(245,158,11,0.3)]"
+                      ? "bg-[var(--accent-amber)] text-[var(--text-on-amber)] shadow-lg shadow-[color-mix(in_srgb,var(--accent-amber)_30%,transparent)]"
                       : "bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-active)]"
                   }`}
                 >
@@ -666,7 +667,7 @@ export default function SongStarter({
           {/* Swing */}
           <div className="flex flex-col gap-2">
             <label className="text-xs text-[var(--text-secondary)] font-medium tracking-wide">
-              {t("songstarter.swing", "Swing")} <span className="text-[#f59e0b] font-bold">{Math.round((params.swing_amount ?? 0) * 100)}%</span>
+              {t("songstarter.swing", "Swing")} <span className="text-[var(--accent-amber)] font-bold">{Math.round((params.swing_amount ?? 0) * 100)}%</span>
             </label>
             <input
               type="range"
@@ -676,7 +677,7 @@ export default function SongStarter({
               value={params.swing_amount ?? 0.3}
               onChange={(e) => setParams({ ...params, swing_amount: parseFloat(e.target.value) })}
               disabled={disabled}
-              className="w-full accent-[#f59e0b]"
+              className="w-full accent-[var(--accent-amber)]"
               style={{ height: 6, borderRadius: 3, background: "var(--border-subtle)" }}
             />
             <div className="flex justify-between text-[9px] text-[var(--text-muted)]">
@@ -695,12 +696,12 @@ export default function SongStarter({
             className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110"
             style={{
               background: beat
-                ? "rgba(245,158,11,0.12)"
-                : "linear-gradient(135deg, rgba(245,158,11,0.15), rgba(245,158,11,0.06))",
+                ? "color-mix(in srgb, var(--accent-amber) 12%, transparent)"
+                : "linear-gradient(135deg, color-mix(in srgb, var(--accent-amber) 15%, transparent), color-mix(in srgb, var(--accent-amber) 6%, transparent))",
               border: `1px solid ${
-                beat ? "rgba(245,158,11,0.2)" : "rgba(245,158,11,0.15)"
+                beat ? "color-mix(in srgb, var(--accent-amber) 20%, transparent)" : "color-mix(in srgb, var(--accent-amber) 15%, transparent)"
               }`,
-              color: "#f59e0b",
+              color: "var(--accent-amber)",
             }}
           >
             {generating ? (
@@ -740,12 +741,12 @@ export default function SongStarter({
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110"
                 style={{
                   background: saved
-                    ? "rgba(48,209,88,0.12)"
+                    ? "color-mix(in srgb, var(--accent-success) 12%, transparent)"
                     : "var(--surface-hover)",
                   border: `1px solid ${
-                    saved ? "rgba(48,209,88,0.2)" : "var(--border-subtle)"
+                    saved ? "color-mix(in srgb, var(--accent-success) 20%, transparent)" : "var(--border-subtle)"
                   }`,
-                  color: saved ? "#30d158" : "#f59e0b",
+                  color: saved ? "var(--accent-success)" : "var(--accent-amber)",
                 }}
               >
                 {saving ? (
@@ -772,12 +773,12 @@ export default function SongStarter({
             className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed"
             style={{
               background: mixPlaying
-                ? "rgba(245,158,11,0.15)"
-                : "linear-gradient(135deg, rgba(245,158,11,0.15), rgba(245,158,11,0.06))",
-              border: "1px solid rgba(245,158,11,0.2)",
-              color: "#f59e0b",
+                ? "color-mix(in srgb, var(--accent-amber) 15%, transparent)"
+                : "linear-gradient(135deg, color-mix(in srgb, var(--accent-amber) 15%, transparent), color-mix(in srgb, var(--accent-amber) 6%, transparent))",
+              border: "1px solid color-mix(in srgb, var(--accent-amber) 20%, transparent)",
+              color: "var(--accent-amber)",
               boxShadow: mixPlaying
-                ? "0 0 24px rgba(245,158,11,0.12)"
+                ? "0 0 24px color-mix(in srgb, var(--accent-amber) 12%, transparent)"
                 : "none",
             }}
           >
@@ -861,7 +862,7 @@ export default function SongStarter({
 
         {loadingBeats && (
           <div className="flex items-center justify-center py-4">
-            <Loader2 size={16} className="animate-spin text-[#f59e0b]" />
+            <Loader2 size={16} className="animate-spin text-[var(--accent-amber)]" />
           </div>
         )}
 
@@ -889,11 +890,11 @@ export default function SongStarter({
                     })}
                   </p>
                 </div>
-                <Music2 size={14} className="text-[#f59e0b] shrink-0" />
+                <Music2 size={14} className="text-[var(--accent-amber)] shrink-0" />
               </div>
 
               <div className="flex gap-2 text-[10px] text-[var(--text-secondary)] mb-3">
-                <span className="bg-[rgba(245,158,11,0.1)] text-[#f59e0b] px-2 py-0.5 rounded-md font-medium">
+                <span className="bg-[color-mix(in_srgb,var(--accent-amber)_10%,transparent)] text-[var(--accent-amber)] px-2 py-0.5 rounded-md font-medium">
                   {saved.bpm} BPM
                 </span>
                 <span className="bg-[var(--surface-hover)] px-2 py-0.5 rounded-md">
@@ -907,13 +908,13 @@ export default function SongStarter({
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => handleLoadBeat(saved)}
-                  className="flex-1 py-1.5 rounded-lg text-xs font-medium transition-all bg-[rgba(245,158,11,0.1)] text-[#f59e0b] hover:brightness-110"
+                  className="flex-1 py-1.5 rounded-lg text-xs font-medium transition-all bg-[color-mix(in_srgb,var(--accent-amber)_10%,transparent)] text-[var(--accent-amber)] hover:brightness-110"
                 >
                   {t("songstarter.load", "Cargar")}
                 </button>
                 <button
                   onClick={() => handleDeleteBeat(saved.id)}
-                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[#ff3b30] hover:bg-[rgba(255,59,48,0.1)] transition-all"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-danger)] hover:bg-[color-mix(in_srgb,var(--text-danger)_10%,transparent)] transition-all"
                   title={t("common.delete", "Eliminar")}
                 >
                   <Trash2 size={14} />
@@ -940,7 +941,7 @@ export default function SongStarter({
       )}
       {generating && (
         <div className="flex items-center justify-center gap-2">
-          <Loader2 size={14} className="animate-spin text-[#f59e0b]" />
+          <Loader2 size={14} className="animate-spin text-[var(--accent-amber)]" />
           <span className="text-xs text-[var(--text-secondary)]">
             {t("songstarter.generatingBeat", "Generando beat...")}
           </span>

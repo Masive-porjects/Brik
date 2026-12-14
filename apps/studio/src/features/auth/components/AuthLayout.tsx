@@ -4,6 +4,7 @@ import ThemeToggle from "@/presentation/components/ThemeToggle";
 import FloatingGhosts from "@/components/FloatingGhosts";
 import FloatingNotes from "@/components/FloatingNotes";
 import BigGhostWithNotes from "@/components/BigGhostWithNotes";
+import AuthFooterTagline from "./AuthFooterTagline";
 
 export default function AuthLayout({
   children,
@@ -70,7 +71,7 @@ export default function AuthLayout({
 
       {/* Footer */}
       <footer className="relative z-20 shrink-0 py-2 text-center text-[11px] text-[var(--text-muted)]">
-        &copy; {new Date().getFullYear()} BrikMaster &bull; Next-Gen Audio Engine
+        &copy; {new Date().getFullYear()} BrikMaster &bull; <AuthFooterTagline />
       </footer>
     </div>
   );
