@@ -209,9 +209,10 @@ html[data-theme="light"] {
      near-black base). Utilities such as text-primary / bg-primary /
      text-secondary read `var(--color-*)`, so redefining those variables here
      keeps the same markup readable on light surfaces without touching every
-     component. */
-  --color-primary: #0f766e;
-  --color-primary-container: #115e59;
+     component. Primary follows the app accent (--accent-primary /
+     --accent-hover) so the landing and the app share one accent. */
+  --color-primary: #4c6a72;
+  --color-primary-container: #3d5860;
   --color-on-primary: #ffffff;
   --color-on-primary-container: #ffffff;
   --color-secondary: #7e22ce;
