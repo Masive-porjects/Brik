@@ -211,7 +211,11 @@ async function checkFlowButtons(page: Page, barTop: number, screenWidth: number)
     }
   }
   for (const [i, button] of buttons.entries()) {
-    await button.scrollIntoViewIfNeeded();
+    // scrollIntoViewIfNeeded does nothing while the button is partly visible,
+    // even behind the fixed bar. Ask for the centre instead: the scroll stops
+    // at the end of its column, so a button still under the bar means the
+    // column lacks bottom clearance and the user cannot reach it.
+    await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     const b = await box(button);
     expect(b.y + b.height, `${named[i].name} is covered by the bar`).toBeLessThanOrEqual(barTop + 1);
     expect(b.x + b.width, `${named[i].name} is wider than the screen`).toBeLessThanOrEqual(screenWidth + 1);
