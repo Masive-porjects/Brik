@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import * as path from 'path';
 
 // E2E_BASE_URL points the suite at a deployed Studio (e.g. the develop
 // preview) instead of a local dev server, which is then not started.
@@ -44,7 +45,10 @@ export default defineConfig({
 
   webServer: BASE_URL ? undefined : [
     {
-      command: 'npm run dev --workspace=apps/studio',
+      // The team uses bun. Playwright runs this from the config folder (e2e/),
+      // where `npm --workspace=apps/studio` finds no workspace and exits.
+      command: 'bun run dev',
+      cwd: path.join(__dirname, '..', 'apps', 'studio'),
       url: 'http://localhost:3000',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
