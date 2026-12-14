@@ -15,6 +15,7 @@ import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessS
 import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
+import { useMobileShell } from "@/shared/hooks/useMobileShell";
 
 interface MobileMasteringViewProps {
   session: SessionData | null;
@@ -56,6 +57,11 @@ export default function MobileMasteringView({
   // locked, with a "premium users only" note. Playback stays for everyone.
   const canDownload = useHasFullAccess();
   const sources = session ? playerSources(session, activePresetId) : null;
+  // Mobile shell (S6): flow actions stack in the scroll column instead of
+  // floating over it; pb-dock keeps them clear of the bottom bar.
+  const mobileShell = useMobileShell();
+  const backToFlowLabel = t("common.backToMainFlow", "← Volver al flujo principal");
+  const backToFlow = () => setCurrentTab("modules");
 
   return (
     /* Short phones (≤740px tall): the player, report and content scroll as one
@@ -96,6 +102,15 @@ export default function MobileMasteringView({
       {currentTab !== null && currentTab !== "modules" ? (
         <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock [@media(max-height:740px)]:flex-none [@media(max-height:740px)]:overflow-visible">
           {renderTabContent(currentTab)}
+          {mobileShell && (
+            <button
+              type="button"
+              onClick={backToFlow}
+              className="mt-4 flex w-full min-h-11 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-glass-elevated)] px-4 text-sm font-medium text-[var(--text-secondary)] backdrop-blur-2xl transition-colors hover:text-[var(--text-primary)]"
+            >
+              {backToFlowLabel}
+            </button>
+          )}
         </div>
       ) : (
         <div className="relative z-[1] w-full flex-1 overflow-y-auto px-3 sm:px-4 pt-3 pb-dock [@media(max-height:740px)]:flex-none [@media(max-height:740px)]:overflow-visible">
@@ -284,16 +299,16 @@ export default function MobileMasteringView({
       )}
 
       {/* Botón flotante para regresar al flujo principal */}
-      {currentTab !== null && currentTab !== "modules" && (
+      {!mobileShell && currentTab !== null && currentTab !== "modules" && (
         <button
-          onClick={() => setCurrentTab("modules")}
+          onClick={backToFlow}
           className="fixed bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-2rem)]
             px-4 py-2 rounded-full text-xs font-medium
             bg-[var(--bg-glass-elevated)] border border-[var(--border-strong)]
             text-[var(--text-secondary)] hover:text-[var(--text-primary)]
             shadow-lg backdrop-blur-md transition-all"
         >
-          {t("common.backToMainFlow", "← Volver al flujo principal")}
+          {backToFlowLabel}
         </button>
       )}
     </div>

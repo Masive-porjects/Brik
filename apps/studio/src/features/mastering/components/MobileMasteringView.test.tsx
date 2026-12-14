@@ -12,6 +12,8 @@ vi.mock("@/i18n/useTranslation", () => ({
     t: (key: string, fallback?: unknown) => (typeof fallback === "string" ? fallback : key),
   }),
 }));
+const shell = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/hooks/useMobileShell", () => ({ useMobileShell: () => shell.on }));
 vi.mock("@/presentation/components/Player", () => ({ default: () => <div data-testid="player" /> }));
 vi.mock("@/presentation/components/MobilePresetStrip", () => ({ default: () => null }));
 vi.mock("@/features/mastering/studioBackend", () => ({ playerSources: () => ({ original: null, mastered: null }) }));
@@ -19,7 +21,10 @@ vi.mock("@/features/mastering/studioBackend", () => ({ playerSources: () => ({ o
 import MobileMasteringView from "./MobileMasteringView";
 import { AuthRoleProvider } from "@/features/auth/testing/AuthRoleProvider";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  shell.on = false;
+});
 
 const view = (session: unknown) =>
   render(
@@ -114,5 +119,73 @@ describe("MobileMasteringView master download by role (role gating S3)", () => {
     expect(screen.getByText("WAV (24-bit)")).toBeTruthy();
     expect(screen.getByText("MP3 (320kbps)")).toBeTruthy();
     expect(screen.getByRole("button", { name: "WAV (24-bit)" }).getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("MobileMasteringView flow actions (mobile shell T5, S6)", () => {
+  const tabView = (setCurrentTab = vi.fn()) => {
+    render(
+      <MobileMasteringView
+        session={{ session_id: "s-1" } as never}
+        currentTab="mezcla"
+        sheetTab={null}
+        setCurrentTab={setCurrentTab}
+        activePresetId={null}
+        processing={false}
+        masterBurst={0}
+        error={null}
+        onPresetSelect={vi.fn()}
+        onProcess={vi.fn()}
+        onDownload={vi.fn()}
+        isDownloading={false}
+        renderTabContent={() => <div data-testid="tab-content" />}
+      />,
+    );
+    return { setCurrentTab, back: screen.getByRole("button", { name: "← Volver al flujo principal" }) };
+  };
+  const classes = (el: Element) => el.className.split(/\s+/);
+
+  it("shell off: the back button floats above the dock, as before", () => {
+    const { back } = tabView();
+    expect(classes(back)).toEqual(expect.arrayContaining(["fixed", "bottom-36", "sm:bottom-24"]));
+  });
+
+  it("shell on: the back button sits in the scroll column, full width, below the tab content", () => {
+    shell.on = true;
+    const { back, setCurrentTab } = tabView();
+    expect(classes(back)).not.toContain("fixed");
+    expect(classes(back)).not.toContain("absolute");
+    expect(classes(back)).toEqual(expect.arrayContaining(["w-full", "min-h-11"]));
+    const column = back.parentElement as HTMLElement;
+    expect(classes(column)).toContain("pb-dock");
+    expect(column.contains(screen.getByTestId("tab-content"))).toBe(true);
+    expect(screen.getByTestId("tab-content").compareDocumentPosition(back) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(back);
+    expect(setCurrentTab).toHaveBeenCalledWith("modules");
+  });
+
+  it("shell on: Procesar con este preset stays a full-width button in the flow", () => {
+    shell.on = true;
+    render(
+      <MobileMasteringView
+        session={{ session_id: "s-1" } as never}
+        currentTab={null}
+        sheetTab={null}
+        setCurrentTab={vi.fn()}
+        activePresetId={null}
+        processing={false}
+        masterBurst={0}
+        error={null}
+        onPresetSelect={vi.fn()}
+        onProcess={vi.fn()}
+        onDownload={vi.fn()}
+        isDownloading={false}
+        renderTabContent={() => null}
+      />,
+    );
+    const process = screen.getByRole("button", { name: "Procesar con este preset" });
+    expect(classes(process)).toContain("w-full");
+    expect(classes(process)).not.toContain("fixed");
+    expect(classes(process.parentElement as Element)).toContain("pb-dock");
   });
 });

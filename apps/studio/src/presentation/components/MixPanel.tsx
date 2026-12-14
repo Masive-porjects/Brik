@@ -10,8 +10,6 @@ import {
   Loader2,
   Music2,
   RefreshCw,
-  Sparkles,
-  X,
 } from "lucide-react";
 import { type MixResult } from "@/lib/api";
 import { useMediaSrc, type MediaLocator } from "@/adapters/api/useMediaSrc";
@@ -27,6 +25,7 @@ import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore
 import { useTranslation } from "@/i18n";
 import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 import { PremiumLock } from "@/presentation/components/ui/PremiumLock";
+import MixActionBar from "@/presentation/components/MixActionBar";
 
 /* ── Módulo: tokens semánticos de globals.css (dark por defecto,
    light con html[data-theme="light"]). Los acentos de marca (verde
@@ -981,55 +980,14 @@ export default function MixPanel({
         </p>
       )}
 
-      {/* ── Fila de acciones (permanente bajo el módulo) ──
-          Masterizar: primaria verde, habilitada solo con mix terminado
-          (onMasterize → vista de mastering). Cancelar mezcla: SIEMPRE
-          presente; habilitado solo mientras corre el POST /mix (aborta
-          el fetch vía AbortController). Descargar WAV: solo con resultado. */}
-      <div
-        className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t px-4 pt-3"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
-          {t("mezcla.generatedHint")}
-        </span>
-        {/* Wraps on narrow phones (320-400px) instead of clipping a button. */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={onMasterize}
-            disabled={!hasMixed || mixing}
-            title={
-              hasMixed
-                ? t("mezcla.masterizeReady")
-                : t("mezcla.masterizeNeedsMix")
-            }
-            className="flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-[var(--text-on-mix)] transition-all duration-200 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-            style={{
-              background: "linear-gradient(135deg, #10b981, #00d4aa)",
-              boxShadow: "0 4px 12px rgba(16, 185, 129, 0.3)",
-            }}
-          >
-            <Sparkles size={13} />
-            {t("mezcla.masterizeLabel")}
-          </button>
-          <button
-            onClick={handleCancel}
-            disabled={!mixing}
-            title={
-              mixing
-                ? t("mezcla.cancelMixActive")
-                : t("mezcla.cancelMixIdle")
-            }
-            className="flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-white transition-all duration-200 hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-            style={{
-              background: "var(--accent-error)",
-              boxShadow: "0 4px 12px color-mix(in srgb, var(--accent-error) 30%, transparent)",
-            }}
-          >
-            <X size={13} strokeWidth={2.5} />
-            {t("mezcla.cancelMixLabel")}
-          </button>
-          {hasMixed && mixDownloadHref && studioKey && (
+      {/* ── Fila de acciones (permanente bajo el módulo) ── see MixActionBar. */}
+      <MixActionBar
+        hasMixed={hasMixed}
+        mixing={mixing}
+        onMasterize={onMasterize}
+        onCancel={handleCancel}
+        download={
+          hasMixed && mixDownloadHref && studioKey ? (
             <PremiumLock locked={!canDownload}>
             <a
               href={mixDownloadHref}
@@ -1055,9 +1013,9 @@ export default function MixPanel({
               {t("mezcla.downloadWav")}
             </a>
             </PremiumLock>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Air inferior de la tarjeta */}
       <div className="h-4" />
