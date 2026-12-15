@@ -34,6 +34,8 @@ export interface BrikFeatures {
   brik_ai_llm: boolean;
   /** Bloque 6 Q3: the card offers destination and the louder option. */
   master_genre_targets?: boolean;
+  /** preview-30s: the 30 s preset preview. Not an AI flag: every user gets it. */
+  preview_30s?: boolean;
 }
 
 export interface BrikDeficiency {
@@ -191,6 +193,7 @@ export async function fetchBrikFeatures(): Promise<BrikFeatures> {
     brik_ai_recommend: body.brik_ai_recommend === true,
     brik_ai_llm: body.brik_ai_llm === true,
     master_genre_targets: body.master_genre_targets === true,
+    preview_30s: body.preview_30s === true,
   };
 }
 

@@ -25,7 +25,7 @@ import {
   studioForSession,
   type StudioBackend,
 } from "@/features/mastering/studioBackend";
-import { PLATFORM_DEFAULTS } from "@/components/DeliveryPanel";
+import { mergePresetParams } from "@/features/mastering/mergePresetParams";
 import { type StemSplitterState, createDefaultStemState } from "@/components/StemSplitter";
 import { genreToParams, getMixGate, hasCompletedMix, isPresetCompleted } from "@/lib/audioUtils";
 import { useProcessingProgress } from "./useProcessingProgress";
@@ -564,24 +564,7 @@ export function useMasteringWorkflow(
         return;
       }
 
-      const platform = params.platform_target;
-      const platformDelivery =
-        platform && platform !== "custom" ? PLATFORM_DEFAULTS[platform] : undefined;
-
-      const merged: MasteringParameters = {
-        ...presetParams,
-        processing_mode: params.processing_mode,
-        output_sr: params.output_sr,
-        strict_mode: params.strict_mode,
-        ...(platform !== undefined ? { platform_target: platform } : {}),
-        ...(platformDelivery
-          ? {
-              target_lufs_db: platformDelivery.lufs,
-              limiter_ceiling_db: platformDelivery.ceiling,
-            }
-          : {}),
-        ...(referenceMatchActive ? { reference_match_enabled: true } : {}),
-      };
+      const merged = mergePresetParams(presetParams, params, referenceMatchActive);
 
       setParams(merged);
       setActivePresetId(presetId ?? null);
@@ -1013,8 +996,18 @@ export function useMasteringWorkflow(
     setOverMasterWarning(null);
   }, []);
 
+  /** The parameters `handlePresetSelect` would send for a preset right now
+   *  (preview-30s S4: the warm-up renders with exactly these). */
+  const presetParamsFor = useCallback(
+    (presetParams: MasteringParameters) =>
+      mergePresetParams(presetParams, params, referenceMatchActive),
+    [params, referenceMatchActive],
+  );
+
   return {
     session,
+    presetParamsFor,
+    referenceMatchActive,
     setSession,
     handleGenreChange,
     hasMix,
