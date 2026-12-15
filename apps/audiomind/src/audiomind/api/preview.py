@@ -8,7 +8,13 @@ factor, limiter release): a window rendered on its own would not sound like
 the master the user downloads. Serving a slice of the full render keeps the
 preview and the delivery byte-for-byte consistent.
 
-The route is dark (404) while ``settings.preview_30s`` is off.
+``POST /session/{id}/preview/warm`` renders those full-track masters in the
+background, one preset after another in the order the studio asks
+(favourites first), into the preset entries only: the master the user is
+listening to never moves. Each entry records the parameters it was rendered
+with, and ``/process`` of a warmed preset serves that same file.
+
+Both routes are dark (404) while ``settings.preview_30s`` is off.
 """
 
 from __future__ import annotations
@@ -17,23 +23,37 @@ import io
 from pathlib import Path
 
 import soundfile as sf
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
-from audiomind.api.mastering import _resolve_master_file
+from audiomind.api.license import require_license
+from audiomind.api.mastering import (
+    MasterInput,
+    _resolve_master_file,
+    _resolve_master_input,
+    warm_preset_master,
+)
 from audiomind.api.session_access import OwnedSession
 from audiomind.config import settings
+from audiomind.models.audio import MasteringParameters, MasterSource, SessionData
+from audiomind.processing.presets import PRESET_CHAINS
+from audiomind.services import demo_guard, session_fencing
+from audiomind.services.session_fencing import FenceToken
 
 #: Longest window a preview serves, in seconds.
 PREVIEW_MAX_SECONDS = 30.0
 
 
 def require_preview_feature() -> None:
+    """404 while the flag is off. Each route declares it AFTER its owned
+    session, so ownership is answered first (the route inventory relies on it).
+    """
     if not settings.preview_30s:
         raise HTTPException(status_code=404, detail="Preview is not enabled")
 
 
-router = APIRouter(dependencies=[Depends(require_preview_feature)])
+router = APIRouter()
 
 
 def window_frames(
@@ -66,6 +86,7 @@ async def get_preview(
     session_id: str,
     session: OwnedSession,
     audio_type: str,
+    _feature: None = Depends(require_preview_feature),
     preset_id: str | None = Query(default=None),
     start: float = Query(default=0.0, ge=0.0),
     duration: float = Query(default=PREVIEW_MAX_SECONDS, gt=0.0, le=PREVIEW_MAX_SECONDS),
@@ -102,3 +123,106 @@ async def get_preview(
             "Content-Disposition": f'inline; filename="{session_id}_{label}_preview.wav"',
         },
     )
+
+
+class WarmItem(BaseModel):
+    """One preset to warm, with the exact parameters ``/process`` would get."""
+
+    preset_id: str
+    params: MasteringParameters = Field(default_factory=MasteringParameters)
+
+
+class WarmRequest(BaseModel):
+    items: list[WarmItem] = Field(min_length=1, max_length=len(PRESET_CHAINS))
+    #: Same meaning as ``/process?source=``; omitted = the same smart choice.
+    source: MasterSource | None = None
+
+
+class WarmResponse(BaseModel):
+    #: Presets that will render, in order.
+    queued: list[str]
+    #: Presets whose full-track master already exists.
+    ready: list[str]
+
+
+def _is_ready(session: SessionData, preset_id: str, master_input: MasterInput) -> bool:
+    entry = session.preset_masters.get(preset_id)
+    return (
+        entry is not None
+        and entry.status == "completed"
+        and entry.source == master_input.source
+        and bool(entry.output_path)
+        and Path(entry.output_path or "").exists()
+    )
+
+
+async def _run_warm_queue(
+    session: SessionData,
+    session_id: str,
+    items: list[WarmItem],
+    master_input: MasterInput,
+    token: FenceToken,
+) -> None:
+    """Warm each preset in turn; a reset or delete stops the rest."""
+    for item in items:
+        warmed = await warm_preset_master(
+            session, session_id, item.params, item.preset_id, master_input, token
+        )
+        if not warmed:
+            return
+
+
+@router.post(
+    "/session/{session_id}/preview/warm",
+    status_code=202,
+    response_model=WarmResponse,
+)
+async def warm_previews(
+    session_id: str,
+    body: WarmRequest,
+    session: OwnedSession,
+    background: BackgroundTasks,
+    _feature: None = Depends(require_preview_feature),
+    _: object = Depends(require_license),
+) -> WarmResponse:
+    """Queue full-track masters of ``items`` so their previews can be heard.
+
+    Refused like ``/process``: an unknown preset or a reference match (whose
+    master is not a preset master) is a 422, a missing input a 400, an
+    over-long demo track a 422. Duplicates keep their first position.
+    """
+    unknown = [item.preset_id for item in body.items if item.preset_id not in PRESET_CHAINS]
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown presets: {', '.join(unknown)}")
+    if any(item.params.reference_match_enabled for item in body.items):
+        raise HTTPException(
+            status_code=422, detail="Reference match masters cannot be previewed"
+        )
+
+    master_input = await _resolve_master_input(session, body.source)
+    if not master_input.input_path or not Path(master_input.input_path).exists():
+        raise HTTPException(status_code=400, detail="No audio file found for this session")
+    if demo_guard.duration_over_limit(
+        session.analysis.duration_seconds if session.analysis else None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=demo_guard.demo_duration_message(settings.demo_max_duration_seconds),
+        )
+
+    queued: list[WarmItem] = []
+    ready: list[str] = []
+    seen: set[str] = set()
+    for item in body.items:
+        if item.preset_id in seen:
+            continue
+        seen.add(item.preset_id)
+        if _is_ready(session, item.preset_id, master_input):
+            ready.append(item.preset_id)
+        else:
+            queued.append(item)
+
+    if queued:
+        token = session_fencing.entry_only(session)
+        background.add_task(_run_warm_queue, session, session_id, queued, master_input, token)
+    return WarmResponse(queued=[item.preset_id for item in queued], ready=ready)

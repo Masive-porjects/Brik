@@ -1,0 +1,37 @@
+# Prueba de 30 s: consistencia con el máster completo
+
+Estado: Fase 1 (backend) · Flag: `AUDIOMIND_PREVIEW_30S` (apagado por defecto) · Feature: `odd/tasks/preview-30s.md`, spec S4.
+
+## Regla
+
+**La prueba de 30 s es un recorte exacto del máster renderizado sobre la canción completa. Nunca es un render de la ventana sola.** Lo que el usuario escucha en la prueba y lo que descarga son los mismos bytes de un mismo archivo.
+
+## Por qué no se renderiza solo la ventana
+
+La cadena de mastering (`processing/engine.py`, `process_audio`) mide el buffer completo en varias etapas. Una ventana de 30 s produciría otros valores y, por lo tanto, otro sonido:
+
+| Etapa | Qué mide sobre todo el buffer | Referencia |
+|---|---|---|
+| `gain_stage` | Pico de entrada → normaliza a −6 dBFS antes de toda la parte no lineal | `engine.py:1471` |
+| Match EQ | Energía FFT por banda → ganancias de los PeakFilter | `engine.py:1600` |
+| `target_lufs` | LUFS integrado → ganancia hacia el objetivo del preset | `engine.py:772`, `:2040` |
+| `lift_cap_db` | Percentil 99 de picos por bloque → tope de subida | `engine.py:2046` |
+| Techo apto para códec | Crest factor después del loudness | `engine.py:2061` |
+| Limitador | Release derivado del crest factor global (no configurable) | `truepeak.py:112` |
+| Exciter / tape / saturación | `_match_peak` al pico global de entrada | `engine.py:92` |
+| Seguridad de fase y estéreo | Correlación de todo el buffer | `spatial.py:177`, `stereo_guard` |
+
+Varias de estas medidas se toman a mitad de la cadena (después de comprimir), así que solo se pueden conocer renderizando la canción completa. Además, los filtros, compresores y el lookahead del limitador tienen estado en el tiempo.
+
+## Cómo se conservan los parámetros
+
+1. **El preset y las sugerencias de Brik IA viajan en `MasteringParameters`.** El studio arma los parámetros de cada preset (preset + plataforma + modo + deltas de Brik IA) y los envía igual a `POST /session/{id}/process?preset_id=` y a `POST /session/{id}/preview/warm` (un `params` por preset).
+2. **El render queda guardado con sus parámetros.** `PresetMasterEntry.params` registra los parámetros exactos con los que se generó el archivo del preset (`models/audio.py`). Si la validación de LUFS reintenta con menor intensidad, `validation.retry_applied` lo deja registrado.
+3. **La prueba recorta ese archivo.** `GET /session/{id}/preview/mastered?preset_id=&start=&duration=` corta hasta 30 s del archivo de la entrada del preset. Los headers `X-Preview-Start` y `X-Preview-Duration` informan la ventana real servida.
+4. **La descarga entrega ese mismo archivo.** `/process` de un preset ya precalentado reutiliza la entrada (sin volver a renderizar) y `/download?preset_id=` sirve el mismo archivo.
+5. **Un solo render por preset.** El precalentamiento y `/process` comparten el mismo *flight* (`_join_preset_flight`): si el usuario elige un preset que se está precalentando, se une a ese render en lugar de iniciar otro.
+6. **El precalentamiento nunca cambia el máster activo.** Usa un token de fencing de solo entrada (`session_fencing.entry_only`): puede completar la entrada del preset y su clave en R2, pero no `mastered_path` ni `master_r2_key`. Un reset o un borrado de la sesión detiene la cola.
+
+## Límite conocido (previo a esta feature)
+
+`/process?preset_id=X` reutiliza la entrada completada de `X` aunque los parámetros pedidos sean otros (CASE 2 de `_process_preset_on_demand`, `api/mastering.py`). Por eso, aplicar las sugerencias de Brik IA sobre un preset que ya tiene máster puede devolver el máster anterior sin esos ajustes. `PresetMasterEntry.params` permite detectarlo comparando los parámetros guardados con los pedidos; la corrección queda pendiente de decisión.

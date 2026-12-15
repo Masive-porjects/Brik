@@ -924,6 +924,13 @@ class PresetMasterEntry(BaseModel):
     r2_key: str | None = None
     master_result: MasterResultMetrics | None = None
     validation: ValidationReport | None = None
+    # preview-30s S4: the exact parameters (preset + Brik IA deltas) this
+    # file was rendered with. The 30 s preview is a slice of THIS file, so
+    # the preview and the download share these parameters by construction.
+    # A LUFS-miss retry renders again at a lower intensity with the same
+    # parameters; ``validation.retry_applied`` records it. Entries persisted
+    # before the field load as ``None``.
+    params: MasteringParameters | None = None
     status: str = "pending"
     progress: float = 0.0
     error: str | None = None

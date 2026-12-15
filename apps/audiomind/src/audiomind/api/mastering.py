@@ -1167,44 +1167,12 @@ async def _process_preset_on_demand(
             _log_fenced("preset switch", session)
         return session
 
-    # Only the flight that is created uses its target: a request that joins
-    # an existing flight shares the target the job already writes to. A mix
-    # master has its own preset file: flights of the two sources may now run
-    # side by side and must never rename over each other's bytes.
-    suffix = "_mix" if master_input.source == "mix" else ""
-    target = RenderTarget.for_final(
-        settings.output_dir / f"{session_id}_{preset_id}{suffix}_mastered.wav"
-    )
-
-    def _job() -> _PresetRender:
-        with demo_guard.gate(), usage_meter.metered(
-            "master", user_id=session.owner_id, project_id=session.project_id
-        ):
-            return _run_preset_job(
-                session=session,
-                session_id=session_id,
-                params=params,
-                preset_id=preset_id,
-                target=target,
-                master_input=master_input,
-                analysis=analysis,
-                token=token,
-            )
-
     _publish_active(
         session, token, status=ProcessingStatus.PROCESSING, progress=0.0
     )
-    # CASE 1 / CASE 3 — create or join the shared flight future. The key
-    # carries the fence epoch and the source (review #4, R4-7/8): a request
-    # after a reset never joins (and publishes) a render started before it,
-    # and a mix master never joins a master of the original, or vice versa.
-    epoch = (token if token is not None else session_fencing.snapshot(session)).epoch
-    flight_key = f"{preset_id}:{master_input.source}:{epoch}"
-    future = demo_guard.get_or_create_flight(session_id, flight_key, _job)
-    with _flight_waiters_lock:
-        _flight_waiters[future] = _flight_waiters.get(future, 0) + 1
-    # Every waiter may be gone (cancelled requests) when the job finishes.
-    future.add_done_callback(_discard_unwaited_render)
+    future = _join_preset_flight(
+        session, session_id, params, preset_id, master_input, analysis, token
+    )
     finished: _PresetRender | None = None
     try:
         try:
@@ -1255,6 +1223,118 @@ async def _process_preset_on_demand(
                 entry_source=render.source,
             )
     return session
+
+
+def _join_preset_flight(
+    session: SessionData,
+    session_id: str,
+    params: MasteringParameters,
+    preset_id: str,
+    master_input: MasterInput,
+    analysis: AnalysisResult | None,
+    token: FenceToken | None,
+) -> Any:
+    """Create or join the single-flighted render of one preset; count a waiter.
+
+    CASE 1 / CASE 3 of :func:`_process_preset_on_demand`: the key carries the
+    fence epoch and the source (review #4, R4-7/8), so a request after a reset
+    never joins (and publishes) a render started before it, and a mix master
+    never joins a master of the original, or vice versa. Only the flight that
+    is created uses its ``params``, ``target`` and ``token``: a caller that
+    joins shares the render already running. Every caller must leave with
+    :func:`_leave_flight`.
+    """
+    # A mix master has its own preset file: flights of the two sources may
+    # run side by side and must never rename over each other's bytes.
+    suffix = "_mix" if master_input.source == "mix" else ""
+    target = RenderTarget.for_final(
+        settings.output_dir / f"{session_id}_{preset_id}{suffix}_mastered.wav"
+    )
+
+    def _job() -> _PresetRender:
+        with demo_guard.gate(), usage_meter.metered(
+            "master", user_id=session.owner_id, project_id=session.project_id
+        ):
+            return _run_preset_job(
+                session=session,
+                session_id=session_id,
+                params=params,
+                preset_id=preset_id,
+                target=target,
+                master_input=master_input,
+                analysis=analysis,
+                token=token,
+            )
+
+    epoch = (token if token is not None else session_fencing.snapshot(session)).epoch
+    flight_key = f"{preset_id}:{master_input.source}:{epoch}"
+    future = demo_guard.get_or_create_flight(session_id, flight_key, _job)
+    with _flight_waiters_lock:
+        _flight_waiters[future] = _flight_waiters.get(future, 0) + 1
+    # Every waiter may be gone (cancelled requests) when the job finishes.
+    future.add_done_callback(_discard_unwaited_render)
+    return future
+
+
+async def warm_preset_master(
+    session: SessionData,
+    session_id: str,
+    params: MasteringParameters,
+    preset_id: str,
+    master_input: MasterInput,
+    token: FenceToken,
+) -> bool:
+    """Render one preset's full master into its ENTRY only (preview-30s T2).
+
+    The background twin of :func:`_process_preset_on_demand`: same flight
+    (a ``/process`` of this preset joins it, and it joins a running one), but
+    it never touches the active master: ``token`` must come from
+    :func:`session_fencing.entry_only`. The finished entry is made durable in
+    R2 like any preset master. Returns ``False`` once a reset or delete
+    fenced the token off, so the caller stops its queue; a failed render
+    returns ``True`` (the entry already says ``error``) and the queue goes on.
+    """
+    # ``session.analysis`` describes the uploaded original; a mix master is
+    # analyzed by the job itself (``analysis=None``), as ``/process`` does.
+    analysis = session.analysis if master_input.source == "original" else None
+    future = _join_preset_flight(
+        session, session_id, params, preset_id, master_input, analysis, token
+    )
+    finished: _PresetRender | None = None
+    try:
+        try:
+            render: _PresetRender = await asyncio.wrap_future(future)
+        except Exception as exc:
+            logger.warning(
+                "Preview warm-up of preset %s failed for session %s: %s",
+                preset_id,
+                session_id,
+                exc,
+            )
+            return session_fencing.may_publish_entry(token, session)
+        finished = render
+        uploader = _claim_flight_upload(future)
+    finally:
+        _leave_flight(future, finished)
+    if not session_fencing.may_publish_entry(token, session):
+        return False
+    save_sessions(sessions)
+    current = session.preset_masters.get(preset_id)
+    if (
+        uploader
+        and current is not None
+        and current.output_path == render.output_path
+        and current.source == render.source
+    ):
+        await _persist_master_to_r2(
+            session,
+            render.output_path,
+            preset_id=preset_id,
+            token=token,
+            entry_path=render.output_path,
+            entry_source=render.source,
+        )
+    return True
 
 
 def _claim_flight_upload(future: Any) -> bool:
@@ -1334,6 +1414,7 @@ def _publish_preset_render(
                 output_path=render.output_path,
                 master_result=render.master_result,
                 validation=render.validation,
+                params=render.params,
                 status="completed",
                 progress=1.0,
                 created_at=time.time(),
@@ -1489,6 +1570,7 @@ def _run_preset_job(
                 entry.output_path = str(published)
                 entry.master_result = master_result
                 entry.validation = validation
+                entry.params = params
                 entry.status = "completed"
                 entry.progress = 1.0
                 entry.created_at = time.time()

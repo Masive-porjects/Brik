@@ -152,6 +152,8 @@ OWNED: dict[str, str] = {
     "POST /api/session/{session_id}/compare-reference": OWNED_SESSION,
     "GET /api/session/{session_id}/audio/reference-file": OWNED_SESSION,
     "GET /api/session/{session_id}/audio/{audio_type}": OWNED_SESSION,
+    "GET /api/session/{session_id}/preview/{audio_type}": OWNED_SESSION,
+    "POST /api/session/{session_id}/preview/warm": OWNED_SESSION,
     "GET /api/session/{session_id}/metrics": OWNED_SESSION,
     "GET /api/session/{session_id}/raw": OWNED_SESSION,
     "GET /api/session/{session_id}/raw-mastered": OWNED_SESSION,

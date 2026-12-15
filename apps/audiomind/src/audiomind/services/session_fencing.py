@@ -121,6 +121,25 @@ def snapshot(session: Any) -> FenceToken:
         return _token(session, _state_for(str(session.session_id)))
 
 
+def entry_only(session: Any) -> FenceToken:
+    """A token that may publish ENTRIES only, never the active master.
+
+    For background renders that fill a preset entry while the user listens to
+    another master (the preview warm-up): a reset or delete fences it off like
+    any entry publisher, and its generation (-1) never matches the live one,
+    so it can never move ``mastered_path`` or ``master_r2_key``.
+    """
+    with _lock:
+        state = _state_for(str(session.session_id))
+        return FenceToken(
+            session_id=str(session.session_id),
+            owner_id=getattr(session, "owner_id", None),
+            epoch=state.epoch,
+            generation=-1,
+            born=state.born,
+        )
+
+
 def invalidate(session_id: str) -> None:
     """Fence off every token of ``session_id`` taken so far (a reset)."""
     with _lock:

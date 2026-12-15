@@ -59,6 +59,7 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 - [`COMPLIANCE_PHASE1.md`](reference/COMPLIANCE_PHASE1.md): Contrato técnico de entrega (Modo Transparente, bypass bit-exacto, platform targets).
 - [`DSP_INDUSTRY_REVIEW.md`](reference/DSP_INDUSTRY_REVIEW.md): Revisión de la cadena de mastering contra estándares profesionales de la industria.
 - [`DESIGN.md`](reference/DESIGN.md): Especificación del UI del Studio: layout, responsive, componentes y microcopy.
+- [`PREVIEW_30S_CONSISTENCIA.md`](reference/PREVIEW_30S_CONSISTENCIA.md): Por qué la prueba de 30 s es un recorte exacto del máster completo y cómo se conservan los parámetros del preset y de Brik IA hasta la descarga.
 - [`specs/08_implementacion_llm.md`](reference/specs/08_implementacion_llm.md): Valores exactos de DSP, presets, rangos, tokens y endpoints (**parcialmente histórico**: el backend de mastering y el contrato siguen vigentes; las fases 3–6 describen HumanMidi, Bridge, Live Engine y Simulator, todos eliminados — ver [`ESTADO_PROYECTO.md`](ESTADO_PROYECTO.md) §3.3 y §5).
 - [`specs/03_waveai_backend_mastering.md`](reference/specs/03_waveai_backend_mastering.md): Arquitectura de la cadena DSP en FastAPI.
 - [`specs/04_waveai_sistema_diseno.md`](reference/specs/04_waveai_sistema_diseno.md): Sistema de diseño, paleta analógica y tokens CSS.
