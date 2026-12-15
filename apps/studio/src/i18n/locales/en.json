@@ -1444,7 +1444,12 @@
     "locked": "Protected system. Enter your license key to continue.",
     "placeholder": "Enter your license key",
     "activate": "Activate",
-    "activateError": "The license could not be activated"
+    "activateError": "The license could not be activated",
+    "activateUnreachable": "We couldn't reach the server. Check your connection and try again.",
+    "checking": "Checking license...",
+    "checkingBackground": "Checking license. You can keep working.",
+    "unavailable": "We couldn't check the license. We'll try again automatically.",
+    "retry": "Retry"
   },
   "abReview": {
     "title": "Blind comparison",

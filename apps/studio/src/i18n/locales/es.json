@@ -1444,7 +1444,12 @@
     "locked": "Sistema protegido. Ingresa tu clave de licencia para continuar.",
     "placeholder": "Ingresa tu clave de licencia",
     "activate": "Activar",
-    "activateError": "No se pudo activar la licencia"
+    "activateError": "No se pudo activar la licencia",
+    "activateUnreachable": "No pudimos contactar al servidor. Revisa tu conexión y prueba de nuevo.",
+    "checking": "Verificando licencia...",
+    "checkingBackground": "Verificando licencia. Puedes seguir trabajando.",
+    "unavailable": "No pudimos verificar la licencia. Lo intentaremos de nuevo automáticamente.",
+    "retry": "Reintentar"
   },
   "abReview": {
     "title": "Comparación a ciegas",

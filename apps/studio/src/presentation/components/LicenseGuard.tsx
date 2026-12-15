@@ -1,65 +1,50 @@
 "use client";
 
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useCallback } from "react";
+import { motion } from "framer-motion";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { AudioWaveform, Shield, KeyRound } from "lucide-react";
-import { checkLicense, activateLicense } from "@/lib/api";
+import { AudioWaveform, Shield, KeyRound, WifiOff } from "lucide-react";
+import { activateLicense } from "@/lib/api";
 import FloatingNotes from "@/components/FloatingNotes";
 import FloatingGhosts from "@/components/FloatingGhosts";
 import BigGhostWithNotes from "@/components/BigGhostWithNotes";
 import { LICENSE_KEY_STORAGE_KEY } from "@/adapters/api/licenseStorage";
 import { useTranslation } from "@/i18n/useTranslation";
+import { useLicenseStatus } from "@/shared/hooks/useLicenseStatus";
 
 interface LicenseGuardProps {
   children: React.ReactNode;
 }
 
+/* A transport failure or a timeout, as opposed to an answer of the backend. */
+function isUnreachable(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const apiError = err as { name?: unknown; status?: unknown } | null;
+  return apiError?.name === "ApiError" && apiError.status === 0;
+}
+
 export default function LicenseGuard({ children }: LicenseGuardProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<"loading" | "locked" | "unlocked">("loading");
+  const { status, graceExpired, retry, markLicensed } = useLicenseStatus();
   const [error, setError] = useState<string | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [activating, setActivating] = useState(false);
   const { t } = useTranslation();
 
-  /* Check license on mount — siempre llama al backend con timeout de seguridad */
-  useEffect(() => {
-    let active = true;
-    const fallbackTimer = setTimeout(() => {
-      if (active) setStatus("unlocked");
-    }, 1500);
-
-    checkLicense()
-      .then((res) => {
-        clearTimeout(fallbackTimer);
-        if (!active) return;
-        if (res.licensed) {
-          // Dev mode (sin AUDIOMIND_LICENSE_KEY) — paso libre
-          setStatus("unlocked");
-        } else {
-          // Production — mostrar lock screen
-          setStatus("locked");
-        }
-      })
-      .catch(() => {
-        clearTimeout(fallbackTimer);
-        if (!active) return;
-        // Fallback gracefully in local environment
-        setStatus("unlocked");
-      });
-
-    return () => {
-      active = false;
-      clearTimeout(fallbackTimer);
-    };
-  }, []);
+  /* Only a confirmed `licensed: false` locks. An unknown license (slow,
+     failed or timed out) shows the studio with a retry notice; the backend
+     guards stay the real enforcement. */
+  const showStudio =
+    status === "licensed" ||
+    status === "unavailable" ||
+    (status === "checking" && graceExpired);
 
   /* GSAP fade-out when unlocking */
   useGSAP(
     () => {
-      if (status === "unlocked" && overlayRef.current) {
+      if (showStudio && overlayRef.current) {
         gsap.to(overlayRef.current, {
           opacity: 0,
           y: -12,
@@ -73,7 +58,7 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
         });
       }
     },
-    { scope: overlayRef, dependencies: [status] },
+    { scope: overlayRef, dependencies: [showStudio] },
   );
 
   /* GSAP crystal entrance — blur-fade-up the locked card */
@@ -103,42 +88,82 @@ export default function LicenseGuard({ children }: LicenseGuardProps) {
       if (res.success) {
         // sessionStorage — vive solo en esta pestaña, se borra al cerrar
         sessionStorage.setItem(LICENSE_KEY_STORAGE_KEY, key);
-        setStatus("unlocked");
+        markLicensed();
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t("license.activateError"),
-      );
+      if (isUnreachable(err)) setError(t("license.activateUnreachable"));
+      else setError(err instanceof Error ? err.message : t("license.activateError"));
     } finally {
       setActivating(false);
     }
-  }, [keyInput, t]);
+  }, [keyInput, markLicensed, t]);
 
-  /* ── Loading state ────────────────────────────────── */
-  if (status === "loading") {
+  /* ── Checking — only during the grace window ──────── */
+  if (status === "checking" && !graceExpired) {
     return (
       <div className="fixed inset-0 z-[200] flex items-center justify-center bg-[var(--bg-app)]">
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex flex-col items-center gap-4" role="status">
           <AudioWaveform
             size={32}
             className="text-[var(--text-muted)] animate-pulse"
           />
-          <p className="text-xs text-[var(--text-muted)]">Verificando licencia...</p>
+          <p className="text-xs text-[var(--text-muted)]">{t("license.checking")}</p>
         </div>
       </div>
     );
   }
 
-  /* ── Unlocked — reveal children with fade-out ────── */
-  if (status === "unlocked") {
+  /* ── Studio — licensed, or license still unknown ──── */
+  if (showStudio) {
+    const notice = status === "licensed" ? null : status;
     return (
       <>
-        {/* Guard overlay — fades out once */}
+        {/* Guard overlay — fades out once. Keep these three slots in a fixed
+            order: remounting the overlay would cover the studio again, and
+            remounting the children would drop their state. */}
         <div
           ref={overlayRef}
           className="fixed inset-0 z-[200] bg-[var(--bg-app)] pointer-events-none"
         />
         {children}
+        {notice && (
+          <div className="fixed inset-x-0 top-3 z-[150] flex justify-center px-4 pointer-events-none">
+            <motion.div
+              key={notice}
+              role="status"
+              aria-live="polite"
+              data-testid="license-notice"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+              className="pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--border-subtle)]
+                bg-[var(--bg-glass-elevated)] backdrop-blur-2xl px-4 py-2 text-xs text-[var(--text-secondary)]
+                shadow-lg"
+            >
+              {notice === "checking" ? (
+                <>
+                  <AudioWaveform size={14} className="text-[var(--text-muted)] animate-pulse" />
+                  <span>{t("license.checkingBackground")}</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff size={14} className="text-[var(--accent-warning)]" />
+                  <span>{t("license.unavailable")}</span>
+                  <button
+                    type="button"
+                    onClick={retry}
+                    className="min-h-[32px] rounded-full border border-[var(--border-subtle)] px-3
+                      font-medium text-[var(--accent-primary)] transition-colors duration-200
+                      hover:bg-[var(--surface-elevated)] focus-visible:outline-none
+                      focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                  >
+                    {t("license.retry")}
+                  </button>
+                </>
+              )}
+            </motion.div>
+          </div>
+        )}
       </>
     );
   }

@@ -856,25 +856,105 @@ export interface LicenseStatus {
   message: string;
 }
 
-export async function checkLicense(): Promise<LicenseStatus> {
-  const res = await fetchWithColdStartRetry(`${API_BASE}/license/status`);
-  if (!res.ok) return { licensed: false, message: "Error al verificar licencia" };
-  return res.json();
+/** A license status read slower than this is unknown, never "unlicensed". */
+export const LICENSE_CHECK_TIMEOUT_MS = 8_000;
+/** Activation gives up after this, so the Activate button never stays stuck. */
+export const LICENSE_ACTIVATE_TIMEOUT_MS = 15_000;
+
+export interface LicenseRequestOptions {
+  /** Aborts the request (for example when the component unmounts). */
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function abortedError(): DOMException {
+  return new DOMException("Aborted", "AbortError");
+}
+
+/**
+ * Runs `request` with a signal that aborts after `timeoutMs` or when `outer`
+ * aborts. The race guarantees the call settles in bounded time even if the
+ * transport ignores the signal. A timeout surfaces as
+ * `ApiError(status 0, hasDetail false)`; an outer abort as an `AbortError`.
+ */
+async function withLicenseTimeout<T>(
+  label: string,
+  timeoutMs: number,
+  outer: AbortSignal | undefined,
+  request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const forwardAbort = () => controller.abort();
+  if (outer?.aborted) controller.abort();
+  else outer?.addEventListener("abort", forwardAbort, { once: true });
+
+  const aborted = new Promise<never>((_, reject) => {
+    const fail = () => reject(abortedError());
+    if (controller.signal.aborted) fail();
+    else controller.signal.addEventListener("abort", fail, { once: true });
+  });
+
+  try {
+    return await Promise.race([request(controller.signal), aborted]);
+  } catch (err) {
+    if (timedOut) throw new ApiError(`${label} timed out`, 0, false);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener("abort", forwardAbort);
+  }
+}
+
+/**
+ * Reads whether this backend requires a license. Only a 200 answer is a
+ * verdict: a non-OK status, a network failure or a timeout rejects, so the
+ * caller treats the license as unknown and retries instead of locking the
+ * studio. The backend guards (`require_license`) stay the real enforcement.
+ */
+export async function checkLicense(
+  options: LicenseRequestOptions = {},
+): Promise<LicenseStatus> {
+  return withLicenseTimeout(
+    "License check",
+    options.timeoutMs ?? LICENSE_CHECK_TIMEOUT_MS,
+    options.signal,
+    async (signal) => {
+      const res = await fetchWithColdStartRetry(`${API_BASE}/license/status`, { signal });
+      if (!res.ok) {
+        throw new ApiError(`License check failed with status ${res.status}`, res.status, false);
+      }
+      return (await res.json()) as LicenseStatus;
+    },
+  );
 }
 
 export async function activateLicense(
   key: string,
+  options: LicenseRequestOptions = {},
 ): Promise<{ success: boolean; message: string }> {
-  const res = await fetchWithColdStartRetry(`${API_BASE}/license/activate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Activación fallida" }));
-    throw new Error(err.detail || "Activación fallida");
-  }
-  return res.json();
+  return withLicenseTimeout(
+    "License activation",
+    options.timeoutMs ?? LICENSE_ACTIVATE_TIMEOUT_MS,
+    options.signal,
+    async (signal) => {
+      const res = await fetchWithColdStartRetry(`${API_BASE}/license/activate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key }),
+        signal,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Activación fallida" }));
+        throw new Error(err.detail || "Activación fallida");
+      }
+      return res.json();
+    },
+  );
 }
 
 /* ── Stem Splitter ───────────────────────────────────── */
