@@ -23,7 +23,7 @@
     // 0 = janitor off: hasta que fencing esté validado en develop (D6).
     "AUDIOMIND_SESSION_TTL_MINUTES": "0",
     "AUDIOMIND_DEBUG": "false",
-    "AUDIOMIND_PREVIEW_30S": "false",
+    "AUDIOMIND_PREVIEW_30S": "true",
     // Only "production" may write to the production R2 bucket (storage.py).
     "AUDIOMIND_ENVIRONMENT": "production",
     "BRIK_AI_RECOMMEND": "true",
