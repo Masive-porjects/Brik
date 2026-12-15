@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { safeCloseAudioContext } from "@/lib/audioContext";
 import { fetchPreview, PREVIEW_SECONDS } from "./previewApi";
+import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 import { ORIGINAL_KEY } from "./previewGains";
 
 /** Time constant of every gain move (AGENTS.md anti-zipper rule). */
@@ -65,13 +66,14 @@ export function usePreviewPlayer({
 
   const [loaded, setLoaded] = useState({ windowId: "", keys: [] as string[] });
   const [served, setServed] = useState<{ windowId: string; start: number; duration: number } | null>(null);
-  const [failure, setFailure] = useState<{ windowId: string; message: string } | null>(null);
+  const [failure, setFailure] = useState<{ windowId: string; message: string; kind: PreviewErrorKind } | null>(null);
   const [playingWindow, setPlayingWindow] = useState<string | null>(null);
   const [tick, setTick] = useState({ windowId: "", position: 0 });
   const [attempt, setAttempt] = useState(0);
 
   const playing = playingWindow === windowId;
   const error = failure?.windowId === windowId ? failure.message : null;
+  const errorKind = failure?.windowId === windowId ? failure.kind : null;
   const duration = served?.windowId === windowId ? served.duration : PREVIEW_SECONDS;
   const servedStart = served?.windowId === windowId ? served.start : windowStart;
   const position = tick.windowId === windowId ? tick.position : 0;
@@ -173,7 +175,11 @@ export function usePreviewPlayer({
         .catch((err: unknown) => {
           if (controller.signal.aborted) return;
           inflight.current.delete(key);
-          setFailure({ windowId, message: err instanceof Error ? err.message : String(err) });
+          setFailure({
+            windowId,
+            message: err instanceof Error ? err.message : String(err),
+            kind: classifyPreviewError(err),
+          });
         });
     }
   }, [sessionId, windowStart, windowId, keyList, attempt, createContext, startVoice, stopVoice, stopAll, currentPosition]);
@@ -242,5 +248,5 @@ export function usePreviewPlayer({
     setAttempt((n) => n + 1);
   }, []);
 
-  return { playing, loading, error, position, duration, servedStart, toggle, retry };
+  return { playing, loading, error, errorKind, position, duration, servedStart, toggle, retry };
 }

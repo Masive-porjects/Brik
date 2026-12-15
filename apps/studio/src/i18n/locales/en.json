@@ -1529,8 +1529,8 @@
     "prepare": "Prepare trials",
     "preparing": "Preparing…",
     "retry": "Retry",
-    "warmError": "Couldn't prepare the trials: {message}",
-    "playerError": "Couldn't load the section: {message}",
+    "retryPreset": "Retry this preset",
+    "anotherWindow": "Try another 30 s section",
     "favorite": "Favorite",
     "grid": "Presets to try",
     "status": {
@@ -1539,6 +1539,24 @@
       "processing": "Processing {percent}%",
       "ready": "Ready",
       "error": "Error"
+    },
+    "stage": {
+      "requesting": "Sending the trial request…",
+      "queued": "Waiting in the queue",
+      "rendering": "Rendering the full track with {name}: {percent}%",
+      "trial": "Preparing the 30 s section…",
+      "ready": "Ready to listen",
+      "count": "{ready} of {total} ready",
+      "estimate": "Each preset takes about 40 s for a 3–4 min song; longer songs take more. You can listen to the ready ones meanwhile."
+    },
+    "errors": {
+      "warmTitle": "Couldn't prepare the trials.",
+      "windowTitle": "Couldn't load the 30 s section.",
+      "timeout": "The server took too long to answer.",
+      "network": "Can't reach the server. Check your internet connection.",
+      "analyzing": "Your song is still being analyzed. We'll try again in a few seconds.",
+      "sessionLost": "This session is no longer available. Upload your song again to keep trying presets.",
+      "generic": "Something went wrong. Please try again."
     }
   }
 }

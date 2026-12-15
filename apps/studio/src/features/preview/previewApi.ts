@@ -5,6 +5,48 @@ import type { MasteringParameters, MasterSource } from "@/lib/api";
 /** Longest window the backend serves, in seconds. */
 export const PREVIEW_SECONDS = 30;
 
+/** A slice or a warm-up request that takes longer than this is given up
+ *  (preview-30s S8): the user gets a retry instead of a stuck spinner. */
+export const PREVIEW_TIMEOUT_MS = 30_000;
+
+/** Thrown when a preview request runs past `PREVIEW_TIMEOUT_MS`. */
+export class PreviewTimeoutError extends Error {
+  constructor() {
+    super("The preview request took too long.");
+    this.name = "PreviewTimeoutError";
+  }
+}
+
+/**
+ * Runs `request` with a signal that aborts after `ms` or when `outer` aborts.
+ * A timeout rejects with `PreviewTimeoutError`; an outer abort keeps its own
+ * rejection (callers ignore the aborts they made themselves).
+ */
+async function withTimeout<T>(
+  ms: number,
+  outer: AbortSignal | undefined,
+  request: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const forward = () => controller.abort(outer?.reason);
+  if (outer?.aborted) forward();
+  else outer?.addEventListener("abort", forward, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, ms);
+  try {
+    return await request(controller.signal);
+  } catch (err) {
+    if (timedOut) throw new PreviewTimeoutError();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener("abort", forward);
+  }
+}
+
 export interface PreviewAudio {
   /** WAV bytes of the window. */
   audio: ArrayBuffer;
@@ -16,7 +58,7 @@ export interface PreviewAudio {
 
 /**
  * Exact slice of the original or of a preset's full-track master
- * (`GET /session/{id}/preview/{kind}`).
+ * (`GET /session/{id}/preview/{kind}`). Gives up after `PREVIEW_TIMEOUT_MS`.
  */
 export async function fetchPreview(
   sessionId: string,
@@ -27,15 +69,18 @@ export async function fetchPreview(
 ): Promise<PreviewAudio> {
   const query = new URLSearchParams({ start: String(start), duration: String(PREVIEW_SECONDS) });
   if (kind === "mastered" && presetId) query.set("preset_id", presetId);
-  const res = await apiRequest(
-    `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/${kind}?${query.toString()}`,
-    { signal },
-  );
-  return {
-    audio: await res.arrayBuffer(),
-    start: Number(res.headers.get("X-Preview-Start") ?? start),
-    duration: Number(res.headers.get("X-Preview-Duration") ?? PREVIEW_SECONDS),
-  };
+  // The timeout covers the body too: a stalled download is as stuck as a stalled answer.
+  return withTimeout(PREVIEW_TIMEOUT_MS, signal, async (timed) => {
+    const res = await apiRequest(
+      `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/${kind}?${query.toString()}`,
+      { signal: timed },
+    );
+    return {
+      audio: await res.arrayBuffer(),
+      start: Number(res.headers.get("X-Preview-Start") ?? start),
+      duration: Number(res.headers.get("X-Preview-Duration") ?? PREVIEW_SECONDS),
+    };
+  });
 }
 
 export interface WarmItem {
@@ -50,19 +95,24 @@ export interface WarmAnswer {
   ready: string[];
 }
 
-/** Render the full-track masters behind the previews, in this order. */
+/** Render the full-track masters behind the previews, in this order.
+ *  Gives up after `PREVIEW_TIMEOUT_MS`. */
 export async function warmPreviews(
   sessionId: string,
   items: WarmItem[],
   source?: MasterSource,
+  signal?: AbortSignal,
 ): Promise<WarmAnswer> {
-  const res = await apiRequest(
-    `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/warm`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(source ? { items, source } : { items }),
-    },
-  );
-  return (await res.json()) as WarmAnswer;
+  return withTimeout(PREVIEW_TIMEOUT_MS, signal, async (timed) => {
+    const res = await apiRequest(
+      `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/warm`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(source ? { items, source } : { items }),
+        signal: timed,
+      },
+    );
+    return (await res.json()) as WarmAnswer;
+  });
 }

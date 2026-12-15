@@ -10,6 +10,7 @@ import {
   type PreviewStatus,
 } from "./presetPreview";
 import { warmPreviews } from "./previewApi";
+import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 
 /** Where the favorite presets are kept between visits. */
 export const FAVORITES_KEY = "brik.preview.favorites";
@@ -63,19 +64,30 @@ export function usePresetPreview({
   const [following, setFollowing] = useState(false);
   const [warming, setWarming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<PreviewErrorKind | null>(null);
   const [windowStart, setWindowStartState] = useState(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [previousId, setPreviousId] = useState<string | null>(null);
+  /** Presets asked to render again: their old "error" entry reads as queued
+   *  until the session reports the new render. */
+  const [retried, setRetried] = useState<ReadonlySet<string>>(new Set());
   const followUntil = useRef(0);
+  /** The latest session entries, read by `warm` without re-creating it on every poll. */
+  const mastersNow = useRef(presetMasters);
+  useEffect(() => {
+    mastersNow.current = presetMasters;
+  }, [presetMasters]);
 
   const statuses = useMemo(() => {
     const out: Record<string, PreviewStatus> = {};
     for (const id of presetIds) {
       const status = presetPreviewStatus(presetMasters, id, requested);
-      out[id] = status === "idle" && readyIds.has(id) ? "ready" : status;
+      if (status === "idle" && readyIds.has(id)) out[id] = "ready";
+      else if (status === "error" && retried.has(id)) out[id] = "queued";
+      else out[id] = status;
     }
     return out;
-  }, [presetIds, presetMasters, requested, readyIds]);
+  }, [presetIds, presetMasters, requested, readyIds, retried]);
 
   const pending = Object.values(statuses).some(
     (status) => status === "queued" || status === "processing",
@@ -91,7 +103,11 @@ export function usePresetPreview({
     const timer = setTimeout(() => {
       readSession()
         .then((session) => {
-          if (!cancelled) setPresetMasters({ ...(session.preset_masters ?? {}) });
+          if (cancelled) return;
+          const masters = { ...(session.preset_masters ?? {}) };
+          setPresetMasters(masters);
+          // A retried preset left its old error once the session moved on.
+          setRetried((current) => new Set([...current].filter((id) => masters[id]?.status === "error")));
         })
         .catch(() => {
           // A missed read is retried on the next tick; the grid keeps its state.
@@ -104,26 +120,41 @@ export function usePresetPreview({
     };
   }, [following, pending, presetMasters, pollMs, readSession]);
 
-  const warm = useCallback(async () => {
-    if (!enabled || !sessionId) return;
-    setError(null);
-    setWarming(true);
-    const items = orderByFavorites(presetIds, favorites).map((id) => ({
-      preset_id: id,
-      params: buildParams(id),
-    }));
-    try {
-      const answer = await warmPreviews(sessionId, items);
-      setRequested(new Set(answer.queued));
-      setReadyIds(new Set(answer.ready));
-      followUntil.current = Date.now() + MAX_FOLLOW_MS;
-      setFollowing(answer.queued.length > 0);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setWarming(false);
-    }
-  }, [enabled, sessionId, presetIds, favorites, buildParams]);
+  /**
+   * Warms every preset (favorites first), or only `onlyIds` (a failed
+   * preset retried on its own). A partial warm keeps the rest of the grid.
+   */
+  const warm = useCallback(
+    async (onlyIds?: readonly string[]) => {
+      if (!enabled || !sessionId) return;
+      setError(null);
+      setErrorKind(null);
+      setWarming(true);
+      const ids = onlyIds ? presetIds.filter((id) => onlyIds.includes(id)) : orderByFavorites(presetIds, favorites);
+      const items = ids.map((id) => ({ preset_id: id, params: buildParams(id) }));
+      try {
+        const answer = await warmPreviews(sessionId, items);
+        const keep = <T,>(current: ReadonlySet<T>) => (onlyIds ? [...current] : []);
+        setRequested((current) => new Set([...keep(current), ...answer.queued]));
+        setReadyIds((current) => new Set([...keep(current), ...answer.ready]));
+        // Only a failed entry asked again is stale; a fresh failure shows at once.
+        const staleErrors = answer.queued.filter((id) => mastersNow.current[id]?.status === "error");
+        setRetried((current) => new Set([...keep(current), ...staleErrors]));
+        if (answer.queued.length > 0) {
+          followUntil.current = Date.now() + MAX_FOLLOW_MS;
+          setFollowing(true);
+        } else if (!onlyIds) {
+          setFollowing(false);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        setErrorKind(classifyPreviewError(err));
+      } finally {
+        setWarming(false);
+      }
+    },
+    [enabled, sessionId, presetIds, favorites, buildParams],
+  );
 
   const toggleFavorite = useCallback((presetId: string) => {
     setFavorites((current) => {
@@ -166,6 +197,7 @@ export function usePresetPreview({
     warm,
     warming,
     error,
+    errorKind,
     windowStart,
     setWindowStart,
     activeId,

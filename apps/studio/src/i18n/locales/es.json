@@ -1529,8 +1529,8 @@
     "prepare": "Preparar pruebas",
     "preparing": "Preparando…",
     "retry": "Reintentar",
-    "warmError": "No se pudieron preparar las pruebas: {message}",
-    "playerError": "No se pudo cargar el tramo: {message}",
+    "retryPreset": "Reintentar este preset",
+    "anotherWindow": "Probar otro tramo de 30 s",
     "favorite": "Favorito",
     "grid": "Presets para probar",
     "status": {
@@ -1539,6 +1539,24 @@
       "processing": "Procesando {percent} %",
       "ready": "Listo",
       "error": "Error"
+    },
+    "stage": {
+      "requesting": "Enviando la solicitud de pruebas…",
+      "queued": "En cola para procesar",
+      "rendering": "Renderizando el track completo con {name}: {percent} %",
+      "trial": "Preparando el tramo de 30 s…",
+      "ready": "Listo para escuchar",
+      "count": "{ready} de {total} listos",
+      "estimate": "Cada preset tarda unos 40 s en una canción de 3 a 4 min; las canciones más largas tardan más. Puedes escuchar los que ya estén listos."
+    },
+    "errors": {
+      "warmTitle": "No se pudieron preparar las pruebas.",
+      "windowTitle": "No se pudo cargar el tramo de 30 s.",
+      "timeout": "El servidor tardó demasiado en responder.",
+      "network": "No hay conexión con el servidor. Revisa tu conexión a internet.",
+      "analyzing": "Tu canción todavía se está analizando. Lo intentamos de nuevo en unos segundos.",
+      "sessionLost": "Esta sesión ya no está disponible. Vuelve a subir tu canción para seguir probando.",
+      "generic": "Algo salió mal. Prueba de nuevo."
     }
   }
 }

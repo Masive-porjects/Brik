@@ -203,3 +203,43 @@ describe("MobileMasteringView flow actions (mobile shell T5, S6)", () => {
     expect(classes(process.parentElement as Element)).toContain("pb-dock");
   });
 });
+
+describe("MobileMasteringView 30 s preset trial (preview-30s T3c)", () => {
+  const flowView = (previewPanel?: React.ReactNode) =>
+    render(
+      <MobileMasteringView
+        session={{ session_id: "s-1" } as never}
+        currentTab={null}
+        sheetTab={null}
+        setCurrentTab={vi.fn()}
+        activePresetId={null}
+        processing={false}
+        masterBurst={0}
+        error={null}
+        onPresetSelect={vi.fn()}
+        onProcess={vi.fn()}
+        onDownload={vi.fn()}
+        isDownloading={false}
+        renderTabContent={() => null}
+        previewPanel={previewPanel}
+      />,
+    );
+
+  it("shows the panel in the scroll column, under the main actions, when the page enables it", () => {
+    flowView(<div data-testid="preview-panel" />);
+    const panel = screen.getByTestId("preview-panel");
+    const column = screen.getByTestId("mobile-preview-slot").parentElement as HTMLElement;
+    expect(column.className.split(/\s+/)).toEqual(expect.arrayContaining(["overflow-y-auto", "pb-dock"]));
+    const process = screen.getByRole("button", { name: "Procesar con este preset" });
+    expect(process.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows nothing when the page does not enable it", () => {
+    flowView(null);
+    expect(screen.queryByTestId("mobile-preview-slot")).toBeNull();
+    cleanup();
+
+    flowView();
+    expect(screen.queryByTestId("mobile-preview-slot")).toBeNull();
+  });
+});

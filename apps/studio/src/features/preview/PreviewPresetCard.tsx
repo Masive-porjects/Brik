@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { AlertCircle, Check, Circle, Clock, Loader2, Star } from "lucide-react";
+import { AlertCircle, Check, Circle, Clock, Loader2, RotateCcw, Star } from "lucide-react";
 
 import { PRESET_COLORS } from "@/core/presets";
 import { useTranslation } from "@/i18n";
@@ -16,6 +16,8 @@ export interface PreviewPresetCardProps {
   favorite: boolean;
   onSelect: () => void;
   onToggleFavorite: () => void;
+  /** Renders this preset again after a failed render (S8). */
+  onRetry?: () => void;
 }
 
 const STATUS_ICON = {
@@ -26,7 +28,8 @@ const STATUS_ICON = {
   error: AlertCircle,
 } as const;
 
-/** One preset of the 30 s preview grid: status, favorite star, and select when ready (S5, S7). */
+/** One preset of the 30 s preview grid: status, favorite star, select when ready,
+ *  and a retry of this preset alone after a failed render (S5, S7, S8). */
 export default function PreviewPresetCard({
   presetId,
   status,
@@ -35,6 +38,7 @@ export default function PreviewPresetCard({
   favorite,
   onSelect,
   onToggleFavorite,
+  onRetry,
 }: PreviewPresetCardProps) {
   const { t } = useTranslation();
   const name = t(`mastering.presets.${presetId}.name`);
@@ -57,7 +61,7 @@ export default function PreviewPresetCard({
         onClick={onSelect}
         disabled={status !== "ready"}
         aria-pressed={active}
-        className="flex w-full flex-col items-start gap-1.5 rounded-2xl p-3 pr-9 text-left transition-colors enabled:hover:bg-[var(--bg-glass-elevated)] disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
+        className="flex min-h-11 w-full flex-col items-start gap-1.5 rounded-2xl p-3 pr-11 text-left transition-colors enabled:hover:bg-[var(--bg-glass-elevated)] disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
       >
         <span className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
           <span className="size-2.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
@@ -90,7 +94,7 @@ export default function PreviewPresetCard({
         onClick={onToggleFavorite}
         aria-pressed={favorite}
         aria-label={t("preview.favorite")}
-        className="absolute right-2 top-2 rounded-full p-1 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
+        className="absolute right-0 top-0 flex size-11 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]"
       >
         <Star
           size={15}
@@ -99,6 +103,18 @@ export default function PreviewPresetCard({
           style={favorite ? { color: "var(--accent-primary)" } : undefined}
         />
       </button>
+      {status === "error" && onRetry && (
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-2 text-xs font-semibold text-[var(--accent-primary)] transition-colors hover:bg-[var(--bg-glass-elevated)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)] sm:min-h-8"
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            {t("preview.retryPreset")}
+          </button>
+        </div>
+      )}
     </motion.div>
   );
 }

@@ -140,4 +140,19 @@ describe("usePreviewPlayer", () => {
 
     for (const node of audio.gains) expect(node.gain.directWrites).toEqual([]);
   });
+
+  it("reports a slice that timed out as a timeout and loads it again on retry (S8)", async () => {
+    fetchPreview.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("The preview request took too long."), { name: "PreviewTimeoutError" });
+    });
+    const hook = setup();
+    await waitFor(() => expect(hook.result.current.errorKind).toBe("timeout"));
+    expect(hook.result.current.loading).toBe(false);
+
+    fetchPreview.mockClear();
+    act(() => hook.result.current.retry());
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(hook.result.current.errorKind).toBeNull();
+    expect(fetchPreview).toHaveBeenCalledTimes(1);
+  });
 });

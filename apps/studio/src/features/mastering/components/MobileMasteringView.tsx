@@ -36,6 +36,9 @@ interface MobileMasteringViewProps {
    *  En mobile el CTA abre el tab de mezcla, que en esta vista se llama igual
    *  que en desktop ("mezcla"). */
   mixGate?: MixGateState;
+  /** The 30 s preset trial (preview-30s T3c), already gated by the page with
+   *  the same condition as on desktop; null or absent shows nothing. */
+  previewPanel?: React.ReactNode;
 }
 
 export default function MobileMasteringView({
@@ -52,6 +55,7 @@ export default function MobileMasteringView({
   isDownloading,
   renderTabContent,
   mixGate,
+  previewPanel,
 }: MobileMasteringViewProps) {
   const { t } = useTranslation();
   // Downloads are for admins only (role gating S3): a common user sees them
@@ -244,6 +248,14 @@ export default function MobileMasteringView({
                 </button>
                 </PremiumLock>
               </div>
+            </div>
+          )}
+
+          {/* 30 s preset trial: inside the scroll column, under the main
+              actions, so it never pushes them out of reach. */}
+          {previewPanel && (
+            <div data-testid="mobile-preview-slot" className="mt-4">
+              {previewPanel}
             </div>
           )}
 

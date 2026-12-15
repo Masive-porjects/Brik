@@ -1,13 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiRequest = vi.fn();
 vi.mock("@/adapters/api/client", () => ({ apiRequest: (...a: unknown[]) => apiRequest(...a) }));
 vi.mock("@/adapters/api/config", () => ({ API_BASE: "https://api.test/api" }));
 
 import { DEFAULT_PARAMS } from "@/lib/api";
-import { fetchPreview, warmPreviews } from "./previewApi";
+import { fetchPreview, PREVIEW_TIMEOUT_MS, PreviewTimeoutError, warmPreviews } from "./previewApi";
 
 beforeEach(() => apiRequest.mockReset());
+afterEach(() => vi.useRealTimers());
+
+/** An answer that never comes: rejects only when its signal aborts. */
+function hangUntilAborted(_url: string, init: RequestInit): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init.signal?.addEventListener("abort", () =>
+      reject(new DOMException("The operation was aborted.", "AbortError")),
+    );
+  });
+}
 
 describe("fetchPreview", () => {
   it("asks for the window of a preset master and reports the window served", async () => {
@@ -22,7 +32,7 @@ describe("fetchPreview", () => {
 
     expect(apiRequest).toHaveBeenCalledWith(
       "https://api.test/api/session/sid/preview/mastered?start=42.5&duration=30&preset_id=fuego",
-      expect.objectContaining({ signal: undefined }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(preview.start).toBe(30);
     expect(preview.duration).toBe(30);
@@ -38,6 +48,29 @@ describe("fetchPreview", () => {
       "https://api.test/api/session/sid/preview/original?start=0&duration=30",
     );
     expect(preview.start).toBe(0);
+  });
+
+  it("aborts a slice that takes too long and reports a timeout (S8)", async () => {
+    vi.useFakeTimers();
+    apiRequest.mockImplementation(hangUntilAborted);
+
+    const pending = fetchPreview("sid", "original", null, 0);
+    const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
+    await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
+    await outcome;
+
+    const signal = (apiRequest.mock.calls[0][1] as RequestInit).signal as AbortSignal;
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("keeps the caller's own abort as an abort, not a timeout", async () => {
+    apiRequest.mockImplementation(hangUntilAborted);
+    const controller = new AbortController();
+
+    const pending = fetchPreview("sid", "original", null, 0, controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toHaveProperty("name", "AbortError");
   });
 });
 
@@ -57,7 +90,18 @@ describe("warmPreviews", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items }),
+      signal: expect.any(AbortSignal),
     });
     expect(answer).toEqual({ queued: ["cinta"], ready: ["fuego"] });
+  });
+
+  it("gives up a warm-up request that takes too long (S8)", async () => {
+    vi.useFakeTimers();
+    apiRequest.mockImplementation(hangUntilAborted);
+
+    const pending = warmPreviews("sid", [{ preset_id: "fuego", params: DEFAULT_PARAMS }]);
+    const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
+    await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
+    await outcome;
   });
 });

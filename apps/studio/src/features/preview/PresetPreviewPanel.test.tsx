@@ -19,7 +19,16 @@ let preview: PreviewState;
 vi.mock("./usePresetPreview", () => ({ usePresetPreview: () => preview }));
 
 const playerCalls: Array<Record<string, unknown>> = [];
-const player = { playing: false, loading: false, error: null, position: 0, toggle: vi.fn(), retry: vi.fn() };
+const idlePlayer = () => ({
+  playing: false,
+  loading: false,
+  error: null as string | null,
+  errorKind: null as string | null,
+  position: 0,
+  toggle: vi.fn(),
+  retry: vi.fn(),
+});
+let player = idlePlayer();
 vi.mock("./usePreviewPlayer", () => ({
   usePreviewPlayer: (options: Record<string, unknown>) => {
     playerCalls.push(options);
@@ -57,6 +66,7 @@ function basePreview(): PreviewState {
     warm: vi.fn(),
     warming: false,
     error: null,
+    errorKind: null,
     windowStart: 40,
     setWindowStart: vi.fn(),
     activeId: null,
@@ -83,6 +93,7 @@ const card = (id: string) =>
 
 beforeEach(() => {
   preview = basePreview();
+  player = idlePlayer();
   playerCalls.length = 0;
 });
 
@@ -139,7 +150,8 @@ describe("PresetPreviewPanel", () => {
     preview = { ...basePreview(), error: "boom" };
     renderPanel();
     const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("preview.warmError boom")).toBeTruthy();
+    expect(within(alert).getByText("preview.errors.warmTitle")).toBeTruthy();
+    expect(within(alert).getByText("preview.errors.generic")).toBeTruthy();
     fireEvent.click(within(alert).getByRole("button", { name: "preview.retry" }));
     expect(preview.warm).toHaveBeenCalledTimes(1);
   });
@@ -183,5 +195,81 @@ describe("PresetPreviewPanel", () => {
     fireEvent.click(matching);
     last = playerCalls[playerCalls.length - 1];
     expect(Object.values(last.gains as Record<string, number>)).toEqual([1, 1, 1]);
+  });
+});
+
+describe("PresetPreviewPanel staged progress and errors (S8)", () => {
+  it("shows the stage being waited on, with the render percent and an approximate wait", () => {
+    renderPanel();
+    const status = screen.getByRole("status");
+    expect(within(status).getByText("preview.stage.rendering mastering.presets.fuego.name 42")).toBeTruthy();
+    expect(within(status).getByText("preview.stage.count 2 5")).toBeTruthy();
+    expect(within(status).getByText("preview.stage.estimate")).toBeTruthy();
+  });
+
+  it("says the request is on its way, then the trial is loading, then it is ready", () => {
+    preview = { ...basePreview(), warming: true };
+    const first = renderPanel();
+    expect(within(screen.getByRole("status")).getByText("preview.stage.requesting")).toBeTruthy();
+    first.unmount();
+
+    const settled = { universal: "ready", fuego: "ready", claridad: "idle", cinta: "idle", natural: "idle", espacial: "idle", cinematico: "idle", empuje: "idle" };
+    preview = { ...basePreview(), statuses: settled };
+    player.loading = true;
+    const second = renderPanel();
+    expect(within(screen.getByRole("status")).getByText("preview.stage.trial")).toBeTruthy();
+    expect(screen.queryByText("preview.stage.estimate")).toBeNull();
+    second.unmount();
+
+    player.loading = false;
+    renderPanel();
+    expect(within(screen.getByRole("status")).getByText("preview.stage.ready")).toBeTruthy();
+  });
+
+  it("offers a retry and another 30 s window when the slice failed, and keeps play enabled", () => {
+    player.error = "slow";
+    player.errorKind = "timeout";
+    renderPanel();
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("preview.errors.windowTitle")).toBeTruthy();
+    expect(within(alert).getByText("preview.errors.timeout")).toBeTruthy();
+
+    fireEvent.click(within(alert).getByRole("button", { name: "preview.retry" }));
+    expect(player.retry).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(alert).getByRole("button", { name: "preview.anotherWindow" }));
+    expect(preview.setWindowStart).toHaveBeenCalledWith(70);
+
+    const play = screen.getByRole("button", { name: "preview.play" });
+    expect(play).toHaveProperty("disabled", false);
+    fireEvent.click(play);
+    expect(player.retry).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a lost session plainly and suggests uploading again, with nothing to retry", () => {
+    preview = { ...basePreview(), error: "Session not found", errorKind: "sessionLost" };
+    renderPanel();
+    const alert = screen.getByRole("alert");
+    expect(within(alert).getByText("preview.errors.sessionLost")).toBeTruthy();
+    expect(within(alert).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("button", { name: "preview.prepare" })).toHaveProperty("disabled", false);
+  });
+
+  it("retries the warm-up on its own while the track is still analyzed", () => {
+    vi.useFakeTimers();
+    preview = { ...basePreview(), error: "still analyzing", errorKind: "analyzing" };
+    renderPanel();
+    expect(within(screen.getByRole("alert")).getByText("preview.errors.analyzing")).toBeTruthy();
+    expect(preview.warm).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(preview.warm).toHaveBeenCalledTimes(1);
+    expect(preview.warm).toHaveBeenCalledWith();
+  });
+
+  it("retries a failed preset on its own from its card", () => {
+    renderPanel();
+    fireEvent.click(within(card("natural")).getByRole("button", { name: "preview.retryPreset" }));
+    expect(preview.warm).toHaveBeenCalledWith(["natural"]);
+    expect(within(card("fuego")).queryByRole("button", { name: "preview.retryPreset" })).toBeNull();
   });
 });

@@ -1,15 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, FlaskConical, Pause, Play, RotateCcw } from "lucide-react";
+import { AlertCircle, Check, FlaskConical, Loader2, Pause, Play, RotateCcw, Shuffle } from "lucide-react";
 
 import { useTranslation } from "@/i18n";
 import { DEFAULT_PARAMS, type MasteringParameters, type SessionData } from "@/lib/api";
 import { PRESETS } from "@/presentation/components/ModulePanel";
 import PreviewPresetCard from "./PreviewPresetCard";
 import { PREVIEW_SECONDS } from "./previewApi";
+import {
+  ANALYZING_RETRY_MS,
+  nextWindowStart,
+  previewErrorActions,
+  type PreviewErrorKind,
+  type PreviewErrorSource,
+} from "./previewErrors";
 import { ORIGINAL_KEY, previewGains } from "./previewGains";
+import { PREVIEW_STAGES, previewStage, showsWaitEstimate } from "./previewStage";
 import { usePresetPreview } from "./usePresetPreview";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
@@ -28,6 +36,9 @@ export interface PresetPreviewPanelProps {
 const PRESET_IDS = PRESETS.map((preset) => preset.id);
 /** The window is committed (and its slices refetched) once the slider rests. */
 const WINDOW_COMMIT_MS = 300;
+/** Automatic warm-up retries while the track is still analyzed (then the
+ *  user keeps the Retry button). */
+const MAX_ANALYZING_RETRIES = 6;
 
 function clock(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -38,8 +49,9 @@ function range(start: number, length: number, trackSeconds: number): string {
   return `${clock(start)} – ${clock(Math.min(start + length, trackSeconds))}`;
 }
 
+/** Chips reach 44 px on touch screens (narrow), the compact size from `sm` up. */
 const chip =
-  "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]";
+  "min-h-11 sm:min-h-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-primary)]";
 
 function chipStyle(on: boolean) {
   return {
@@ -50,9 +62,10 @@ function chipStyle(on: boolean) {
 }
 
 /**
- * 30 s preset trial (preview-30s S1, S3, S5, S6, S7): pick a 30 s window,
- * prepare the 8 presets (favorites first), play any ready one against the
- * original with loudness matching, and go back to the previous trial.
+ * 30 s preset trial (preview-30s S1, S3, S5, S6, S7, S8): pick a 30 s window,
+ * prepare the 8 presets (favorites first) with a staged progress, play any
+ * ready one against the original with loudness matching, go back to the
+ * previous trial, and recover from any failure with a retry.
  * Never touches the full master or its download.
  */
 export default function PresetPreviewPanel({
@@ -77,7 +90,7 @@ export default function PresetPreviewPanel({
     buildParams,
     readSession,
   });
-  const { statuses, presetMasters, activeId, previousId, setWindowStart } = preview;
+  const { statuses, presetMasters, activeId, previousId, setWindowStart, warm } = preview;
 
   const [draft, setDraft] = useState<number | null>(null);
   const [matching, setMatching] = useState(true);
@@ -114,6 +127,51 @@ export default function PresetPreviewPanel({
   const playedRange = range(playedStart, player.duration ?? PREVIEW_SECONDS, durationSeconds);
   const activeName = activeId ? t(`mastering.presets.${activeId}.name`) : null;
 
+  // Staged progress (S8): what the user is waiting on right now.
+  const stage = previewStage({
+    warming: preview.warming,
+    statuses,
+    presetMasters,
+    trialLoading: player.loading,
+  });
+  const stageIndex = stage.stage === "idle" ? -1 : PREVIEW_STAGES.indexOf(stage.stage);
+  const stageLabel =
+    stage.stage === "rendering" && stage.presetId
+      ? t("preview.stage.rendering", {
+          name: t(`mastering.presets.${stage.presetId}.name`),
+          percent: stage.percent ?? 0,
+        })
+      : t(`preview.stage.${stage.stage}`);
+
+  // Actionable errors (S8): the warm-up first, then the 30 s slice.
+  const failure: { kind: PreviewErrorKind; source: PreviewErrorSource } | null = preview.error
+    ? { kind: preview.errorKind ?? "generic", source: "warm" }
+    : player.error
+      ? { kind: player.errorKind ?? "generic", source: "window" }
+      : null;
+  const actions = failure ? previewErrorActions(failure.kind, failure.source, maxStart > 0) : [];
+  const retry = () => (failure?.source === "warm" ? void warm() : player.retry());
+  const tryAnotherWindow = () => {
+    setDraft(null);
+    setWindowStart(nextWindowStart(preview.windowStart, maxStart, PREVIEW_SECONDS));
+  };
+
+  // A track still being analyzed gets its warm-up retried on its own.
+  const analyzingRetries = useRef(0);
+  const warmErrorKind = preview.error ? preview.errorKind : null;
+  useEffect(() => {
+    if (warmErrorKind !== "analyzing") {
+      if (!preview.warming) analyzingRetries.current = 0;
+      return;
+    }
+    if (analyzingRetries.current >= MAX_ANALYZING_RETRIES) return;
+    const timer = setTimeout(() => {
+      analyzingRetries.current += 1;
+      void warm();
+    }, ANALYZING_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [warmErrorKind, preview.warming, warm]);
+
   return (
     <motion.section
       aria-labelledby={titleId}
@@ -133,7 +191,7 @@ export default function PresetPreviewPanel({
         </div>
         <button
           type="button"
-          onClick={() => void preview.warm()}
+          onClick={() => void warm()}
           disabled={preview.warming}
           className={chip}
           style={chipStyle(true)}
@@ -142,17 +200,77 @@ export default function PresetPreviewPanel({
         </button>
       </header>
 
+      {/* Staged progress (S8): one line for the current stage, one step bar. */}
+      {stage.stage !== "idle" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3"
+        >
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+            {stage.stage === "ready" ? (
+              <Check size={14} aria-hidden="true" className="shrink-0 text-[var(--accent-primary)]" />
+            ) : (
+              <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin text-[var(--accent-primary)]" />
+            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={stage.stage}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.15 }}
+                className="min-w-0"
+              >
+                {stageLabel}
+              </motion.span>
+            </AnimatePresence>
+            {stage.total > 0 && (
+              <span className="ml-auto shrink-0 tabular-nums text-[var(--text-secondary)]">
+                {t("preview.stage.count", { ready: stage.ready, total: stage.total })}
+              </span>
+            )}
+          </div>
+          <ol aria-hidden="true" className="mt-2 grid grid-cols-5 gap-1">
+            {PREVIEW_STAGES.map((step, index) => (
+              <li key={step} className="h-1 overflow-hidden rounded-full bg-[var(--bg-base)]">
+                <motion.span
+                  className="block h-full rounded-full bg-[var(--accent-primary)]"
+                  initial={false}
+                  animate={{
+                    width:
+                      index < stageIndex
+                        ? "100%"
+                        : index === stageIndex
+                          ? step === "rendering"
+                            ? `${stage.percent ?? 0}%`
+                            : "100%"
+                          : "0%",
+                  }}
+                  transition={{ duration: 0.3 }}
+                />
+              </li>
+            ))}
+          </ol>
+          {showsWaitEstimate(stage.stage) && (
+            <p className="mt-2 text-[11px] leading-snug text-[var(--text-secondary)]">
+              {t("preview.stage.estimate")}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Player bar: always says it is a 30 s trial (S6). */}
       <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-base)] p-2.5">
-        <span className="rounded-full bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-[var(--text-on-accent)]">
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-[var(--text-on-accent)]">
           {t("preview.badge", { range: playedRange })}
         </span>
         <button
           type="button"
-          onClick={player.toggle}
-          disabled={player.loading || Boolean(player.error)}
+          onClick={player.error ? player.retry : player.toggle}
+          disabled={player.loading}
           aria-label={player.playing ? t("preview.pause") : t("preview.play")}
-          className="flex size-8 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] transition-opacity disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--text-primary)]"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--text-on-accent)] transition-opacity disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--text-primary)] sm:size-8"
         >
           {player.playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
         </button>
@@ -211,7 +329,7 @@ export default function PresetPreviewPanel({
           aria-label={t("preview.windowLabel")}
           aria-valuetext={range(shownStart, PREVIEW_SECONDS, durationSeconds)}
           onChange={(event) => setDraft(Number(event.target.value))}
-          className="mt-2 w-full accent-[var(--accent-primary)]"
+          className="mt-2 h-11 w-full accent-[var(--accent-primary)] sm:h-auto"
         />
       </label>
 
@@ -241,34 +359,49 @@ export default function PresetPreviewPanel({
         </button>
       </div>
 
+      {/* A failure says what happened and what to do; no button stays stuck (S8). */}
       <AnimatePresence>
-        {(preview.error || player.error) && (
+        {failure && (
           <motion.div
             role="alert"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-xs text-[var(--text-primary)]"
+            className="mt-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-3 text-xs text-[var(--text-primary)]"
           >
-            <span className="flex items-center gap-2">
-              <AlertCircle size={14} aria-hidden="true" style={{ color: "var(--accent-error)" }} />
-              {preview.error
-                ? t("preview.warmError", { message: preview.error })
-                : t("preview.playerError", { message: player.error ?? "" })}
-            </span>
-            <button
-              type="button"
-              onClick={() => (preview.error ? void preview.warm() : player.retry())}
-              className={chip}
-              style={chipStyle(true)}
-            >
-              {t("preview.retry")}
-            </button>
+            <p className="flex items-start gap-2">
+              <AlertCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0" style={{ color: "var(--accent-error)" }} />
+              <span>
+                <span className="block font-semibold">
+                  {t(failure.source === "warm" ? "preview.errors.warmTitle" : "preview.errors.windowTitle")}
+                </span>
+                <span className="block text-[var(--text-secondary)]">{t(`preview.errors.${failure.kind}`)}</span>
+              </span>
+            </p>
+            {actions.length > 0 && (
+              <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                {actions.includes("anotherWindow") && (
+                  <button
+                    type="button"
+                    onClick={tryAnotherWindow}
+                    className={`${chip} flex items-center gap-1.5`}
+                    style={chipStyle(false)}
+                  >
+                    <Shuffle size={12} aria-hidden="true" />
+                    {t("preview.anotherWindow")}
+                  </button>
+                )}
+                <button type="button" onClick={retry} className={chip} style={chipStyle(true)}>
+                  {t("preview.retry")}
+                </button>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* The 8 presets: ready ones play while the rest render (S5). */}
+      {/* The 8 presets: ready ones play while the rest render (S5); two
+          columns on narrow screens. */}
       <div role="list" aria-label={t("preview.grid")} className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {PRESET_IDS.map((id) => (
           <div role="listitem" key={id}>
@@ -283,6 +416,7 @@ export default function PresetPreviewPanel({
                 preview.select(id);
               }}
               onToggleFavorite={() => preview.toggleFavorite(id)}
+              onRetry={() => void warm([id])}
             />
           </div>
         ))}

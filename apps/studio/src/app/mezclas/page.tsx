@@ -122,6 +122,19 @@ function MezclasContent() {
     !workflow.referenceMatchActive
       ? workflow.studio.target.sessionId
       : null;
+  // The same panel under the same condition on desktop and mobile.
+  const previewPanel =
+    previewSessionId && previewAnalysis && workflow.studio ? (
+      <PanelErrorBoundary panel="preview">
+        <PresetPreviewPanel
+          sessionId={previewSessionId}
+          durationSeconds={previewAnalysis.duration_seconds}
+          originalLufs={previewAnalysis.integrated_lufs ?? null}
+          presetParamsFor={workflow.presetParamsFor}
+          studio={workflow.studio}
+        />
+      </PanelErrorBoundary>
+    ) : null;
   // A common user never enters Brik IA: `?mode=ai` falls back to the manual
   // studio once the role is known.
   if (!authLoading && !hasFullAccess && masteringMode === "ai") {
@@ -501,6 +514,7 @@ function MezclasContent() {
                         onProcess={workflow.handleProcess}
                         onDownload={workflow.handleDownload}
                         mixGate={mixGate}
+                        previewPanel={previewPanel}
                         renderTabContent={(tab) => (
                           <MasteringCanvas
                             tab={tab}
@@ -587,17 +601,7 @@ function MezclasContent() {
                                   }
                                 />
                               )}
-                              {previewSessionId && previewAnalysis && workflow.studio && (
-                                <PanelErrorBoundary panel="preview">
-                                  <PresetPreviewPanel
-                                    sessionId={previewSessionId}
-                                    durationSeconds={previewAnalysis.duration_seconds}
-                                    originalLufs={previewAnalysis.integrated_lufs ?? null}
-                                    presetParamsFor={workflow.presetParamsFor}
-                                    studio={workflow.studio}
-                                  />
-                                </PanelErrorBoundary>
-                              )}
+                              {previewPanel}
                               {workflow.session?.mastering_report && (
                                 <FloatingReportCard
                                   report={workflow.session.mastering_report}

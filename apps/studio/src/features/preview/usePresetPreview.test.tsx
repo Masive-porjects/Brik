@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const warmPreviews = vi.fn();
 vi.mock("./previewApi", () => ({ warmPreviews: (...a: unknown[]) => warmPreviews(...a) }));
 
+import { ApiError } from "@/adapters/api/client";
 import { DEFAULT_PARAMS, type SessionData } from "@/lib/api";
 import { FAVORITES_KEY, usePresetPreview } from "./usePresetPreview";
 
@@ -133,5 +134,62 @@ describe("usePresetPreview", () => {
     warmPreviews.mockResolvedValueOnce({ queued: ["fuego"], ready: [] });
     await act(() => result.current.warm());
     expect(result.current.error).toBeNull();
+    expect(result.current.errorKind).toBeNull();
+  });
+
+  it("classifies a failed warm-up so the panel can say what to do (S8)", async () => {
+    warmPreviews.mockRejectedValueOnce(new ApiError("The track is still being analyzed.", 409));
+    const { result } = setup(async () => session({}));
+
+    await act(() => result.current.warm());
+
+    expect(result.current.errorKind).toBe("analyzing");
+    expect(result.current.warming).toBe(false);
+  });
+
+  it("retries a failed preset alone and keeps the rest of the grid (S8)", async () => {
+    warmPreviews.mockResolvedValueOnce({ queued: ["universal", "fuego"], ready: ["cinta"] });
+    const readSession = vi
+      .fn()
+      .mockResolvedValueOnce(
+        session({
+          universal: { preset_id: "universal", status: "completed", progress: 1 },
+          fuego: { preset_id: "fuego", status: "error", progress: 0 },
+        }),
+      )
+      // The retried render has not started yet: the session still says error.
+      .mockResolvedValueOnce(
+        session({
+          universal: { preset_id: "universal", status: "completed", progress: 1 },
+          fuego: { preset_id: "fuego", status: "error", progress: 0 },
+        }),
+      )
+      .mockResolvedValue(
+        session({
+          universal: { preset_id: "universal", status: "completed", progress: 1 },
+          fuego: { preset_id: "fuego", status: "processing", progress: 0.2 },
+        }),
+      );
+    const { result, buildParams } = setup(readSession);
+
+    await act(() => result.current.warm());
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.statuses.fuego).toBe("error");
+
+    warmPreviews.mockResolvedValueOnce({ queued: ["fuego"], ready: [] });
+    buildParams.mockClear();
+    await act(() => result.current.warm(["fuego"]));
+
+    const [, items] = warmPreviews.mock.calls[1];
+    expect(items.map((i: { preset_id: string }) => i.preset_id)).toEqual(["fuego"]);
+    expect(buildParams).toHaveBeenCalledTimes(1);
+    expect(result.current.statuses).toEqual({ universal: "ready", fuego: "queued", cinta: "ready" });
+
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.statuses.fuego).toBe("queued");
+
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.statuses.fuego).toBe("processing");
+    expect(result.current.statuses.universal).toBe("ready");
   });
 });
