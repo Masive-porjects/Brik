@@ -95,6 +95,7 @@ def test_features_report_both_flags(monkeypatch: pytest.MonkeyPatch) -> None:
         "brik_ai_recommend": True,
         "brik_ai_llm": False,
         "master_genre_targets": False,
+        "preview_30s": False,
     }
 
 

@@ -59,6 +59,8 @@ class BrikFeaturesOut(BaseModel):
     brik_ai_llm: bool
     #: Bloque 6 Q3: the card offers destination and the louder option.
     master_genre_targets: bool = False
+    #: preview-30s: the studio offers the 30 s preset preview.
+    preview_30s: bool = False
 
 
 class LatestRecommendationOut(BaseModel):
@@ -104,6 +106,7 @@ def brik_features() -> BrikFeaturesOut:
         brik_ai_recommend=brik_recommendation.recommend_enabled(),
         brik_ai_llm=brik_recommendation.llm_enabled(),
         master_genre_targets=bool(settings.master_genre_targets),
+        preview_30s=bool(settings.preview_30s),
     )
 
 

@@ -17,6 +17,7 @@ from audiomind.api.library import router as library_router
 from audiomind.api.license import router as license_router
 from audiomind.api.mastering import router as mastering_router
 from audiomind.api.mix import router as mix_router
+from audiomind.api.preview import router as preview_router
 from audiomind.api.project_album import router as project_album_router
 from audiomind.api.project_dsp import router as project_dsp_router
 from audiomind.api.project_jobs_api import router as project_jobs_api_router
@@ -80,9 +81,9 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    # Only the mix analysis header: browsers cannot read custom response
+    # The mix analysis and preview window headers: browsers cannot read custom response
     # headers cross-origin (studio :3000 → backend :8000) without this.
-    expose_headers=["X-Mix-Result"],
+    expose_headers=["X-Mix-Result", "X-Preview-Start", "X-Preview-Duration"],
 )
 
 app.include_router(upload_router, prefix="/api")
@@ -92,6 +93,7 @@ app.include_router(upload_router, prefix="/api")
 # registration order — see mastering.py's "literal beats parameter" note).
 app.include_router(mix_router, prefix="/api")
 app.include_router(mastering_router, prefix="/api")
+app.include_router(preview_router, prefix="/api")
 app.include_router(license_router, prefix="/api")
 app.include_router(splitter_router, prefix="/api")
 app.include_router(songstarter_router, prefix="/api")

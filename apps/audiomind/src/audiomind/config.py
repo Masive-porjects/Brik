@@ -408,6 +408,13 @@ class Settings(BaseSettings):
             "MASTER_STEREO_GUARD", "AUDIOMIND_MASTER_STEREO_GUARD"
         ),
     )
+    # PREVIEW_30S (preview-30s S1/S2): ``GET /session/{id}/preview/{type}``
+    # serves an exact 30 s slice of a master rendered on the whole track.
+    # OFF by default: the route answers 404 and the studio keeps its flow.
+    preview_30s: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("PREVIEW_30S", "AUDIOMIND_PREVIEW_30S"),
+    )
 
     model_config = {
         "env_prefix": "AUDIOMIND_",
