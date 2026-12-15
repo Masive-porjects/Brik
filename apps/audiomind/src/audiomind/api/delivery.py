@@ -101,8 +101,13 @@ async def _durable_key(session: SessionData, preset_id: str | None, source: Path
     elif session.master_r2_key:
         return session.master_r2_key
     else:
+        # The legacy master was published earlier: a newer master published
+        # during this upload keeps its own key (require_active_source).
         key = await _persist_master_to_r2(
-            session, source, token=session_fencing.snapshot(session)
+            session,
+            source,
+            token=session_fencing.snapshot(session),
+            require_active_source=True,
         )
     if not key:
         raise HTTPException(status_code=503, detail=R2_UNAVAILABLE)

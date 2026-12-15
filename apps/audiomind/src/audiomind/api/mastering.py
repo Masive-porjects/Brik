@@ -433,6 +433,7 @@ async def _persist_master_to_r2(
     token: FenceToken | None = None,
     entry_path: str | None = None,
     entry_source: MasterSource | None = None,
+    require_active_source: bool = False,
 ) -> str | None:
     """Upload a mastered WAV to R2 and record the durable key on the session.
 
@@ -472,6 +473,8 @@ async def _persist_master_to_r2(
 
     ``entry_path``/``entry_source`` are the file and the source the publisher
     put in the preset entry (see :func:`_stamp_master_keys`).
+    ``require_active_source`` is for a caller that uploads an ALREADY
+    published master (see :func:`_stamp_master_keys`).
     """
     if not path:
         return None
@@ -512,8 +515,10 @@ async def _persist_master_to_r2(
             None,
             preset_id=preset_id,
             token=token,
+            source=source,
             entry_path=entry_path,
             entry_source=entry_source,
+            require_active_source=require_active_source,
         )
         if cleared and any(cleared):
             r2_ledger.record_superseded(
@@ -530,6 +535,7 @@ async def _persist_master_to_r2(
         source=source,
         entry_path=entry_path,
         entry_source=entry_source,
+        require_active_source=require_active_source,
     )
     if previous is None:
         _log_fenced("master upload", session)
@@ -557,6 +563,7 @@ def _stamp_master_keys(
     source: Path | None = None,
     entry_path: str | None = None,
     entry_source: MasterSource | None = None,
+    require_active_source: bool = False,
 ) -> list[str | None] | None:
     """Point the master pointers at ``key`` (``None`` clears them), fenced.
 
@@ -573,6 +580,15 @@ def _stamp_master_keys(
     ``entry_source``, when given, is the source the publisher recorded: the
     entry must still hold it too, because two sources can name one path (a
     re-hydrated file, a reused name) while their bytes differ.
+
+    ``require_active_source`` is for a caller that uploads a master it did
+    not just publish (the signed download): ``master_r2_key`` then follows
+    ``source`` only while ``mastered_path`` still names that file. A newer
+    master published during the upload by a request that acquired before the
+    caller's snapshot shares its generation, so the fence alone would let the
+    old bytes' key (or a clear after a failed upload) replace the newer
+    master's key. Publishers set ``mastered_path`` themselves and keep the
+    plain fence.
     """
     previous: list[str | None] = []
     stamped = False
@@ -587,7 +603,11 @@ def _stamp_master_keys(
             previous.append(entry.r2_key)
             entry.r2_key = key
             stamped = True
-        if verdict.active:
+        source_still_active = (
+            not require_active_source
+            or (source is not None and _same_path(session.mastered_path, source))
+        )
+        if verdict.active and source_still_active:
             previous.append(session.master_r2_key)
             session.master_r2_key = key
             stamped = True

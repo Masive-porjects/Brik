@@ -34,7 +34,7 @@ from audiomind.api.upload import sessions
 from audiomind.config import settings
 from audiomind.main import app
 from audiomind.models.audio import PresetMasterEntry, SessionData
-from audiomind.services import storage
+from audiomind.services import session_fencing, storage
 from tests.test_session_fencing import FakeR2
 
 client = TestClient(app, headers={"Authorization": "Bearer test-owner"})
@@ -299,3 +299,56 @@ def test_a_failed_signature_is_a_503(tmp_path: Path, signer: Signer) -> None:
     res = client.get(_url(sid))
 
     assert res.status_code == 503
+
+
+# ── a newer master published during the legacy upload (verifier B1) ─────
+
+def _legacy_session_mid_render(tmp_path: Path) -> tuple[str, Path]:
+    """A legacy master without a durable key, while a /process that started
+    BEFORE the delivery request renders a newer one (it holds the active
+    generation the delivery snapshot then copies)."""
+    sid = _register(tmp_path)
+    old = tmp_path / "outputs" / f"{sid}_mastered.wav"
+    old.write_bytes(b"OLD-MASTER")
+    sessions[sid].mastered_path = str(old.resolve())
+    session_fencing.acquire(sessions[sid])
+    return sid, tmp_path / "outputs" / f"{sid}_new_mastered.wav"
+
+
+def _publish_newer_master(sid: str, new: Path) -> None:
+    new.write_bytes(b"NEW-MASTER")
+    sessions[sid].mastered_path = str(new.resolve())
+    sessions[sid].master_r2_key = "key-of-the-new-master"
+
+
+def test_an_old_master_upload_never_takes_the_key_of_a_newer_master(
+    tmp_path: Path, r2: FakeR2, signer: Signer
+) -> None:
+    sid, new = _legacy_session_mid_render(tmp_path)
+    r2.on_upload = lambda _key: _publish_newer_master(sid, new)
+
+    res = client.get(_url(sid, preset_id=None))
+
+    assert sessions[sid].mastered_path == str(new.resolve())
+    assert sessions[sid].master_r2_key == "key-of-the-new-master"
+    # The old bytes are not the master any more: no URL for them; the studio
+    # falls back to the streamed download, which serves the new master.
+    assert res.status_code == 503
+    assert signer.calls == []
+
+
+def test_a_failed_old_master_upload_never_clears_the_key_of_a_newer_master(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signer: Signer
+) -> None:
+    sid, new = _legacy_session_mid_render(tmp_path)
+
+    def publish_then_fail(local_path: str, key: str, content_type: str = "audio/wav") -> str:
+        _publish_newer_master(sid, new)
+        raise storage.StorageError("R2 upload failed")
+
+    monkeypatch.setattr(storage, "upload_file", publish_then_fail)
+
+    res = client.get(_url(sid, preset_id=None))
+
+    assert res.status_code == 503
+    assert sessions[sid].master_r2_key == "key-of-the-new-master"
