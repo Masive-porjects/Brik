@@ -38,6 +38,7 @@ import {
   processAudio,
   renderReference,
   resetSession,
+  uploadReferenceFile,
   type MasteringParameters,
   type ProcessingProgress,
   type SessionData,
@@ -56,6 +57,7 @@ import {
   processProject,
   renderProjectReference,
   resetProject,
+  uploadProjectReference,
   type MasterSource,
   type ProjectDspState,
 } from "@/adapters/api/projects";
@@ -86,6 +88,8 @@ export interface StudioBackend {
   progress(): Promise<ProcessingProgress>;
   download(format: "wav" | "mp3", presetId?: string): Promise<Blob>;
   renderReference(presetId: string): Promise<void>;
+  /** Upload the reference to master against; resolves to its filename. */
+  uploadReference(file: File): Promise<string>;
   media(kind: StudioMediaKind, presetId?: string, source?: MasterSource): MediaLocator;
   /** Queue a mix of what is open; poll it with {@link mixJobState}. */
   submitMix(options: MixJobOptions, signal?: AbortSignal): Promise<{ job_id: string }>;
@@ -141,6 +145,7 @@ export function projectStateToSession(state: ProjectDspState): SessionData {
     progress: state.progress,
     error: state.error,
     original_filename: state.original_filename,
+    reference_filename: state.reference_filename,
     original_path: state.has_original ? PROJECT_FILE : null,
     mastered_path: state.has_master ? PROJECT_FILE : null,
     mix_path: state.has_mix ? PROJECT_FILE : null,
@@ -218,6 +223,8 @@ function projectBackend(projectId: string): StudioBackend {
     renderReference: async (presetId) => {
       await renderProjectReference(projectId, presetId);
     },
+    uploadReference: async (file) =>
+      (await uploadProjectReference(projectId, file)).reference_filename ?? file.name,
     media: (kind, presetId, source) => {
       const request: SignedMediaRequest = {
         projectId,
@@ -236,6 +243,7 @@ function demoBackend(sessionId: string, identity: SessionIdentity): StudioBacken
     read: () => getSession(sessionId, identity),
     process: (params, opts = {}) =>
       processAudio(sessionId, params, opts.signal, opts.presetId, opts.source),
+    uploadReference: (file) => uploadReferenceFile(sessionId, file),
     reset: (signal) => resetSession(sessionId, signal),
     progress: () => getProcessingProgress(sessionId, identity),
     download: (format, presetId) => downloadMastered(sessionId, format, presetId),

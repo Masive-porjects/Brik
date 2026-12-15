@@ -20,7 +20,9 @@ import {
   processProjectAlbum,
   downloadProjectAlbumTrack,
   getAlbumTrackMediaUrl,
+  uploadProjectReference,
 } from '@/adapters/api/projects';
+import { uploadReferenceFile } from '@/adapters/api/client';
 
 const { mockGetSession, mockRefreshSession, mockSignOut } = vi.hoisted(() => ({
   mockGetSession: vi.fn(),
@@ -256,5 +258,26 @@ describe('projects adapter', () => {
         parameters: { target_lufs_db: -12 },
       });
     });
+  });
+
+  it('uploads the reference by project and by demo session as multipart (master-quality-pass S5)', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ project_id: PID, reference_filename: 'hit.wav', preset_masters: {} }))
+      .mockResolvedValueOnce(json({ reference_path: '/srv/x_reference.wav', reference_filename: 'hit.wav' }));
+    const file = wav([1, 2, 3], 'hit.wav');
+
+    const state = await uploadProjectReference(PID, file);
+    const name = await uploadReferenceFile('s-1', file);
+
+    expect(urlOf(0)).toBe(`${API}/projects/${PID}/dsp/reference-file`);
+    expect(urlOf(1)).toBe(`${API}/session/s-1/reference-file`);
+    for (const i of [0, 1]) {
+      expect(initOf(i).method).toBe('POST');
+      expect(initOf(i).body).toBeInstanceOf(FormData);
+      expect((initOf(i).body as FormData).get('file')).toBeInstanceOf(File);
+      expect(authOf(i)).toBe('Bearer tok-owner');
+    }
+    expect(state.reference_filename).toBe('hit.wav');
+    expect(name).toBe('hit.wav');
   });
 });

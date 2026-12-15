@@ -436,7 +436,18 @@
     "discardCancel": "Cancelar",
     "resetFailed": "No pudimos descartar los masters. Prueba de nuevo.",
     "shortfallCapped": "Quedó en {reached} LUFS para no aplastar la dinámica; objetivo {target} LUFS.",
-    "shortfallLimiter": "Quedó en {reached} LUFS: el limitador recortó parte de la ganancia; objetivo {target} LUFS."
+    "shortfallLimiter": "Quedó en {reached} LUFS: el limitador recortó parte de la ganancia; objetivo {target} LUFS.",
+    "referenceTitle": "Referencia",
+    "referenceEmpty": "Sube un tema terminado que suene como quieres.",
+    "referenceFormats": "WAV o MP3",
+    "referenceUpload": "Subir",
+    "referenceChange": "Cambiar",
+    "referenceUploading": "Subiendo…",
+    "referenceMatchToggle": "Igualar el master a la referencia",
+    "referenceMatchHint": "El próximo master tomará su tono y su volumen.",
+    "referenceMatched": "Último master igualado a la referencia: {lufs} LUFS, {bands} bandas ajustadas.",
+    "referenceUploadError": "No se pudo subir la referencia. Prueba de nuevo.",
+    "stereoGuardNote": "Imagen estéreo protegida: la correlación quedó en {correlation} para que el tema suene bien en mono."
   },
   "upload": {
     "loadAlbum": "Cargar álbum",

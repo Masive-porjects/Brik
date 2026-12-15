@@ -125,6 +125,10 @@ export function useMasteringWorkflow(
 
   const [params, setParams] = useState<MasteringParameters>(DEFAULT_PARAMS);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  /* Master against the uploaded reference (master-quality-pass S4). Only
+     meaningful while the open track has a reference; a track without one
+     turns it off (the backend would answer 400). */
+  const [referenceMatch, setReferenceMatch] = useState(false);
 
   /* The backend of what is open: a signed-in user's project (no session id
      in the client) or a guest's demo session (Bloque 3B S3). */
@@ -485,6 +489,10 @@ export function useMasteringWorkflow(
   );
 
   /* ── Reprocess ─────────────────────────────────────── */
+  // A track without an uploaded reference cannot be matched to one: the
+  // switch only counts while the open track has a reference.
+  const referenceMatchActive = referenceMatch && Boolean(session?.reference_filename);
+
   const handleProcess = useCallback(async () => {
     if (!session || !studio) return;
 
@@ -512,11 +520,14 @@ export function useMasteringWorkflow(
       // parameters bit-exact against the SELECTED file (bypass unchanged).
       // The preset path (handlePresetSelect) keeps the smart default, which
       // resolves to the same file.
-      const result = await studio.process(params, {
-        signal: controller.signal,
-        presetId: activePresetId ?? undefined,
-        source: hasMix ? "mix" : "original",
-      });
+      const result = await studio.process(
+        referenceMatchActive ? { ...params, reference_match_enabled: true } : params,
+        {
+          signal: controller.signal,
+          presetId: activePresetId ?? undefined,
+          source: hasMix ? "mix" : "original",
+        },
+      );
       completeProgress();
       await new Promise((r) => setTimeout(r, 600));
       setSession(result);
@@ -536,7 +547,7 @@ export function useMasteringWorkflow(
       setProcessing(false);
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [session, studio, params, activePresetId, completeProgress, t, hasMix, isMixGateBlocked, blockMasterRun]);
+  }, [session, studio, params, activePresetId, completeProgress, t, hasMix, isMixGateBlocked, blockMasterRun, referenceMatchActive]);
 
 
   /* ── Preset Select ─────────────────────────────────── */
@@ -569,6 +580,7 @@ export function useMasteringWorkflow(
               limiter_ceiling_db: platformDelivery.ceiling,
             }
           : {}),
+        ...(referenceMatchActive ? { reference_match_enabled: true } : {}),
       };
 
       setParams(merged);
@@ -576,7 +588,7 @@ export function useMasteringWorkflow(
       setError(null);
 
       const cached =
-        presetId && params.processing_mode !== "transparent"
+        presetId && params.processing_mode !== "transparent" && !referenceMatchActive
           ? presetCacheRef.current.get(presetId)
           : undefined;
       if (cached) {
@@ -599,7 +611,9 @@ export function useMasteringWorkflow(
           presetId,
         });
         completeProgress();
-        if (presetId && params.processing_mode !== "transparent") {
+        // A reference-matched render is not the preset's own master: never
+        // cached under the preset id.
+        if (presetId && params.processing_mode !== "transparent" && !referenceMatchActive) {
           presetCacheRef.current.set(presetId, result);
         }
         await new Promise((r) => setTimeout(r, 600));
@@ -621,7 +635,7 @@ export function useMasteringWorkflow(
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [session, studio, params, completeProgress, t, isMixGateBlocked, blockMasterRun],
+    [session, studio, params, completeProgress, t, isMixGateBlocked, blockMasterRun, referenceMatchActive],
   );
 
   /* ── Brik IA approved master (Bloque 5) ───────────── */
@@ -1028,6 +1042,8 @@ export function useMasteringWorkflow(
     overMasterWarning,
     params,
     setParams,
+    referenceMatch: referenceMatchActive,
+    setReferenceMatch,
     activePresetId,
     setActivePresetId,
     autosaveStatus,

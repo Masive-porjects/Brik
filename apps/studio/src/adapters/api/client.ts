@@ -70,6 +70,26 @@ export interface MasteringReport {
   warnings: string[]; // en español neutro latinoamericano
   /** Set only when the master landed clearly under target_lufs (Bloque 5B, IA5). */
   loudness_shortfall?: LoudnessShortfall | null;
+  /** Set only when the stereo guard trimmed the side (master-quality-pass S1). */
+  stereo_guard?: StereoGuardReport | null;
+  /** Set only when the master was matched to a reference (master-quality-pass S4). */
+  reference_match?: ReferenceMatchReport | null;
+}
+
+export interface StereoGuardReport {
+  input_correlation: number | null;
+  correlation_before_guard: number | null;
+  output_correlation: number | null;
+  side_trim_db: number | null;
+  reverb_side_trim_db: number | null;
+}
+
+export interface ReferenceMatchReport {
+  /** Gain per band centre (Hz, as a string key) the match applied, in dB. */
+  band_gains_db: Record<string, number>;
+  reference_lufs: number | null;
+  reference_correlation: number | null;
+  tonal_stages_replaced: string[];
 }
 
 export interface LoudnessShortfall {
@@ -104,6 +124,8 @@ export interface SessionData {
   progress: number;
   original_path: string | null;
   original_filename: string | null;
+  /** The uploaded reference's own filename (master-quality-pass S4). */
+  reference_filename?: string | null;
   mastered_path: string | null;
   analysis: AnalysisResult | null;
   parameters: MasteringParameters;
@@ -186,6 +208,9 @@ export interface MasteringParameters {
   platform_target?: "spotify" | "apple_music" | "youtube" | "tidal" | "custom";
   output_sr: "same_as_input" | "44100" | "48000" | "96000";
   strict_mode: boolean;
+  /** Master against the uploaded reference (master-quality-pass S4): the
+   *  backend matches its tone and loudness. Omitted = today's chain. */
+  reference_match_enabled?: boolean;
 }
 
 export const DEFAULT_PARAMS: MasteringParameters = {
@@ -332,6 +357,19 @@ export async function getProcessingProgress(
     status: data.status ?? "",
     error: data.error ?? null,
   };
+}
+
+/** Upload the reference to master against (`POST /session/{id}/reference-file`).
+ *  Resolves to the reference's own filename as the backend stored it. */
+export async function uploadReferenceFile(sessionId: string, file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiRequest(`${API_BASE}/session/${sessionId}/reference-file`, {
+    method: "POST",
+    body: form,
+  });
+  const body = (await res.json()) as { reference_filename: string };
+  return body.reference_filename;
 }
 
 export async function processAudio(

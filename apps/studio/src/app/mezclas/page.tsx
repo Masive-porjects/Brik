@@ -41,6 +41,10 @@ import { gateBrikFeatures } from "@/features/brik-ai/gateBrikFeatures";
 import { useBrikRecommendation } from "@/features/brik-ai/useBrikRecommendation";
 import { useBrikEntry } from "@/features/brik-ai/useBrikEntry";
 import { LoudnessShortfallNote } from "@/features/mastering/components/LoudnessShortfallNote";
+import {
+  ReferenceMatchPanel,
+  StereoGuardNote,
+} from "@/features/mastering/components/ReferenceMatchCard";
 import FloatingReportCard from "@/presentation/components/FloatingReportCard";
 import dynamic from "next/dynamic";
 
@@ -555,6 +559,22 @@ function MezclasContent() {
                                 />
                               </PanelErrorBoundary>
                               <LoudnessShortfallNote report={workflow.session?.mastering_report ?? null} />
+                              <StereoGuardNote report={workflow.session?.mastering_report ?? null} />
+                              {workflow.studio && (
+                                <ReferenceMatchPanel
+                                  upload={workflow.studio.uploadReference}
+                                  referenceFilename={workflow.session?.reference_filename ?? null}
+                                  enabled={workflow.referenceMatch}
+                                  disabled={workflow.processing}
+                                  report={workflow.session?.mastering_report ?? null}
+                                  onToggle={workflow.setReferenceMatch}
+                                  onUploaded={(filename) =>
+                                    workflow.setSession((current) =>
+                                      current ? { ...current, reference_filename: filename } : current,
+                                    )
+                                  }
+                                />
+                              )}
                               {workflow.session?.mastering_report && (
                                 <FloatingReportCard
                                   report={workflow.session.mastering_report}

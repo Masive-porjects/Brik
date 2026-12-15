@@ -436,7 +436,18 @@
     "discardCancel": "Cancel",
     "resetFailed": "We could not discard the masters. Try again.",
     "shortfallCapped": "It landed at {reached} LUFS to keep the dynamics from being squashed; target {target} LUFS.",
-    "shortfallLimiter": "It landed at {reached} LUFS: the limiter took back part of the gain; target {target} LUFS."
+    "shortfallLimiter": "It landed at {reached} LUFS: the limiter took back part of the gain; target {target} LUFS.",
+    "referenceTitle": "Reference",
+    "referenceEmpty": "Upload a finished song that sounds the way you want.",
+    "referenceFormats": "WAV or MP3",
+    "referenceUpload": "Upload",
+    "referenceChange": "Change",
+    "referenceUploading": "Uploading…",
+    "referenceMatchToggle": "Match the master to the reference",
+    "referenceMatchHint": "The next master will take its tone and loudness.",
+    "referenceMatched": "Last master matched to the reference: {lufs} LUFS, {bands} bands adjusted.",
+    "referenceUploadError": "The reference could not be uploaded. Try again.",
+    "stereoGuardNote": "Stereo image protected: correlation held at {correlation} so the song still works in mono."
   },
   "upload": {
     "loadAlbum": "Upload an album",

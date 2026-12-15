@@ -218,6 +218,20 @@ export async function processProject(
   return res.json();
 }
 
+/** Upload the reference to master the project against (master-quality-pass S4). */
+export async function uploadProjectReference(
+  projectId: string,
+  file: File,
+): Promise<ProjectDspState> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiRequest(projectUrl(projectId, "/dsp/reference-file"), {
+    method: "POST",
+    body: form,
+  });
+  return res.json();
+}
+
 /** Drop the project session's master (back to the analysed original). */
 export async function resetProject(
   projectId: string,
