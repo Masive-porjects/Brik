@@ -39,6 +39,33 @@ Los valores canonically viven en `apps/studio/src/app/globals.css`.
 
 Los colores de identidad de presets están en `apps/studio/src/core/presets.ts`.
 
+## Contraste WCAG AA
+
+Regla: **texto normal ≥ 4.5:1** contra cualquier superficie donde pueda caer, en ambos temas. Lo verifica `apps/studio/src/app/globals.contrast.test.ts`, que lee los valores de `globals.css`. Las superficies translúcidas (`--bg-glass`, `--bg-glass-elevated`, `--surface-hover`) se componen sobre `--bg-base` del tema.
+
+Los acentos (`--accent-primary`, `--accent-secondary`, `--accent-warning`, `--accent-error`, `--accent-success`, `--accent-amber`) siguen igual para rellenos, bordes y meters. Cuando un acento es el color de un texto, usa su variante `--accent-*-text`.
+
+Peor caso de cada token de texto (la superficie más exigente: `--bg-elevated` en oscuro, `--bg-tertiary` en claro):
+
+| Token | Oscuro | Ratio | Claro | Ratio |
+|---|---|---|---|---|
+| `--text-primary` | `#f4f4f2` | 14.74 | `#1a1b1b` | 13.30 |
+| `--text-secondary` | `#a6adb4` | 7.16 | `#55595c` | 5.45 |
+| `--text-muted` | `#848b92` | 4.71 | `#60656a` | 4.54 |
+| `--text-success` | `#6ee7b7` | 10.65 | `#047353` | 4.52 |
+| `--text-danger` | `#ff3b30` | 4.58 | `#b91c1c` | 4.98 |
+| `--accent-hover` | `#4ecdc4` | 8.39 | `#3d5860` | 5.85 |
+| `--accent-primary-text` | `#6ee9e0` | 11.13 | `#4c6971` | 4.54 |
+| `--accent-secondary-text` | `#829ca1` | 5.58 | `#51686f` | 4.54 |
+| `--accent-warning-text` | `#ff9500` | 7.38 | `#985304` | 4.53 |
+| `--accent-error-text` | `#e45858` | 4.51 | `#c42020` | 4.53 |
+| `--accent-success-text` | `#34c759` | 7.31 | `#137437` | 4.52 |
+| `--accent-amber-text` | `#f59e0b` | 7.56 | `#a34b08` | 4.54 |
+
+Tinta sobre controles rellenos (botones, chips): `--text-on-accent` sobre `--accent-primary` 11.67 (oscuro) / 5.81 (claro); `--text-on-amber` sobre `--accent-amber` 9.78 / 5.02; `--text-on-mix` sobre el verde de mezcla `#10b981` 6.44.
+
+No existe un token de texto deshabilitado: ningún token queda por debajo de AA.
+
 ## Vidrio y superficies
 
 - **Receta de vidrio**: fondo translúcido (`--bg-glass`, `--bg-glass-elevated`) + `backdrop-blur` (20–24px) + borde sutil + rim-light superior de 1px blanco/30 + sheen superior de 64px blanco/[0.07] en paneles elevados.

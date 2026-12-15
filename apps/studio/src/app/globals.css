@@ -75,6 +75,17 @@ html[data-theme="light"] {
   --text-on-amber: #000000;
   --text-success: #6ee7b7;
   --text-danger: #ff3b30;
+  /* WCAG AA (S11): text-safe variants of the accents. The accents above stay
+     as they are for fills, borders and meters; use these when the accent is
+     the color of normal text. Each one reaches 4.5:1 or more on every legacy
+     surface from --bg-base to --bg-elevated, glass included (checked by
+     globals.contrast.test.ts). On dark only the error red needed a lift. */
+  --accent-primary-text: #6ee9e0;
+  --accent-secondary-text: #829ca1;
+  --accent-warning-text: #ff9500;
+  --accent-error-text: #e45858;
+  --accent-success-text: #34c759;
+  --accent-amber-text: #f59e0b;
   --border: #262833;
   --border-hover: #363947;
   --waveform-original: #484855;
@@ -154,7 +165,9 @@ html[data-theme="light"] {
   --surface-elevated: #ffffff;
   --text-primary: #1a1b1b;
   --text-secondary: #55595c;
-  --text-muted: #656b70;
+  /* WCAG AA (S11): darkened from #656b70 (4.16:1 on --bg-tertiary) so muted
+     labels and placeholders reach 4.5:1 on every light surface. */
+  --text-muted: #60656a;
   --text-on-accent: #ffffff;
   --accent-primary: #4c6a72;
   --accent-hover: #3d5860;
@@ -164,8 +177,18 @@ html[data-theme="light"] {
   --accent-success: #15803d;
   --accent-amber: #b45309;
   --text-on-amber: #ffffff;
-  --text-success: #047857;
+  /* WCAG AA (S11): darkened from #047857 (4.22:1 on --bg-tertiary). */
+  --text-success: #047353;
   --text-danger: #b91c1c;
+  /* WCAG AA (S11): text-safe accent variants for light surfaces. Same hue as
+     each accent, darkened just enough for 4.5:1 on --bg-tertiary, the
+     darkest light surface. The accents above keep their values for fills. */
+  --accent-primary-text: #4c6971;
+  --accent-secondary-text: #51686f;
+  --accent-warning-text: #985304;
+  --accent-error-text: #c42020;
+  --accent-success-text: #137437;
+  --accent-amber-text: #a34b08;
   --border: #d6d6d2;
   --border-hover: #c4c4bf;
   --waveform-original: #9a9aa6;
