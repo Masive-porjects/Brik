@@ -1508,5 +1508,37 @@
     "iosHint": "En iPhone y iPad no hay botón de instalación: se agrega desde el menú Compartir.",
     "unsupported": "Este navegador no ofrece instalar la app. Ábrela en Chrome o Edge (Android y computadora) o en Safari (iPhone) para instalarla, o sigue usando el estudio desde aquí.",
     "openStudio": "Ir al estudio"
+  },
+  "preview": {
+    "title": "Prueba rápida de presets",
+    "subtitle": "Escuchas un tramo de 30 s de tu canción. El máster completo y la descarga no cambian.",
+    "badge": "Prueba de 30 s · {range}",
+    "window": "Tramo: {range}",
+    "windowLabel": "Inicio del tramo de 30 s",
+    "play": "Reproducir la prueba de 30 s",
+    "pause": "Pausar la prueba de 30 s",
+    "loading": "Cargando el tramo…",
+    "sourceOriginal": "Original 30 s",
+    "sourcePreset": "{name} 30 s",
+    "sourcePresetEmpty": "Elige un preset listo",
+    "loudnessMatch": "Igualar volumen",
+    "loudnessMatchHint": "Compara al mismo volumen para que el preset más fuerte no parezca mejor solo por sonar más alto.",
+    "active": "Activo: {name}",
+    "noneActive": "Todavía no hay un preset activo",
+    "restorePrevious": "Volver al anterior",
+    "prepare": "Preparar pruebas",
+    "preparing": "Preparando…",
+    "retry": "Reintentar",
+    "warmError": "No se pudieron preparar las pruebas: {message}",
+    "playerError": "No se pudo cargar el tramo: {message}",
+    "favorite": "Favorito",
+    "grid": "Presets para probar",
+    "status": {
+      "idle": "Sin preparar",
+      "queued": "En cola",
+      "processing": "Procesando {percent} %",
+      "ready": "Listo",
+      "error": "Error"
+    }
   }
 }

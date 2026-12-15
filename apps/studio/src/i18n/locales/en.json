@@ -1508,5 +1508,37 @@
     "iosHint": "iPhone and iPad have no install button: you add it from the Share menu.",
     "unsupported": "This browser doesn't offer to install the app. Open it in Chrome or Edge (Android and desktop) or Safari (iPhone) to install it, or keep using the studio here.",
     "openStudio": "Go to the studio"
+  },
+  "preview": {
+    "title": "Quick preset trial",
+    "subtitle": "You're hearing a 30 s section of your song. The full master and the download don't change.",
+    "badge": "30 s trial · {range}",
+    "window": "Section: {range}",
+    "windowLabel": "Start of the 30 s section",
+    "play": "Play the 30 s trial",
+    "pause": "Pause the 30 s trial",
+    "loading": "Loading the section…",
+    "sourceOriginal": "Original 30 s",
+    "sourcePreset": "{name} 30 s",
+    "sourcePresetEmpty": "Pick a ready preset",
+    "loudnessMatch": "Match loudness",
+    "loudnessMatchHint": "Compare at the same loudness so the louder preset doesn't sound better just for being louder.",
+    "active": "Active: {name}",
+    "noneActive": "No active preset yet",
+    "restorePrevious": "Back to previous",
+    "prepare": "Prepare trials",
+    "preparing": "Preparing…",
+    "retry": "Retry",
+    "warmError": "Couldn't prepare the trials: {message}",
+    "playerError": "Couldn't load the section: {message}",
+    "favorite": "Favorite",
+    "grid": "Presets to try",
+    "status": {
+      "idle": "Not prepared",
+      "queued": "Queued",
+      "processing": "Processing {percent}%",
+      "ready": "Ready",
+      "error": "Error"
+    }
   }
 }

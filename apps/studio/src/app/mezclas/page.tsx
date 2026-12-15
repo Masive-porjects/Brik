@@ -50,6 +50,8 @@ import dynamic from "next/dynamic";
 
 // Brik IA loads when its card opens (Bloque 5C F).
 const BrikRecommendationCard = dynamic(() => import("@/features/brik-ai/BrikRecommendationCard"));
+// The 30 s preset trial loads only when its flag shows it (preview-30s T3b).
+const PresetPreviewPanel = dynamic(() => import("@/features/preview/PresetPreviewPanel"));
 
 const TABS: { key: MasteringTab; label: string }[] = [
   { key: "mezcla", label: "Mezcla de Audio" },
@@ -110,6 +112,16 @@ function MezclasContent() {
      studio opens in its normal (manual) layout with the proposal card open.
      A saved proposal reopens with the project unless it was discarded. */
   const brikFeatures = gateBrikFeatures(useBrikFeatures(), hasFullAccess, authLoading);
+  // 30 s preset trial: demo sessions with an analysis, never while a
+  // reference match drives the master (its previews would not match).
+  const previewAnalysis = workflow.session?.analysis ?? null;
+  const previewSessionId =
+    brikFeatures.preview_30s === true &&
+    workflow.studio?.target.mode === "demo" &&
+    previewAnalysis &&
+    !workflow.referenceMatchActive
+      ? workflow.studio.target.sessionId
+      : null;
   // A common user never enters Brik IA: `?mode=ai` falls back to the manual
   // studio once the role is known.
   if (!authLoading && !hasFullAccess && masteringMode === "ai") {
@@ -574,6 +586,17 @@ function MezclasContent() {
                                     )
                                   }
                                 />
+                              )}
+                              {previewSessionId && previewAnalysis && workflow.studio && (
+                                <PanelErrorBoundary panel="preview">
+                                  <PresetPreviewPanel
+                                    sessionId={previewSessionId}
+                                    durationSeconds={previewAnalysis.duration_seconds}
+                                    originalLufs={previewAnalysis.integrated_lufs ?? null}
+                                    presetParamsFor={workflow.presetParamsFor}
+                                    studio={workflow.studio}
+                                  />
+                                </PanelErrorBoundary>
                               )}
                               {workflow.session?.mastering_report && (
                                 <FloatingReportCard
