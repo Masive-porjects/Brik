@@ -63,7 +63,7 @@ Cómo leer el reporte:
 |---|---|
 | Síntomas | La subida falla para todos; el studio no carga sesiones; nadie descarga. |
 | Confirma | `curl <url>/__diag` y `curl <url>/health`. Si `/health` falla con `/__diag` vivo, el contenedor está caído. En `stage-metrics`, `upload` con `by_status_code` `502` (R2) o `503` (registro de sesión). |
-| Primera acción | Contenedor caído: redeploy con `npm run deploy:prod`. R2 caído: §4.3. Deploy defectuoso: rollback a Railway (§4.6). |
+| Primera acción | Contenedor caído: redeploy con `npm run deploy:prod`. R2 caído: §4.3. Deploy defectuoso: rollback del deploy (§4.6). |
 | Escala | Al dueño del proyecto de inmediato. Avisa a los usuarios (§5). |
 
 ### Nivel 2 · Degradación grave
@@ -149,17 +149,14 @@ Hay un solo contenedor con un único espacio de DSP (`AUDIOMIND_MAX_CONCURRENT_D
 2. Si los usuarios no llegan a generar su máster, apaga la prueba de 30 s (§4.1) para quitar los precalentamientos de la fila.
 3. No subas `AUDIOMIND_MAX_CONCURRENT_DSP` ni `max_instances` como reacción: la instancia está dimensionada para un render a la vez y las sesiones y el fencing viven en la memoria de un solo proceso (decisión D8, [`docs/recovery/decisions.md`](../recovery/decisions.md)).
 
-### 4.6 Rollback a Railway
+### 4.6 Rollback del deploy
 
-El README del orchestrator ([`apps/orchestrator/README.md`](../../apps/orchestrator/README.md), fase 5) deja Railway encendido como rollback. El studio elige su backend con `NEXT_PUBLIC_API_URL` (`apps/studio/src/adapters/api/config.ts`).
+No hay backend de respaldo: Railway se retiró hace meses y sus runbooks están archivados en [`docs/archive/railway/`](../archive/railway/). El rollback es volver a desplegar en Cloudflare la última versión buena.
 
 1. Decide el rollback con el dueño del proyecto (Nivel 1 o 2 sin mitigación).
-2. Apunta `NEXT_PUBLIC_API_URL` del studio a la URL de Railway y vuelve a desplegar el studio.
-3. Confirma `curl <url de Railway>/health`.
-4. Las sesiones de Cloudflare no pasan a Railway: los usuarios vuelven a subir el audio.
-
-> [!NOTE]
-> No hay un runbook paso a paso de este rollback en el repo; los runbooks de Railway están archivados en [`docs/archive/railway/`](../archive/railway/).
+2. Haz checkout del último commit bueno de `main` y despliega con `npm run deploy:prod` desde `apps/orchestrator`.
+3. Confirma `/health` y que la etapa que fallaba vuelve a `ok` en `GET /api/admin/stage-metrics`.
+4. El reinicio del contenedor borra las sesiones en memoria: los usuarios vuelven a subir el audio.
 
 ---
 

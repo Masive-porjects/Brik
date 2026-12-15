@@ -7,7 +7,9 @@ vi.mock("@/adapters/api/config", () => ({ API_BASE: "https://api.test/api" }));
 import { DEFAULT_PARAMS } from "@/lib/api";
 import { fetchPreview, PREVIEW_TIMEOUT_MS, PreviewTimeoutError, warmPreviews } from "./previewApi";
 
-beforeEach(() => apiRequest.mockReset());
+beforeEach(() => {
+  apiRequest.mockReset();
+});
 afterEach(() => vi.useRealTimers());
 
 /** An answer that never comes: rejects only when its signal aborts. */
