@@ -36,7 +36,12 @@ from audiomind.api.mastering import (
 )
 from audiomind.api.session_access import OwnedSession
 from audiomind.config import settings
-from audiomind.models.audio import MasteringParameters, MasterSource, SessionData
+from audiomind.models.audio import (
+    MasteringParameters,
+    MasterSource,
+    ProcessingStatus,
+    SessionData,
+)
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.services import demo_guard, session_fencing
 from audiomind.services.session_fencing import FenceToken
@@ -189,7 +194,8 @@ async def warm_previews(
 
     Refused like ``/process``: an unknown preset or a reference match (whose
     master is not a preset master) is a 422, a missing input a 400, an
-    over-long demo track a 422. Duplicates keep their first position.
+    over-long demo track a 422. A track still being analyzed is a 409 (retry
+    later). Duplicates keep their first position.
     """
     unknown = [item.preset_id for item in body.items if item.preset_id not in PRESET_CHAINS]
     if unknown:
@@ -197,6 +203,13 @@ async def warm_previews(
     if any(item.params.reference_match_enabled for item in body.items):
         raise HTTPException(
             status_code=422, detail="Reference match masters cannot be previewed"
+        )
+
+    if session.status == ProcessingStatus.ANALYZING:
+        # The job skips the analysis while it runs, and a master rendered
+        # without it would then be served by /process for good (CASE 2).
+        raise HTTPException(
+            status_code=409, detail="The track is still being analyzed. Try again shortly."
         )
 
     master_input = await _resolve_master_input(session, body.source)

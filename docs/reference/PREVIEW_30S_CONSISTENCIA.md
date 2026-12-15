@@ -32,6 +32,12 @@ Varias de estas medidas se toman a mitad de la cadena (después de comprimir), a
 5. **Un solo render por preset.** El precalentamiento y `/process` comparten el mismo *flight* (`_join_preset_flight`): si el usuario elige un preset que se está precalentando, se une a ese render en lugar de iniciar otro.
 6. **El precalentamiento nunca cambia el máster activo.** Usa un token de fencing de solo entrada (`session_fencing.entry_only`): puede completar la entrada del preset y su clave en R2, pero no `mastered_path` ni `master_r2_key`. Un reset o un borrado de la sesión detiene la cola.
 
-## Límite conocido (previo a esta feature)
+## Límites conocidos
 
-`/process?preset_id=X` reutiliza la entrada completada de `X` aunque los parámetros pedidos sean otros (CASE 2 de `_process_preset_on_demand`, `api/mastering.py`). Por eso, aplicar las sugerencias de Brik IA sobre un preset que ya tiene máster puede devolver el máster anterior sin esos ajustes. `PresetMasterEntry.params` permite detectarlo comparando los parámetros guardados con los pedidos; la corrección queda pendiente de decisión.
+**Atajos de caché fuera de producción.** Antes de llegar a la entrada del preset, `/process` sirve primero un WAV de `prebuilt/` o del caché de pre-render (`prerender_mode="all"`, que es el valor por defecto del código). En esos entornos la descarga puede venir de ese atajo y no del máster precalentado. Producción no está afectada: el Dockerfile fija `AUDIOMIND_PRERENDER_MODE=on_demand` y `.dockerignore` excluye `prebuilt/`.
+
+**Progreso compartido.** Mientras un precalentamiento renderiza, `session.progress` muestra el avance de ese render. Para el estado por preset, la UI debe leer `preset_masters[id].progress`.
+
+**Clave R2 vieja ante un fallo de subida (previo a esta feature).** Si un preset se vuelve a renderizar, su `r2_key` anterior se conserva hasta que termina la nueva subida. Si esa subida falla mientras ese preset es el máster activo, `master_r2_key` puede quedar apuntando a los bytes anteriores. Requiere una caída de R2. Pendiente.
+
+**Parámetros distintos sobre un máster existente (previo a esta feature).** `/process?preset_id=X` reutiliza la entrada completada de `X` aunque los parámetros pedidos sean otros (CASE 2 de `_process_preset_on_demand`, `api/mastering.py`). Por eso, aplicar las sugerencias de Brik IA sobre un preset que ya tiene máster puede devolver el máster anterior sin esos ajustes. `PresetMasterEntry.params` permite detectarlo comparando los parámetros guardados con los pedidos; la corrección queda pendiente de decisión.

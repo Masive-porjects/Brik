@@ -193,6 +193,19 @@ def test_the_demo_duration_guard_applies(
     assert dsp.calls == []
 
 
+def test_warm_waits_until_the_analysis_is_done(tmp_path: Path, dsp: GatedDsp) -> None:
+    # A master rendered without the analysis would be served by /process
+    # forever after (CASE 2), so the warm-up refuses until it exists.
+    sid = _register(tmp_path)
+    sessions[sid].status = ProcessingStatus.ANALYZING
+
+    res = _warm(sid, ("fuego", {}))
+
+    assert res.status_code == 409
+    assert dsp.calls == []
+    assert "fuego" not in sessions[sid].preset_masters
+
+
 def test_every_warmed_master_is_made_durable(
     tmp_path: Path, dsp: GatedDsp, r2: FakeR2
 ) -> None:
