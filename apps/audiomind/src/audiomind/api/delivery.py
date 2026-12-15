@@ -33,7 +33,7 @@ from audiomind.api.preview import require_preview_feature
 from audiomind.api.session_access import OwnedSession
 from audiomind.config import settings
 from audiomind.models.audio import SessionData
-from audiomind.services import session_fencing, storage
+from audiomind.services import session_fencing, stage_metrics, storage
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,18 @@ async def download_url(
     ``GET /session/{id}/download/wav``; the file is the same one too, so the
     30 s preview, ``/download`` and this URL deliver identical bytes.
     """
+    # S13: timed until the URL is signed (re-hydration and R2 upload
+    # included); the browser's download from R2 happens after.
+    with stage_metrics.stage(
+        "download.url", session_id=session_id, preset_id=preset_id
+    ) as timed:
+        delivery = await _sign_delivery(session, preset_id)
+        timed.label(size_bytes=delivery.size_bytes)
+    return delivery
+
+
+async def _sign_delivery(session: SessionData, preset_id: str | None) -> DeliveryUrlOut:
+    """The body of :func:`download_url` (same answers, same errors)."""
     source = await _resolve_master_file(
         session,
         preset_id,

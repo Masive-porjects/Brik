@@ -50,6 +50,7 @@ from audiomind.services import (
     object_keys,
     r2_ledger,
     session_fencing,
+    stage_metrics,
     storage,
     usage_meter,
 )
@@ -1175,18 +1176,26 @@ async def _process_preset_on_demand(
     )
     finished: _PresetRender | None = None
     try:
-        try:
-            render: _PresetRender = await asyncio.wrap_future(future)
-        except Exception as e:
-            from audiomind.processing.engine import InputQcError
+        # S13: the render as this request waits for it (queue + DSP, or the
+        # flight it joined); observation only, every error goes on unchanged.
+        with stage_metrics.stage(
+            "master.render",
+            session_id=session_id,
+            preset_id=preset_id,
+            source=master_input.source,
+        ):
+            try:
+                render: _PresetRender = await asyncio.wrap_future(future)
+            except Exception as e:
+                from audiomind.processing.engine import InputQcError
 
-            if isinstance(e, InputQcError):
-                # Request rejection, not a processing failure: the session
-                # keeps its current state (mirrors the legacy path).
-                raise HTTPException(status_code=422, detail=str(e)) from e
-            detail = f"Processing failed: {str(e)}"
-            _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
-            raise HTTPException(status_code=500, detail=detail) from e
+                if isinstance(e, InputQcError):
+                    # Request rejection, not a processing failure: the session
+                    # keeps its current state (mirrors the legacy path).
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                detail = f"Processing failed: {str(e)}"
+                _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+                raise HTTPException(status_code=500, detail=detail) from e
 
         finished = render
         published = _publish_preset_render(session, preset_id, render, token)
@@ -1302,16 +1311,25 @@ async def warm_preset_master(
     )
     finished: _PresetRender | None = None
     try:
-        try:
-            render: _PresetRender = await asyncio.wrap_future(future)
-        except Exception as exc:
-            logger.warning(
-                "Preview warm-up of preset %s failed for session %s: %s",
-                preset_id,
-                session_id,
-                exc,
-            )
-            return session_fencing.may_publish_entry(token, session)
+        # S13: one ``preview.warm`` line per preset render; the failure stays
+        # handled here (the entry already says ``error``), it is only recorded.
+        with stage_metrics.stage(
+            "preview.warm",
+            session_id=session_id,
+            preset_id=preset_id,
+            source=master_input.source,
+        ) as timed:
+            try:
+                render: _PresetRender = await asyncio.wrap_future(future)
+            except Exception as exc:
+                timed.fail(exc)
+                logger.warning(
+                    "Preview warm-up of preset %s failed for session %s: %s",
+                    preset_id,
+                    session_id,
+                    exc,
+                )
+                return session_fencing.may_publish_entry(token, session)
         finished = render
         uploader = _claim_flight_upload(future)
     finally:
@@ -1987,22 +2005,29 @@ async def process_session(
         published["progress"] = 1.0
         return _publish_active(session, token, promote=render, **published)
 
-    try:
-        was_published = await asyncio.get_running_loop().run_in_executor(
-            demo_guard.DSP_THREAD_POOL, _run_processing
-        )
-    except Exception as e:
-        from audiomind.processing.engine import InputQcError
+    # S13: the no-preset render (queue + DSP); observation only.
+    with stage_metrics.stage(
+        "master.render",
+        session_id=session_id,
+        preset_id=preset_id,
+        source=master_input.source,
+    ):
+        try:
+            was_published = await asyncio.get_running_loop().run_in_executor(
+                demo_guard.DSP_THREAD_POOL, _run_processing
+            )
+        except Exception as e:
+            from audiomind.processing.engine import InputQcError
 
-        if isinstance(e, InputQcError):
-            # Strict-mode input QC rejection — a REQUEST rejection, not a
-            # processing failure: the session keeps its current state and
-            # the client gets a 422 with the strict-mode reason. The
-            # generic 500 below stays for real DSP failures.
-            raise HTTPException(status_code=422, detail=str(e)) from e
-        detail = f"Processing failed: {str(e)}"
-        _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
-        raise HTTPException(status_code=500, detail=detail) from e
+            if isinstance(e, InputQcError):
+                # Strict-mode input QC rejection — a REQUEST rejection, not a
+                # processing failure: the session keeps its current state and
+                # the client gets a 422 with the strict-mode reason. The
+                # generic 500 below stays for real DSP failures.
+                raise HTTPException(status_code=422, detail=str(e)) from e
+            detail = f"Processing failed: {str(e)}"
+            _publish_active(session, token, status=ProcessingStatus.ERROR, error=detail)
+            raise HTTPException(status_code=500, detail=detail) from e
 
     if not was_published:
         _log_fenced("master", session)
@@ -2674,7 +2699,18 @@ async def download_audio(
     lost with the container is re-hydrated from R2 first, so a master the
     user already paid for stays downloadable after a redeploy.
     """
+    # S13: timed until the file is ready to stream (re-hydration, MP3
+    # encode); the byte transfer runs after the response starts.
+    with stage_metrics.stage(
+        "download.stream", session_id=session_id, preset_id=preset_id, format=format
+    ):
+        return await _download_audio(session, format, preset_id)
 
+
+async def _download_audio(
+    session: SessionData, format: str, preset_id: str | None
+) -> FileResponse:
+    """The body of :func:`download_audio` (same answers, same errors)."""
     source = str(
         await _resolve_master_file(
             session,

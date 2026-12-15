@@ -34,6 +34,10 @@ Varias de estas medidas se toman a mitad de la cadena (después de comprimir), a
 7. **«Generar track completo» aplica ese mismo máster (Fase 2, S10).** En el panel de prueba, la acción llama a `POST /session/{id}/process?preset_id=` con los parámetros del preset (`handlePresetSelect`). Como el preset ya está precalentado, `/process` reutiliza su entrada (CASE 2) sin volver a renderizar.
 8. **La descarga del máster completo usa una URL firmada.** `GET /session/{id}/download-url/wav?preset_id=` tiene los mismos guardas que `/download` (sesión propia, solo administradores y licencia) y resuelve el archivo con `_resolve_master_file`. Si la entrada aún no tiene clave en R2, primero la sube con `_persist_master_to_r2` bajo un fence de solo entrada. Después responde `{url, filename, expires_in, size_bytes}`: el navegador descarga directo desde R2 y muestra su propio progreso. Sin R2, o si falla la subida o la firma, responde 503 y el studio usa la descarga de siempre (`/download/wav`), que no cambia. La ruta responde 404 mientras el flag está apagado.
 
+## Operación e incidentes
+
+Cada etapa del flujo (subida, análisis, prueba de 30 s, precalentamiento, render completo y descargas) deja una línea de log `stage {...}` y alimenta el reporte solo para administradores `GET /api/admin/stage-metrics` (`services/stage_metrics.py`). Qué hacer ante una falla, del Nivel 1 al Nivel 5: [`INCIDENTES_PREVIEW_30S.md`](../runbooks/INCIDENTES_PREVIEW_30S.md).
+
 ## Límites conocidos
 
 **Atajos de caché fuera de producción.** Antes de llegar a la entrada del preset, `/process` sirve primero un WAV de `prebuilt/` o del caché de pre-render (`prerender_mode="all"`, que es el valor por defecto del código). En esos entornos la descarga puede venir de ese atajo y no del máster precalentado. Producción no está afectada: el Dockerfile fija `AUDIOMIND_PRERENDER_MODE=on_demand` y `.dockerignore` excluye `prebuilt/`.

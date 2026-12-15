@@ -21,6 +21,7 @@ from audiomind.services import (
     object_keys,
     r2_ledger,
     session_fencing,
+    stage_metrics,
     storage,
 )
 from audiomind.services.audio_formats import (
@@ -65,6 +66,19 @@ async def upload_audio(
     ctx: Annotated[UserContext | None, Depends(get_optional_user_context)],
     file: UploadFile = File(...),
 ) -> SessionData:
+    """Upload an audio file for mastering analysis.
+
+    Timed as the ``upload`` stage (preview-30s S13); the steps and their
+    durability order are in :func:`_upload_audio`.
+    """
+    size_bytes = getattr(file, "size", None)  # set by the multipart parser
+    with stage_metrics.stage("upload", size_bytes=size_bytes) as timed:
+        session = await _upload_audio(ctx, file)
+        timed.label(session_id=session.session_id)
+    return session
+
+
+async def _upload_audio(ctx: UserContext | None, file: UploadFile) -> SessionData:
     """Upload an audio file for mastering analysis.
 
     Auth is optional so the public demo keeps working anonymously. When the
@@ -184,7 +198,8 @@ async def upload_audio(
         try:
             from audiomind.analysis.analyzer import analyze_audio
 
-            session.analysis = analyze_audio(str(file_path))
+            with stage_metrics.stage("analysis", session_id=session_id):
+                session.analysis = analyze_audio(str(file_path))
         except Exception:
             pass  # Analysis is optional on upload; process will do it if needed
         finally:

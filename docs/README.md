@@ -76,6 +76,7 @@ Audio → AudioMind (FastAPI DSP) → Master / Mix → Studio (UI + Web Audio) �
 - [`B4_FIRST_DEPLOY_DEVELOP.md`](runbooks/B4_FIRST_DEPLOY_DEVELOP.md): Bloque 4: primer `deploy:develop` y verificación de una sola instancia de Container.
 - [`B4_TWO_USER_PREVIEW_TEST.md`](runbooks/B4_TWO_USER_PREVIEW_TEST.md): Bloque 4: checklist de prueba con dos usuarios en un preview de Vercel.
 - [`B4_PRODUCTION_LAUNCH_CHECKLIST.md`](runbooks/B4_PRODUCTION_LAUNCH_CHECKLIST.md): Bloque 4: checklist de salida a producción.
+- [`INCIDENTES_PREVIEW_30S.md`](runbooks/INCIDENTES_PREVIEW_30S.md): Respuesta a incidentes del flujo de prueba de 30 s (Nivel 1 a Nivel 5), métricas por etapa y mitigaciones.
 - Despliegue del backend (Cloudflare): [`apps/orchestrator/README.md`](../apps/orchestrator/README.md) y [`docs/recovery/decisions.md`](recovery/decisions.md).
 - Runbooks de Railway (obsoletos, solo referencia histórica): [`docs/archive/railway/`](archive/railway/).
 

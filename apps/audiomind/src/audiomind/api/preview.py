@@ -43,7 +43,7 @@ from audiomind.models.audio import (
     SessionData,
 )
 from audiomind.processing.presets import PRESET_CHAINS
-from audiomind.services import demo_guard, session_fencing
+from audiomind.services import demo_guard, session_fencing, stage_metrics
 from audiomind.services.session_fencing import FenceToken
 
 #: Longest window a preview serves, in seconds.
@@ -104,20 +104,24 @@ async def get_preview(
     ``X-Preview-Duration`` headers state the window actually served, so the
     studio can label it exactly.
     """
-    if audio_type == "original":
-        if not session.original_path or not Path(session.original_path).exists():
-            raise HTTPException(status_code=404, detail="Audio file not found")
-        source = Path(session.original_path)
-    elif audio_type == "mastered":
-        source = await _resolve_master_file(
-            session, preset_id, missing_detail="Audio file not found"
-        )
-    else:
-        raise HTTPException(
-            status_code=400, detail="audio_type must be 'original' or 'mastered'"
-        )
+    with stage_metrics.stage(
+        "preview.slice", session_id=session_id, preset_id=preset_id, audio_type=audio_type
+    ) as timed:
+        if audio_type == "original":
+            if not session.original_path or not Path(session.original_path).exists():
+                raise HTTPException(status_code=404, detail="Audio file not found")
+            source = Path(session.original_path)
+        elif audio_type == "mastered":
+            source = await _resolve_master_file(
+                session, preset_id, missing_detail="Audio file not found"
+            )
+        else:
+            raise HTTPException(
+                status_code=400, detail="audio_type must be 'original' or 'mastered'"
+            )
 
-    content, real_start, real_duration = slice_wav(source, start, duration)
+        content, real_start, real_duration = slice_wav(source, start, duration)
+        timed.label(size_bytes=len(content))
     label = preset_id or audio_type
     return Response(
         content=content,
