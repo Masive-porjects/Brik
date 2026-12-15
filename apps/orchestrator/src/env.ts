@@ -31,6 +31,7 @@ export interface Env {
   AUDIOMIND_MAX_FILE_SIZE_MB?: string;
   AUDIOMIND_SESSION_TTL_MINUTES?: string;
   AUDIOMIND_DEBUG?: string;
+  AUDIOMIND_PREVIEW_30S?: string;
 
   // Session persistence backend consumed by audiomind/config.py. Forwarded as
   // a canonical AUDIOMIND_* variable so the container does not fall back to
