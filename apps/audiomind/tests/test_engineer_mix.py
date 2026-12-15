@@ -578,3 +578,8 @@ def test_flag_on_blends_the_original_when_a_stem_is_residue(
         d["stem"] == "drums" and d.get("amount_db", 0) > 0 for d in residue["engineer_decisions"]
     )
     assert all(d["action"] != "parallel_blend" for d in clean["engineer_decisions"])
+
+
+def test_the_engineer_mix_is_on_by_default() -> None:
+    """master-quality-pass S2: the bus gain staging (F3) ships on by default."""
+    assert type(settings).model_fields["engineer_mix"].default is True

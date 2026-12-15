@@ -9,7 +9,7 @@ metrics and the report go to a separate private folder that is never uploaded.
 
     python scripts/quality_bench.py inventory --source DIR --private DIR [--work DIR]
     python scripts/quality_bench.py render --source DIR --out DIR --private DIR
-        [--work DIR] [--moi-root DIR ...] [--no-separate]
+        [--work DIR] [--moi-root DIR ...] [--no-separate] [--variant SIDE=FLAG,-FLAG ...]
     python scripts/quality_bench.py upload --out DIR --batch NAME
 
 ``upload`` sends ``<out>/pairs`` to ``ab/NAME/`` in the bucket the environment
@@ -445,13 +445,14 @@ def write_report(metrics: dict[str, Any], path: Path) -> None:
 
 @contextlib.contextmanager
 def _flags_on(flags: Sequence[str]) -> Iterator[None]:
-    """Turn the given ``settings`` flags on, and back to what they were."""
+    """Turn the given ``settings`` flags on (``-flag``: off), and back after."""
     from audiomind.config import settings
 
-    before = {flag: getattr(settings, flag) for flag in flags}
+    wanted = {flag.lstrip("-"): not flag.startswith("-") for flag in flags}
+    before = {flag: getattr(settings, flag) for flag in wanted}
     try:
-        for flag in flags:
-            setattr(settings, flag, True)
+        for flag, value in wanted.items():
+            setattr(settings, flag, value)
         yield
     finally:
         for flag, value in before.items():
@@ -482,7 +483,8 @@ def render(
 
     ``variants`` (Bloque 6 T8) adds one blind side per entry: the Brik route
     rendered again with those ``settings`` flags on, e.g.
-    ``{"brik_q6": ("engineer_mix", "delivery_qc")}``.
+    ``{"brik_q6": ("engineer_mix", "delivery_qc")}``; a ``-flag`` turns it off,
+    e.g. ``{"brik_before": ("-master_stereo_guard",)}``.
     """
     rng = rng or secrets.SystemRandom()
     work = work or private / "work"
@@ -621,7 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ren.add_argument("--out", type=Path, required=True)
     ren.add_argument("--moi-root", type=Path, action="append", default=[])
     ren.add_argument("--variant", action="append", default=[], metavar="SIDE=FLAG[,FLAG]",
-                     help="one more blind side: Brik with these settings flags on")
+                     help="one more blind side: Brik with these settings flags on (-flag: off)")
     up = sub.add_parser("upload")
     up.add_argument("--out", type=Path, required=True)
     up.add_argument("--batch", required=True)
@@ -642,7 +644,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not re.fullmatch(r"[a-z0-9_]{1,30}", side) or side in ("original", "brik", "moi"):
                 parser.error(f"bad variant side: {side!r}")
             for flag in flags:
-                if not isinstance(getattr(settings, flag, None), bool):
+                if not isinstance(getattr(settings, flag.lstrip("-"), None), bool):
                     parser.error(f"unknown flag: {flag}")
             variants[side] = flags
     separate = None if args.no_separate else demucs_separate

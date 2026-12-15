@@ -328,6 +328,8 @@ def test_a_variant_side_renders_brik_with_its_flags_on_and_restores_them(
     """Bloque 6 T8: the Q2-Q4 flags as one more blind side, next to today's Brik."""
     from audiomind.config import settings
 
+    monkeypatch.setattr(settings, "engineer_mix", False)
+    monkeypatch.setattr(settings, "delivery_qc", False)
     source, out, private = _bench_dirs(tmp_path)
     seen: list[tuple[str, bool, bool]] = []
 
@@ -362,3 +364,26 @@ def test_the_cli_refuses_an_unknown_variant_flag(
         bench.main(["render", "--source", str(tmp_path), "--private", str(tmp_path / "p"),
                     "--out", str(tmp_path / "o"), "--variant", "brik_q6=no_such_flag"])
     assert "unknown flag: no_such_flag" in capsys.readouterr().err
+
+
+def test_a_variant_side_can_turn_a_flag_off_and_restores_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """master-quality-pass S3: ``-flag`` renders today's Brik with a flag off."""
+    from audiomind.config import settings
+
+    monkeypatch.setattr(settings, "master_stereo_guard", True)
+    source, out, private = _bench_dirs(tmp_path)
+    seen: list[tuple[str, bool]] = []
+
+    def brik(song: Path, work: Path) -> tuple[Path, dict[str, Any]]:
+        seen.append((work.name, settings.master_stereo_guard))
+        work.mkdir(parents=True, exist_ok=True)
+        return _fake_brik(song, work)
+
+    bench.render(bench.list_songs(source)[:1], out, private, moi_roots=[], brik=brik,
+                 separate=None, rng=random.Random(1),
+                 variants={"brik_before": ("-master_stereo_guard",)})
+
+    assert seen == [("work", True), ("brik_before", False)]
+    assert settings.master_stereo_guard is True

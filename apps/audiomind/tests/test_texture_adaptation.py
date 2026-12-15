@@ -373,18 +373,21 @@ GOLDEN_NEUTRAL_RENDER_TOLERANCE_DB = 1e-3
 #:
 #:     python -c "import test_texture_adaptation as t; print(t._golden_values())"
 GOLDEN_NEUTRAL_RENDER: dict[str, float] = {
+    # Re-baselined in master-quality-pass S1: the stereo guard (on by default)
+    # bounds the Clarity side reverb, so the side sits ~5 dB lower than the
+    # Freeverb used to push it (side_to_mid -5.53 -> -10.39 dB).
     "frames": 66150.0,
     "channels": 2.0,
-    "peak_dbfs": -8.827205,
-    "rms_dbfs": -17.002474,
-    "crest_db": 8.175269,
-    "side_to_mid_db": -5.525582,
+    "peak_dbfs": -9.592761,
+    "rms_dbfs": -16.726962,
+    "crest_db": 7.1342,
+    "side_to_mid_db": -10.391978,
     "integrated_lufs": -14.0,
-    "band_0_db": 29.14402,
-    "band_1_db": 70.98933,
-    "band_2_db": 59.380734,
-    "band_3_db": 44.836714,
-    "band_4_db": 47.715765,
+    "band_0_db": 30.112536,
+    "band_1_db": 71.957844,
+    "band_2_db": 60.349248,
+    "band_3_db": 45.805228,
+    "band_4_db": 48.684278,
 }
 
 

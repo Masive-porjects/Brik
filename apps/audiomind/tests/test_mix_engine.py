@@ -828,6 +828,10 @@ class TestStemAutoBalance:
 
     def test_auto_balance_disabled_keeps_original_mix(self, tmp_path, monkeypatch):
         """auto_balance=False (default): bit-identical to the plain routing."""
+        # Legacy (non-engineer) routing contract: the engineer mix (on by
+        # default since master-quality-pass S2) balances and gain-stages the
+        # bus itself; its own contracts live in test_engineer_mix.py.
+        monkeypatch.setattr(settings, "engineer_mix", False)
         audio_off, sr = _render_mix(
             tmp_path, monkeypatch, auto_balance=False
         )
@@ -865,6 +869,10 @@ class TestStemAutoBalance:
     def test_auto_balance_neutral_weights_unchanged(self, tmp_path, monkeypatch):
         """Neutral 0.5/0.5 (unknown genre): target = groove level, and a
         mix ALREADY on the groove needs no correction → no audible change."""
+        # Legacy (non-engineer) routing contract: the engineer mix (on by
+        # default since master-quality-pass S2) balances and gain-stages the
+        # bus itself; its own contracts live in test_engineer_mix.py.
+        monkeypatch.setattr(settings, "engineer_mix", False)
         audio_off, sr = _render_mix(
             tmp_path, monkeypatch, auto_balance=False,
             splitter=_fake_split_groove_vocals,
@@ -1026,6 +1034,10 @@ class TestStemTrims:
     def test_manual_trims_raise_only_their_stem_band(self, tmp_path, monkeypatch):
         """Un fader de +3 dB en voces sube la banda 440 Hz y NO mueve la del
         groove (120 Hz): el trim es por stem, a la entrada del bus."""
+        # Legacy (non-engineer) routing contract: the engineer mix (on by
+        # default since master-quality-pass S2) balances and gain-stages the
+        # bus itself; its own contracts live in test_engineer_mix.py.
+        monkeypatch.setattr(settings, "engineer_mix", False)
         audio_off, sr = _render_mix(tmp_path, monkeypatch, auto_balance=False)
         audio_on, sr_on = _render_mix(
             tmp_path, monkeypatch, auto_balance=False,
@@ -1038,6 +1050,21 @@ class TestStemTrims:
         groove_off = _band_energy_db(audio_off, sr, 120.0)
         groove_on = _band_energy_db(audio_on, sr, 120.0)
         assert abs(groove_on - groove_off) < 0.5
+
+    def test_manual_trims_raise_their_stem_relative_with_the_engineer_mix(
+        self, tmp_path, monkeypatch
+    ):
+        """With the engineer mix the bus is gain-staged to the source loudness,
+        so a +3 dB vocal fader shows as +3 dB vocal RELATIVE to the groove."""
+        monkeypatch.setattr(settings, "engineer_mix", True)
+        audio_off, sr = _render_mix(tmp_path, monkeypatch, auto_balance=False)
+        audio_on, _ = _render_mix(
+            tmp_path, monkeypatch, auto_balance=False,
+            stem_trims={"vocals_db": 3.0},
+        )
+        vocal = _band_energy_db(audio_on, sr, 440.0) - _band_energy_db(audio_off, sr, 440.0)
+        groove = _band_energy_db(audio_on, sr, 120.0) - _band_energy_db(audio_off, sr, 120.0)
+        assert vocal - groove == pytest.approx(3.0, abs=0.5)
 
     def test_manual_trims_on_top_of_auto_balance(self, tmp_path, monkeypatch):
         """auto_balance + fader: el fader sube su stem ENCIMA del resultado

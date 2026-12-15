@@ -89,6 +89,12 @@ process_audio: Callable[..., dict[str, Any]] = _lazy_dsp_call(
 analyze_audio: Callable[..., AnalysisResult | None] = _lazy_dsp_call(
     "audiomind.analysis.analyzer", "analyze_audio"
 )
+reference_target: Callable[..., dict[str, Any]] = _lazy_dsp_call(
+    "audiomind.analysis.reference_compare", "reference_target"
+)
+clamp_reference_lufs: Callable[..., tuple[float, bool]] = _lazy_dsp_call(
+    "audiomind.analysis.reference_compare", "clamp_reference_lufs"
+)
 compare_tracks: Callable[..., ReferenceComparison] = _lazy_dsp_call(
     "audiomind.analysis.reference_compare", "compare_tracks"
 )
@@ -860,6 +866,8 @@ def _mastering_report_from_engine(result: dict[str, Any]) -> MasteringReport:
         warnings=result.get("warnings", []),
         loudness_shortfall=result.get("loudness_shortfall"),
         delivery_qc=result.get("delivery_qc"),
+        stereo_guard=result.get("stereo_guard"),
+        reference_match=result.get("reference_match"),
     )
 
 
@@ -1589,6 +1597,31 @@ async def process_session(
             ),
         )
 
+    # Reference match (master-quality-pass S4): measured BEFORE fencing, so a
+    # request without a usable reference is refused without superseding the
+    # session's current master. The reference's loudness (clamped) becomes the
+    # target, and the cached preset renders are skipped: none of them was
+    # mastered against this reference.
+    reference_target_data: dict[str, Any] | None = None
+    if params.reference_match_enabled:
+        if not session.reference_path or not Path(session.reference_path).exists():
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Reference match needs an uploaded reference. "
+                    "POST /session/{id}/reference-file first."
+                ),
+            )
+        try:
+            reference_target_data = await asyncio.get_running_loop().run_in_executor(
+                _dsp_executor, reference_target, session.reference_path
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        reference_lufs, _ = clamp_reference_lufs(reference_target_data["lufs"])
+        params = params.model_copy(update={"target_lufs_db": reference_lufs})
+        preset_id = None
+
     # Fencing (Bloque 2b): this request is now the newest master request of
     # the session. Every ACTIVE-pointer write below is checked against this
     # token right before it lands, so an older request still rendering, or a
@@ -1819,6 +1852,7 @@ async def process_session(
             params=params,
             analysis_result=selected_analysis,
             progress_cb=update_progress,
+            reference_target=reference_target_data,
         )
         published: dict[str, Any] = {
             "mastered_path": str(render.published_path(result.get("output_path")))

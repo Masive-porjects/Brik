@@ -361,16 +361,20 @@ class Settings(BaseSettings):
     # ENGINEER_MIX (Bloque 6 Q2): the stem mix decides per stem from what it
     # measures (balance, subtractive EQ, de-esser, sidechain, masking, width,
     # parallel blend when the separation bleeds) and records each decision
-    # with its reason. OFF until the owner's blind test decides.
+    # with its reason, and gain-stages the bus to the source's loudness (the
+    # bench measured the plain bus at -21 LUFS for a -14 target, F3). ON by
+    # default since master-quality-pass S2; production sets it off explicitly
+    # until the owner's blind test.
     engineer_mix: bool = Field(
-        default=False,
+        default=True,
         validation_alias=AliasChoices("ENGINEER_MIX", "AUDIOMIND_ENGINEER_MIX"),
     )
     # DELIVERY_QC (Bloque 6 Q4): the master is checked before delivery
     # (clipping, true peak, spectral change, dynamics loss, artifacts); a
-    # failure is corrected or said. OFF until the owner decides.
+    # failure is corrected or said. ON by default since master-quality-pass
+    # S2; production sets it off explicitly until the owner's blind test.
     delivery_qc: bool = Field(
-        default=False,
+        default=True,
         validation_alias=AliasChoices("DELIVERY_QC", "AUDIOMIND_DELIVERY_QC"),
     )
     # MASTER_GENRE_TARGETS (Bloque 6 Q3): the proposal's loudness target
@@ -392,6 +396,17 @@ class Settings(BaseSettings):
     demucs_6s: bool = Field(
         default=False,
         validation_alias=AliasChoices("DEMUCS_6S", "AUDIOMIND_DEMUCS_6S"),
+    )
+    # MASTER_STEREO_GUARD (master-quality-pass S1): the Clarity side reverb
+    # may raise the side by at most 1 dB, and the master's stereo correlation
+    # may not fall more than 0.15 below the input's (the bench measured
+    # 0.86 -> 0.17 on 11/13 songs). ON by default; off restores the previous
+    # render exactly.
+    master_stereo_guard: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "MASTER_STEREO_GUARD", "AUDIOMIND_MASTER_STEREO_GUARD"
+        ),
     )
 
     model_config = {

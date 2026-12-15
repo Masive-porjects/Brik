@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -213,6 +213,23 @@ async def process_project(
         session.session_id, params, session, preset_id=preset_id, source=source, _=None
     )
     return project_dsp_state(result)
+
+
+@router.post("/{project_id}/dsp/reference-file", response_model=ProjectDspState)
+async def upload_project_reference(
+    project_id: str,
+    session: ProjectSession,
+    file: UploadFile = File(...),
+    _: object = Depends(require_license),
+) -> ProjectDspState:
+    """Upload the reference to master against (master-quality-pass S4).
+
+    ``POST /session/{id}/reference-file`` by project. The file stays on the
+    container's disk like the session reference (a redeploy asks for it again);
+    the response names it by its uploaded filename only, never by path.
+    """
+    await mastering.upload_reference_file(session.session_id, session, file, _=None)
+    return project_dsp_state(session)
 
 
 @router.post("/{project_id}/dsp/reset", response_model=ProjectDspState)

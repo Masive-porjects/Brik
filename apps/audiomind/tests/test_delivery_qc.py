@@ -278,9 +278,14 @@ def qc_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "delivery_qc", True)
 
 
-def test_the_flag_is_off_by_default_and_the_result_has_no_qc_key(
+def test_the_flag_is_on_by_default() -> None:
+    assert type(settings).model_fields["delivery_qc"].default is True
+
+
+def test_with_the_flag_off_the_result_has_no_qc_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(settings, "delivery_qc", False)
     def _never(*_a: object, **_k: object) -> None:
         raise AssertionError("delivery QC ran with the flag off")
 
@@ -288,7 +293,6 @@ def test_the_flag_is_off_by_default_and_the_result_has_no_qc_key(
     src = _write(tmp_path / "mix.wav", _music_like())
     params = MasteringParameters(target_lufs_db=-14.0)
 
-    assert settings.delivery_qc is False
     result = process_audio(src, tmp_path / "out.wav", params)
     transparent = process_audio(
         src,

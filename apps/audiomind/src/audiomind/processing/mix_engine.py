@@ -1267,15 +1267,35 @@ def build_mix(
     # blend with the level-matched original when the separation bleeds, then
     # gain staging to the source's loudness under the true-peak ceiling (F3).
     engineer_stage_gain_db = 0.0
+    version_stage_gain_db = 0.0
     if engineer_decisions is not None:
+        engineer_source = _read_engineer_source(input_path, target_sr)
         bus, engineer_stage_gain_db, bus_decisions = engineer_mix.finish_bus(
             bus,
             target_sr,
-            _read_engineer_source(input_path, target_sr),
+            engineer_source,
             bleed_pct=engineer_bleed,
             presence=stem_presence,
         )
         engineer_decisions.extend(bus_decisions)
+        version_stage_gain_db = engineer_stage_gain_db
+        if character is not None and with_versions:
+            # The character lands on the PRINCIPAL only: the alternatives are
+            # re-summed from the clean stems, so they are staged with the gain
+            # the CLEAN principal would get, not the textured one's (which
+            # would make every alternative depend on the character).
+            clean_principal = clean_bus
+            if bus_profile is not None:
+                clean_principal, _ = _apply_bus_profile(
+                    clean_principal, target_sr, bpm_used, bus_profile
+                )
+            _, version_stage_gain_db, _ = engineer_mix.finish_bus(
+                clean_principal,
+                target_sr,
+                engineer_source,
+                bleed_pct=engineer_bleed,
+                presence=stem_presence,
+            )
 
     _report(82, "dynamics")
     _report(86, "emphasis")
@@ -1327,7 +1347,7 @@ def build_mix(
                 )
             if engineer_decisions is not None:
                 version_bus = engineer_mix.stage_version(
-                    version_bus, target_sr, engineer_stage_gain_db
+                    version_bus, target_sr, version_stage_gain_db
                 )
             chosen_path = (version_paths or {}).get(version_name)
             version_path = (

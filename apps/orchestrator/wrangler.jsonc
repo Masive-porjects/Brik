@@ -27,9 +27,14 @@
     "AUDIOMIND_ENVIRONMENT": "production",
     // Owner decision 2026-12-08: "Brik IA recomienda, tú apruebas" ships to
     // production as tested in develop; the LLM wording stays off (BRIK_AI_LLM)
-    // and every Bloque 6 sound flag stays at its default (off).
+    // and every Bloque 6 sound flag stays off. Since master-quality-pass the
+    // stereo guard, engineer mix and delivery QC default ON in the backend,
+    // so production pins them off here until the owner's blind test.
     "BRIK_AI_RECOMMEND": "true",
-    "BRIK_AI_LLM": "false"
+    "BRIK_AI_LLM": "false",
+    "ENGINEER_MIX": "false",
+    "DELIVERY_QC": "false",
+    "MASTER_STEREO_GUARD": "false"
   },
   "containers": [
     {
@@ -82,12 +87,15 @@
         // wording stays off (BRIK_AI_LLM) until the owner loads the key.
         "BRIK_AI_RECOMMEND": "true",
         "BRIK_AI_LLM": "false",
-        // Bloque 6: quality flags stay off until the owner's blind test.
+        // Bloque 6: quality flags. master-quality-pass turns on the ones the
+        // blind test needs (engineer mix, delivery QC, stereo guard); the rest
+        // stay off until the owner's blind test.
         "DEMUCS_6S": "false",
-        "ENGINEER_MIX": "false",
+        "ENGINEER_MIX": "true",
         "MASTER_ADAPTIVE_LIFT": "false",
         "MASTER_GENRE_TARGETS": "false",
-        "DELIVERY_QC": "false"
+        "DELIVERY_QC": "true",
+        "MASTER_STEREO_GUARD": "true"
       },
       "containers": [
         {

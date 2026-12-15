@@ -56,4 +56,8 @@ export interface Env {
   // Bloque 6 Q3: master targets by genre/destination and the louder option.
   MASTER_GENRE_TARGETS?: string;
   DELIVERY_QC?: string;
+  // master-quality-pass S1: bound the side reverb and the correlation drop.
+  // The backend defaults it (and ENGINEER_MIX, DELIVERY_QC) on; "false" pins
+  // it off.
+  MASTER_STEREO_GUARD?: string;
 }

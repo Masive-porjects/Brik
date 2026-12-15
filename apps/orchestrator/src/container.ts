@@ -34,12 +34,13 @@ const FORWARDED_ENV_KEYS = [
   // Brik IA feature flags (Bloque 5).
   "BRIK_AI_RECOMMEND",
   "BRIK_AI_LLM",
-  // Bloque 6 quality flags, each off unless set.
+  // Bloque 6 quality flags; unset falls back to the backend default.
   "DEMUCS_6S",
   "ENGINEER_MIX",
   "MASTER_ADAPTIVE_LIFT",
   "MASTER_GENRE_TARGETS",
   "DELIVERY_QC",
+  "MASTER_STEREO_GUARD",
 ] as const satisfies readonly (keyof Env)[];
 
 /**

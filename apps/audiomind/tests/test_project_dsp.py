@@ -224,3 +224,46 @@ def test_get_dsp_is_read_only_and_409_when_no_session_open(
     assert state.json()["has_mix"] is False
     assert r2.downloads == downloads
     assert len(_project_sessions()) == 1
+
+
+# ── master-quality-pass S4: the reference to master against, by project ──
+
+
+def _reference_wav() -> bytes:
+    import io
+
+    import numpy as np
+    import soundfile as sf
+
+    buf = io.BytesIO()
+    tone = 0.1 * np.sin(2 * np.pi * 440 * np.arange(4410) / 44100)
+    sf.write(buf, np.stack([tone, tone]).T, 44100, format="WAV", subtype="FLOAT")
+    return buf.getvalue()
+
+
+def test_reference_file_lands_on_the_callers_session_without_paths(
+    db: _FakeClient, r2: _R2, tmp_path: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    monkeypatch.setattr(settings, "upload_dir", tmp_path)
+    session = _open(db, r2)
+    resp = client.post(
+        f"{BASE}/dsp/reference-file",
+        headers=_auth("tok_a"),
+        files={"file": ("my ref.wav", _reference_wav(), "audio/wav")},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["reference_filename"] == "my ref.wav"
+    assert session.reference_path and Path(session.reference_path).exists()
+    assert _leaks(resp.json(), session, tmp_path) == []
+
+
+def test_reference_file_of_another_users_project_is_404(
+    db: _FakeClient, r2: _R2  # noqa: F811
+) -> None:
+    _open(db, r2)
+    resp = client.post(
+        f"{BASE}/dsp/reference-file",
+        headers=_auth("tok_b"),
+        files={"file": ("ref.wav", _reference_wav(), "audio/wav")},
+    )
+    assert resp.status_code == 404

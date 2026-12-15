@@ -21,6 +21,7 @@ This module imports librosa at the top; the API layer pulls it in lazily
 startup stays light on low-memory deployments.
 """
 from pathlib import Path
+from typing import Any
 
 import librosa
 import numpy as np
@@ -207,3 +208,41 @@ def compare_tracks(
         # Never break the payload: decode/measure failures become a
         # graceful error status instead of a raise.
         return ReferenceComparison(status="error", message=f"Comparison failed: {e}")
+
+# ── Reference target (master-quality-pass S4) ────────────────────────────
+
+#: Safe range for a loudness target taken from a reference (LUFS). A
+#: reference louder than -7 is crushed past what the chain delivers cleanly;
+#: one quieter than -16 is below what streaming platforms play back at.
+REFERENCE_LUFS_MIN = -16.0
+REFERENCE_LUFS_MAX = -7.0
+
+
+def clamp_reference_lufs(lufs: float) -> tuple[float, bool]:
+    """The reference loudness inside the safe range, and whether it moved."""
+    clamped = min(REFERENCE_LUFS_MAX, max(REFERENCE_LUFS_MIN, float(lufs)))
+    return round(clamped, 1), clamped != round(float(lufs), 1)
+
+
+def reference_target(reference_path: str | Path) -> dict[str, Any]:
+    """What a master must match to sound like ``reference_path``.
+
+    ``band_shape_db``: per-band level on mono minus the mean (the SHAPE the
+    Match EQ targets, from the same meter the engine reads the input with);
+    ``lufs``: integrated loudness; ``correlation``: stereo correlation (None
+    for a mono reference). Raises ``ValueError`` for an empty or silent file.
+    """
+    audio, sr = _load_audio(reference_path)
+    mono = librosa.to_mono(audio) if audio.ndim == 2 else audio
+    if mono.size == 0 or not np.any(mono):
+        raise ValueError("The reference file has no audible audio.")
+    levels = np.asarray(
+        analyze_band_energies(mono, sr, TARGET_BANDS_HZ), dtype=np.float64
+    )
+    shape = levels - float(np.mean(levels))
+    correlation = measure_stereo_correlation(audio)
+    return {
+        "band_shape_db": [float(v) for v in shape],
+        "lufs": float(measure_lufs(audio, sr)),
+        "correlation": None if correlation is None else float(correlation),
+    }

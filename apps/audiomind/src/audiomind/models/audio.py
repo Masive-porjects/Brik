@@ -221,6 +221,15 @@ class MasteringParameters(BaseModel):
             "tone shaping and no automatic loudness target."
         ),
     )
+    reference_match_enabled: bool = Field(
+        False,
+        description=(
+            "Master against the session's uploaded reference "
+            "(POST /session/{id}/reference-file): the Match EQ targets the "
+            "reference's spectral shape and the loudness target becomes the "
+            "reference's, clamped to -16..-7 LUFS. False = today's chain."
+        ),
+    )
     platform_target: Literal["spotify", "apple_music", "youtube", "tidal", "custom"] | None = Field(
         None,
         description=(
@@ -700,6 +709,25 @@ class DeliveryQc(BaseModel):
     passed: bool
 
 
+class StereoGuardReport(BaseModel):
+    """What the stereo guard did (master-quality-pass S1, ``MASTER_STEREO_GUARD``)."""
+
+    input_correlation: float | None = None
+    correlation_before_guard: float | None = None
+    output_correlation: float | None = None
+    side_trim_db: float | None = None
+    reverb_side_trim_db: float | None = None
+
+
+class ReferenceMatchReport(BaseModel):
+    """How the master was matched to the uploaded reference (master-quality-pass S4)."""
+
+    band_gains_db: dict[str, float] = Field(default_factory=dict)
+    reference_lufs: float | None = None
+    reference_correlation: float | None = None
+    tonal_stages_replaced: list[str] = Field(default_factory=list)
+
+
 class MasteringReport(BaseModel):
     """Delivery compliance report (Compliance Phase 1).
 
@@ -733,6 +761,10 @@ class MasteringReport(BaseModel):
     loudness_shortfall: LoudnessShortfall | None = None
     #: Set only when the pre-delivery check ran (Bloque 6 Q4, flag on).
     delivery_qc: DeliveryQc | None = None
+    #: Set only when the stereo guard trimmed the side (master-quality-pass S1).
+    stereo_guard: "StereoGuardReport | None" = None
+    #: Set only when the master was matched to a reference (master-quality-pass S4).
+    reference_match: "ReferenceMatchReport | None" = None
 
 
 class ValidationIssue(BaseModel):

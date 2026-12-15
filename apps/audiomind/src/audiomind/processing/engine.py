@@ -67,6 +67,12 @@ from audiomind.processing.resample import resample_audio
 from audiomind.processing.reverb import ReverbParams, reverb_pass
 from audiomind.processing.smart_gate import SIGNATURE_SCALE_FLOOR, decide_smart_gate
 from audiomind.processing.spatial import measure_stereo_correlation
+from audiomind.processing.stereo_guard import (
+    CORRELATION_MARGIN,
+    SIDE_REVERB_MAX_RISE_DB,
+    bound_side_rise,
+    guard_correlation,
+)
 from audiomind.processing.stereo_imaging import (
     StereoImagingParams,
     apply_stereo_imaging,
@@ -459,6 +465,11 @@ def _freq_to_band_index(freq: float) -> int:
     return min(range(len(TARGET_BANDS_HZ)), key=lambda i: abs(TARGET_BANDS_HZ[i] - freq))
 
 
+#: Most a reference match moves one band (dB) — the reference is the user's
+#: explicit target, so it gets more authority than the genre curve's ±2 dB.
+REFERENCE_MATCH_MAX_DB = 3.0
+
+
 def build_match_eq(
     audio: np.ndarray,
     sample_rate: int,
@@ -467,6 +478,7 @@ def build_match_eq(
     intensity_multiplier: float = 1.8,
     hf_texture_offset_db: float = 0.0,
     released_baseline: bool = False,
+    target_shape_db: list[float] | None = None,
 ) -> list[PeakFilter]:
     """Build EQ chain using genre target profiles (Match EQ).
 
@@ -507,12 +519,22 @@ def build_match_eq(
                   finished songs): a song shaped like released music gets
                   only its genre profile's flavour. Off (default) is
                   bit-identical to the matcher before 5C.
+        target_shape_db: master-quality-pass S4. The spectral SHAPE of an
+                  uploaded reference (band levels minus their mean, measured
+                  with this same band meter), used as the target instead of
+                  the genre profile. Both sides come from the same meter, so
+                  no baseline tilt is applied. Uncovered bands get up to
+                  ``REFERENCE_MATCH_MAX_DB``. None (default) is bit-identical.
 
     Returns:
         List of Pedalboard PeakFilter plugins.
     """
-    # Determine target profile: genre-specific, universal fallback, or balanced
-    if not analysis_result or not analysis_result.detected_genre:
+    # Determine target profile: reference shape, genre-specific, universal
+    # fallback, or balanced
+    if target_shape_db is not None:
+        target_profile = list(target_shape_db)
+        released_baseline = False
+    elif not analysis_result or not analysis_result.detected_genre:
         # No genre data at all → use universal balanced profile
         target_profile = get_genre_target_profile("other")
     else:
@@ -627,8 +649,10 @@ def build_match_eq(
         if hf_offset_db != 0.0 and band_freq >= MATCH_EQ_HF_BAND_HZ:
             delta += hf_offset_db
 
-        # Gentle correction for uncovered bands (±2 dB max)
-        gain = np.clip(delta, -2.0, 2.0)
+        # Gentle correction for uncovered bands (±2 dB max; a reference the
+        # user chose may move them up to REFERENCE_MATCH_MAX_DB)
+        limit = 2.0 if target_shape_db is None else REFERENCE_MATCH_MAX_DB
+        gain = np.clip(delta, -limit, limit)
         if abs(gain) < 0.5:
             continue
 
@@ -835,6 +859,13 @@ def shortfall_warning(shortfall: dict[str, Any]) -> str:
         f"El master quedó en {reached} LUFS para no aplastar la dinámica; "
         f"el objetivo era {target} LUFS."
     )
+
+
+def _stereo_guard_enabled() -> bool:
+    """master-quality-pass S1: bound the side reverb and the correlation drop."""
+    from audiomind.config import settings  # lazy: the engine runs without the app
+
+    return bool(settings.master_stereo_guard)
 
 
 def _delivery_qc_enabled() -> bool:
@@ -1276,6 +1307,7 @@ def process_audio(
     progress_cb: Callable[[float], None] | None = None,
     mix_metadata: dict | None = None,
     released_baseline: bool | None = None,
+    reference_target: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Module-based mastering pipeline.
@@ -1544,7 +1576,27 @@ def process_audio(
     eq_plugins = []
     match_eq_intensity = module_intensity("match_eq", apply_am_factor=True)
     hf_texture_offset_db = _recipe_hf_excess_db(texture_recipe)
-    if match_eq_intensity > _ADVISORY_MIN_INTENSITY:
+    reference_match: dict[str, Any] | None = None
+    if reference_target is not None:
+        # 3'. Reference match (master-quality-pass S4): the user's reference
+        #     IS the tonal target. Full strength (the user asked for it, the
+        #     smart gate does not scale it) and the static tonal stages below
+        #     (preset character EQ, Claridad shelf, Cinta tilt) stand down, so
+        #     they cannot push the master away from the reference again.
+        eq_plugins = build_match_eq(
+            audio, sr, [], None,
+            intensity_multiplier=1.0,
+            target_shape_db=list(reference_target["band_shape_db"]),
+        )
+        reference_match = {
+            "band_gains_db": {
+                str(round(p.cutoff_frequency_hz)): float(p.gain_db) for p in eq_plugins
+            },
+            "reference_lufs": reference_target.get("lufs"),
+            "reference_correlation": reference_target.get("correlation"),
+            "tonal_stages_replaced": ["character_eq", "clarity_shelf", "warmth_tilt"],
+        }
+    elif match_eq_intensity > _ADVISORY_MIN_INTENSITY:
         eq_plugins = build_match_eq(
             audio, sr, [], effective_analysis,
             intensity_multiplier=intensity_multiplier * match_eq_intensity,
@@ -1569,7 +1621,7 @@ def process_audio(
     #     existing master bit-exact. Gains are scaled by am_factor exactly
     #     like the 8 kHz clarity shelf, so already-mastered material gets
     #     the same proportional character, not the full preset boost.
-    if params.eq_bands:
+    if params.eq_bands and reference_match is None:
         for cp in build_character_eq(params.eq_bands, gain_scale=am_factor):
             board.append(cp)
 
@@ -1578,6 +1630,7 @@ def process_audio(
     if (
         params.clarity_brightness_db != 0
         and clarity_intensity > _ADVISORY_MIN_INTENSITY
+        and reference_match is None
     ):
         clarity_requested_db = params.clarity_brightness_db * clarity_intensity
         clarity_applied_db = clarity_requested_db
@@ -1608,6 +1661,7 @@ def process_audio(
     if (
         params.saturation_warmth_db != 0
         and warmth_intensity > _ADVISORY_MIN_INTENSITY
+        and reference_match is None
     ):
         board.append(PeakFilter(
             cutoff_frequency_hz=10000,
@@ -1790,10 +1844,19 @@ def process_audio(
         safety_enforce_correlation,
     )
 
+    # master-quality-pass S1: the stereo guard reads the input's correlation
+    # (correlation is level-invariant, so the gain-staged input is the source's)
+    # and only judges a render whose spatial stages actually ran.
+    stereo_guard_on = _stereo_guard_enabled()
+    stereo_guard_report: dict[str, Any] | None = None
+    reverb_side_trim_db = 0.0
+    spatial_ran = False
+
     if (params.clarity_wet > 0
             or (params.stereo_width != 1.0 and not params.stereo_imaging_enabled)
             or params.haas_delay_ms > 0
             or params.side_hpf_enabled):
+        spatial_ran = True
         mid, side = mid_side_encode(effected)
 
         # 7a. Reverb on Side (Clarity module)
@@ -1811,9 +1874,15 @@ def process_audio(
                     width=1.0,
                 )
             ])
+            dry_side = side
             side = board_rev(
                 side.reshape(1, -1).astype(np.float32), sr
             ).flatten().astype(np.float64)
+            if stereo_guard_on:
+                # Freeverb's wet gain lifts the side ~+6.6 dB; bound it.
+                side, reverb_side_trim_db = bound_side_rise(
+                    dry_side, side, SIDE_REVERB_MAX_RISE_DB
+                )
 
         # 7b. Haas delay on Side (Espacial / Cinemático module)
         if params.haas_delay_ms > 0:
@@ -1854,6 +1923,7 @@ def process_audio(
     # legacy broadband width stage is skipped. Runs BEFORE stereo imaging
     # (Sprint 9) so the per-band width can further refine if needed.
     if params.stereo_shuffler_enabled:
+        spatial_ran = True
         from .spatial import apply_frequency_dependent_width
         effected = apply_frequency_dependent_width(
             effected, sr,
@@ -1874,10 +1944,24 @@ def process_audio(
     if params.stereo_imaging_enabled:
         stereo_params = _stereo_imaging_params_from_mastering(params)
         if not stereo_params.is_neutral():
+            spatial_ran = True
             effected = apply_stereo_imaging(effected, sr, stereo_params)
         stereo_imaging_mono_applied = stereo_params.mono_below_hz > 0.0
     else:
         stereo_imaging_mono_applied = False
+
+    # 7e'. Stereo guard (master-quality-pass S1, MASTER_STEREO_GUARD): after
+    #      every spatial stage, the correlation may not fall more than
+    #      CORRELATION_MARGIN below the input's. Only the side is trimmed.
+    if stereo_guard_on and spatial_ran:
+        effected, stereo_guard_report = guard_correlation(
+            effected, measure_stereo_correlation(audio), CORRELATION_MARGIN
+        )
+        if reverb_side_trim_db != 0.0:
+            stereo_guard_report = {
+                **(stereo_guard_report or {}),
+                "reverb_side_trim_db": round(reverb_side_trim_db, 2),
+            }
 
     # 7f. Time-based effects (Sprint 10) — delay, echo and reverb as opt-in
     #     insert stages between the dynamics/spatial chain and the final
@@ -2085,6 +2169,10 @@ def process_audio(
         "dr_ratio": round(dr_ratio, 3) if dr_ratio is not None else None,
         "smart_gate": smart_gate if smart_gate_active else None,
     }
+    if stereo_guard_report is not None:
+        result["stereo_guard"] = stereo_guard_report
+    if reference_match is not None:
+        result["reference_match"] = reference_match
     # IA5 (Bloque 5B): a master that lands clearly under its target says why.
     shortfall = loudness_shortfall(
         target_lufs_val, integrated_lufs, loudness_gain, loudness_delta_lu
