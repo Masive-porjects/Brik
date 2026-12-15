@@ -32,6 +32,8 @@ import {
 import { LibraryView } from "@/features/remastering-history";
 import AgentStemStack from "@/features/mastering/components/AgentStemStack";
 import PanelErrorBoundary from "@/presentation/components/PanelErrorBoundary";
+import { PRESETS } from "@/presentation/components/ModulePanel";
+import { DEFAULT_PARAMS } from "@/lib/api";
 import { useAgentStudioStore } from "@/features/mastering/store/agentStudioStore";
 import { fetchUserTracks, renameTrackDraft } from "@/features/tracks";
 import { useAuth } from "@/features/auth";
@@ -132,6 +134,19 @@ function MezclasContent() {
           originalLufs={previewAnalysis.integrated_lufs ?? null}
           presetParamsFor={workflow.presetParamsFor}
           studio={workflow.studio}
+          // S10: the validated preset becomes the session's full master. A
+          // warmed preset is served from its file, with no new render.
+          onUseForFullTrack={(presetId) =>
+            workflow.handlePresetSelect(
+              PRESETS.find((preset) => preset.id === presetId)?.params ?? DEFAULT_PARAMS,
+              presetId,
+            )
+          }
+          fullTrackPresetId={
+            workflow.session?.status === "completed" ? workflow.activePresetId : null
+          }
+          fullTrackBusy={workflow.processing}
+          canDownload={hasFullAccess}
         />
       </PanelErrorBoundary>
     ) : null;

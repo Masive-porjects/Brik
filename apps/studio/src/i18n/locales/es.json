@@ -1511,7 +1511,7 @@
   },
   "preview": {
     "title": "Prueba rápida de presets",
-    "subtitle": "Escuchas un tramo de 30 s de tu canción. El máster completo y la descarga no cambian.",
+    "subtitle": "Escuchas un tramo de 30 s de tu canción. El máster completo solo cambia cuando eliges «Generar track completo».",
     "badge": "Prueba de 30 s · {range}",
     "window": "Tramo: {range}",
     "windowLabel": "Inicio del tramo de 30 s",
@@ -1557,6 +1557,22 @@
       "analyzing": "Tu canción todavía se está analizando. Lo intentamos de nuevo en unos segundos.",
       "sessionLost": "Esta sesión ya no está disponible. Vuelve a subir tu canción para seguir probando.",
       "generic": "Algo salió mal. Prueba de nuevo."
+    },
+    "full": {
+      "title": "Track completo",
+      "badge": "Máster completo · canción entera",
+      "pickPreset": "Elige un preset listo para generar el track completo.",
+      "hint": "Aplica {name} a toda la canción: es el mismo máster que escuchaste en la prueba.",
+      "generate": "Generar track completo",
+      "rendering": "Preparando el track completo…",
+      "ready": "Máster completo listo con {name}.",
+      "download": "Descargar máster completo (WAV)",
+      "downloadAdminOnly": "La descarga del máster completo está disponible solo para administradores.",
+      "errorTitle": "No se pudo descargar el máster completo.",
+      "stage": {
+        "preparing": "Preparando descarga…",
+        "started": "Descarga iniciada. Revisa las descargas de tu navegador."
+      }
     }
   }
 }

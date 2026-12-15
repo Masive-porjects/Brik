@@ -12,6 +12,7 @@ from audiomind.api.admin_usage import router as admin_usage_router
 from audiomind.api.agent import router as agent_router
 from audiomind.api.batch import router as batch_router
 from audiomind.api.brik_ai import router as brik_ai_router
+from audiomind.api.delivery import router as delivery_router
 from audiomind.api.jobs import router as jobs_router
 from audiomind.api.library import router as library_router
 from audiomind.api.license import router as license_router
@@ -94,6 +95,7 @@ app.include_router(upload_router, prefix="/api")
 app.include_router(mix_router, prefix="/api")
 app.include_router(mastering_router, prefix="/api")
 app.include_router(preview_router, prefix="/api")
+app.include_router(delivery_router, prefix="/api")
 app.include_router(license_router, prefix="/api")
 app.include_router(splitter_router, prefix="/api")
 app.include_router(songstarter_router, prefix="/api")

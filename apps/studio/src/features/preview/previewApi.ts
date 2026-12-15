@@ -22,7 +22,7 @@ export class PreviewTimeoutError extends Error {
  * A timeout rejects with `PreviewTimeoutError`; an outer abort keeps its own
  * rejection (callers ignore the aborts they made themselves).
  */
-async function withTimeout<T>(
+export async function withTimeout<T>(
   ms: number,
   outer: AbortSignal | undefined,
   request: (signal: AbortSignal) => Promise<T>,

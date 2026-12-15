@@ -31,6 +31,8 @@ Varias de estas medidas se toman a mitad de la cadena (después de comprimir), a
 4. **La descarga entrega ese mismo archivo.** `/process` de un preset ya precalentado reutiliza la entrada (sin volver a renderizar) y `/download?preset_id=` sirve el mismo archivo.
 5. **Un solo render por preset.** El precalentamiento y `/process` comparten el mismo *flight* (`_join_preset_flight`): si el usuario elige un preset que se está precalentando, se une a ese render en lugar de iniciar otro.
 6. **El precalentamiento nunca cambia el máster activo.** Usa un token de fencing de solo entrada (`session_fencing.entry_only`): puede completar la entrada del preset y su clave en R2, pero no `mastered_path` ni `master_r2_key`. Un reset o un borrado de la sesión detiene la cola.
+7. **«Generar track completo» aplica ese mismo máster (Fase 2, S10).** En el panel de prueba, la acción llama a `POST /session/{id}/process?preset_id=` con los parámetros del preset (`handlePresetSelect`). Como el preset ya está precalentado, `/process` reutiliza su entrada (CASE 2) sin volver a renderizar.
+8. **La descarga del máster completo usa una URL firmada.** `GET /session/{id}/download-url/wav?preset_id=` tiene los mismos guardas que `/download` (sesión propia, solo administradores y licencia) y resuelve el archivo con `_resolve_master_file`. Si la entrada aún no tiene clave en R2, primero la sube con `_persist_master_to_r2` bajo un fence de solo entrada. Después responde `{url, filename, expires_in, size_bytes}`: el navegador descarga directo desde R2 y muestra su propio progreso. Sin R2, o si falla la subida o la firma, responde 503 y el studio usa la descarga de siempre (`/download/wav`), que no cambia. La ruta responde 404 mientras el flag está apagado.
 
 ## Límites conocidos
 
@@ -41,3 +43,7 @@ Varias de estas medidas se toman a mitad de la cadena (después de comprimir), a
 **Clave R2 vieja ante un fallo de subida (previo a esta feature).** Si un preset se vuelve a renderizar, su `r2_key` anterior se conserva hasta que termina la nueva subida. Si esa subida falla mientras ese preset es el máster activo, `master_r2_key` puede quedar apuntando a los bytes anteriores. Requiere una caída de R2. Pendiente.
 
 **Parámetros distintos sobre un máster existente (previo a esta feature).** `/process?preset_id=X` reutiliza la entrada completada de `X` aunque los parámetros pedidos sean otros (CASE 2 de `_process_preset_on_demand`, `api/mastering.py`). Por eso, aplicar las sugerencias de Brik IA sobre un preset que ya tiene máster puede devolver el máster anterior sin esos ajustes. `PresetMasterEntry.params` permite detectarlo comparando los parámetros guardados con los pedidos; la corrección queda pendiente de decisión.
+
+**URL firmada tras un redeploy.** Si el archivo local del máster se perdió, `/download-url/wav` primero lo baja de R2 (igual que `/download`) para conservar la misma precedencia y los mismos errores, y recién después firma la clave. Es un costo de una sola vez por contenedor.
+
+**Clave R2 vieja durante un nuevo render.** La URL firmada apunta a la clave de la entrada. En la ventana descrita arriba (clave anterior conservada hasta que termina la nueva subida), la URL puede apuntar a los bytes anteriores, igual que la rehidratación. Requiere volver a renderizar un preset que ya tenía máster.

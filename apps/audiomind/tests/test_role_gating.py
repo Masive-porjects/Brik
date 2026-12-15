@@ -61,6 +61,7 @@ GATED_ROUTES = {
     "POST /api/projects/{project_id}/agent/chat",
     # S3: download-only routes.
     "GET /api/session/{session_id}/download/{format}",
+    "GET /api/session/{session_id}/download-url/wav",
     "GET /api/session/{session_id}/raw",
     "GET /api/session/{session_id}/raw-mastered",
     "GET /api/projects/{project_id}/dsp/download/{fmt}",
@@ -95,6 +96,7 @@ REQUESTS: list[tuple[str, str, str, Any]] = [
     ("POST /api/projects/{project_id}/agent/chat", "POST",
      f"/api/projects/{PID}/agent/chat", {"message": "hola"}),
     ("GET /api/session/{session_id}/download/{format}", "GET", f"/api/session/{SID}/download/wav", None),
+    ("GET /api/session/{session_id}/download-url/wav", "GET", f"/api/session/{SID}/download-url/wav", None),
     ("GET /api/session/{session_id}/raw", "GET", f"/api/session/{SID}/raw", None),
     ("GET /api/session/{session_id}/raw-mastered", "GET", f"/api/session/{SID}/raw-mastered", None),
     ("GET /api/projects/{project_id}/dsp/download/{fmt}", "GET",

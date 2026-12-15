@@ -7,6 +7,7 @@ import { AlertCircle, Check, FlaskConical, Loader2, Pause, Play, RotateCcw, Shuf
 import { useTranslation } from "@/i18n";
 import { DEFAULT_PARAMS, type MasteringParameters, type SessionData } from "@/lib/api";
 import { PRESETS } from "@/presentation/components/ModulePanel";
+import FullTrackActions from "./FullTrackActions";
 import PreviewPresetCard from "./PreviewPresetCard";
 import { PREVIEW_SECONDS } from "./previewApi";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./previewErrors";
 import { ORIGINAL_KEY, previewGains } from "./previewGains";
 import { PREVIEW_STAGES, previewStage, showsWaitEstimate } from "./previewStage";
+import { useFullTrackDownload } from "./useFullTrackDownload";
 import { usePresetPreview } from "./usePresetPreview";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
@@ -29,8 +31,21 @@ export interface PresetPreviewPanelProps {
   originalLufs: number | null;
   /** The parameters `/process` would get for a preset (workflow `presetParamsFor`). */
   presetParamsFor: (presetParams: MasteringParameters) => MasteringParameters;
-  /** Re-reads the session, for the per-preset render status. */
-  studio: { read(): Promise<SessionData> };
+  /** Re-reads the session (per-preset render status) and streams its master
+   *  (the fallback of the full-track download). */
+  studio: {
+    read(): Promise<SessionData>;
+    download(format: "wav" | "mp3", presetId?: string): Promise<Blob>;
+  };
+  /** Applies a preset as the session's full master (S10). Without it the
+   *  full-track section is not shown. */
+  onUseForFullTrack?: (presetId: string) => void | Promise<void>;
+  /** Preset whose full master is the session's master right now. */
+  fullTrackPresetId?: string | null;
+  /** The session's full master is being applied or rendered. */
+  fullTrackBusy?: boolean;
+  /** Downloads are for admins only (role gating S3). */
+  canDownload?: boolean;
 }
 
 const PRESET_IDS = PRESETS.map((preset) => preset.id);
@@ -66,7 +81,8 @@ function chipStyle(on: boolean) {
  * prepare the 8 presets (favorites first) with a staged progress, play any
  * ready one against the original with loudness matching, go back to the
  * previous trial, and recover from any failure with a retry.
- * Never touches the full master or its download.
+ * The trial never touches the full master: only "Generate full track" does,
+ * and then its full master can be downloaded (S10).
  */
 export default function PresetPreviewPanel({
   sessionId,
@@ -74,6 +90,10 @@ export default function PresetPreviewPanel({
   originalLufs,
   presetParamsFor,
   studio,
+  onUseForFullTrack,
+  fullTrackPresetId = null,
+  fullTrackBusy = false,
+  canDownload = false,
 }: PresetPreviewPanelProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -83,6 +103,8 @@ export default function PresetPreviewPanel({
     [presetParamsFor],
   );
   const readSession = useCallback(() => studio.read(), [studio]);
+  const downloadBlob = useCallback((presetId: string) => studio.download("wav", presetId), [studio]);
+  const delivery = useFullTrackDownload({ sessionId, downloadBlob });
   const preview = usePresetPreview({
     sessionId,
     enabled: true,
@@ -358,6 +380,19 @@ export default function PresetPreviewPanel({
           {t("preview.restorePrevious")}
         </button>
       </div>
+
+      {/* Full track (S10): the validated preset on the whole song, then its download. */}
+      {onUseForFullTrack && (
+        <FullTrackActions
+          presetId={activeReady ? activeId : null}
+          presetName={activeReady ? activeName : null}
+          appliedId={fullTrackPresetId}
+          busy={fullTrackBusy}
+          canDownload={canDownload}
+          onUse={(presetId) => void onUseForFullTrack?.(presetId)}
+          delivery={delivery}
+        />
+      )}
 
       {/* A failure says what happened and what to do; no button stays stuck (S8). */}
       <AnimatePresence>

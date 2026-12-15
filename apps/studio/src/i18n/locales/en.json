@@ -1511,7 +1511,7 @@
   },
   "preview": {
     "title": "Quick preset trial",
-    "subtitle": "You're hearing a 30 s section of your song. The full master and the download don't change.",
+    "subtitle": "You're hearing a 30 s section of your song. The full master only changes when you choose \"Generate full track\".",
     "badge": "30 s trial · {range}",
     "window": "Section: {range}",
     "windowLabel": "Start of the 30 s section",
@@ -1557,6 +1557,22 @@
       "analyzing": "Your song is still being analyzed. We'll try again in a few seconds.",
       "sessionLost": "This session is no longer available. Upload your song again to keep trying presets.",
       "generic": "Something went wrong. Please try again."
+    },
+    "full": {
+      "title": "Full track",
+      "badge": "Full master · whole song",
+      "pickPreset": "Pick a ready preset to generate the full track.",
+      "hint": "Applies {name} to the whole song: the same master you heard in the trial.",
+      "generate": "Generate full track",
+      "rendering": "Preparing the full track…",
+      "ready": "Full master ready with {name}.",
+      "download": "Download full master (WAV)",
+      "downloadAdminOnly": "Downloading the full master is available to administrators only.",
+      "errorTitle": "Couldn't download the full master.",
+      "stage": {
+        "preparing": "Preparing download…",
+        "started": "Download started. Check your browser's downloads."
+      }
     }
   }
 }
