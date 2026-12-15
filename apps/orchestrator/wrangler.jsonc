@@ -76,7 +76,7 @@
         // until R1.22b separates cache eviction from persistent deletion.
         "AUDIOMIND_SESSION_TTL_MINUTES": "0",
         "AUDIOMIND_DEBUG": "false",
-        "AUDIOMIND_PREVIEW_30S": "false",
+        "AUDIOMIND_PREVIEW_30S": "true",
         "AUDIOMIND_SESSION_STORE_BACKEND": "supabase",
         "AUDIOMIND_R2_BUCKET": "brikmaster-develop",
         "AUDIOMIND_ENVIRONMENT": "develop",
