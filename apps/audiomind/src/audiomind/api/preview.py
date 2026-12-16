@@ -104,8 +104,31 @@ async def get_preview(
     ``X-Preview-Duration`` headers state the window actually served, so the
     studio can label it exactly.
     """
+    return await serve_preview(
+        session, audio_type, preset_id, start, duration, file_prefix=session_id
+    )
+
+
+async def serve_preview(
+    session: SessionData,
+    audio_type: str,
+    preset_id: str | None,
+    start: float,
+    duration: float,
+    *,
+    file_prefix: str,
+) -> Response:
+    """The body of every preview slice route (session or project).
+
+    ``file_prefix`` names the inline file: the session id on the session
+    route, the project id on the project route (which never shows a session
+    id to the client).
+    """
     with stage_metrics.stage(
-        "preview.slice", session_id=session_id, preset_id=preset_id, audio_type=audio_type
+        "preview.slice",
+        session_id=session.session_id,
+        preset_id=preset_id,
+        audio_type=audio_type,
     ) as timed:
         if audio_type == "original":
             if not session.original_path or not Path(session.original_path).exists():
@@ -129,7 +152,7 @@ async def get_preview(
         headers={
             "X-Preview-Start": f"{real_start:.3f}",
             "X-Preview-Duration": f"{real_duration:.3f}",
-            "Content-Disposition": f'inline; filename="{session_id}_{label}_preview.wav"',
+            "Content-Disposition": f'inline; filename="{file_prefix}_{label}_preview.wav"',
         },
     )
 
@@ -201,6 +224,17 @@ async def warm_previews(
     over-long demo track a 422. A track still being analyzed is a 409 (retry
     later). Duplicates keep their first position.
     """
+    return await queue_warm(session, session_id, body, background)
+
+
+async def queue_warm(
+    session: SessionData,
+    session_id: str,
+    body: WarmRequest,
+    background: BackgroundTasks,
+) -> WarmResponse:
+    """The body of every warm route (session or project): same refusals,
+    same entry-only fence, same queue."""
     unknown = [item.preset_id for item in body.items if item.preset_id not in PRESET_CHAINS]
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown presets: {', '.join(unknown)}")

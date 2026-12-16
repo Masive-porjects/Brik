@@ -62,6 +62,7 @@ _JOBS = "tests/test_job_ownership.py"
 _PROJECTS = "tests/test_projects_api.py"
 _PROJECT_DSP = "tests/test_project_dsp.py"
 _PROJECT_JOBS = "tests/test_project_jobs_api.py"
+_PROJECT_PREVIEW = "tests/test_project_preview.py"
 
 #: The dependency that reaches the caller's session of ``{project_id}``.
 OWNED_PROJECT_SESSION = "owned_project_session"
@@ -74,6 +75,9 @@ _PROJECT_SESSION_ROUTES = {
     "POST /api/projects/{project_id}/dsp/reference/{preset_id}",
     "POST /api/projects/{project_id}/dsp/reference-file",
     "GET /api/projects/{project_id}/dsp/download/{fmt}",
+    "GET /api/projects/{project_id}/preview/{audio_type}",
+    "POST /api/projects/{project_id}/preview/warm",
+    "GET /api/projects/{project_id}/download-url/wav",
     "PUT /api/projects/{project_id}/genre",
     "POST /api/projects/{project_id}/jobs/session-mix",
     "POST /api/projects/{project_id}/jobs/agent",
@@ -138,6 +142,9 @@ OWNED: dict[str, str] = {
     "POST /api/projects/{project_id}/dsp/reference/{preset_id}": _PROJECT_DSP,
     "POST /api/projects/{project_id}/dsp/reference-file": _PROJECT_DSP,
     "GET /api/projects/{project_id}/dsp/download/{fmt}": _PROJECT_DSP,
+    "GET /api/projects/{project_id}/preview/{audio_type}": _PROJECT_PREVIEW,
+    "POST /api/projects/{project_id}/preview/warm": _PROJECT_PREVIEW,
+    "GET /api/projects/{project_id}/download-url/wav": _PROJECT_PREVIEW,
     "POST /api/projects/{project_id}/separate": _PROJECTS,
     "GET /api/projects/{project_id}/state": _PROJECTS,
     "PATCH /api/projects/{project_id}/state": _PROJECTS,

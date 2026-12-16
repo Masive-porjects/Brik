@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { safeCloseAudioContext } from "@/lib/audioContext";
-import { fetchPreview, PREVIEW_SECONDS } from "./previewApi";
+import { fetchPreview, PREVIEW_SECONDS, previewTargetKey, type PreviewTarget } from "./previewApi";
 import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 import { ORIGINAL_KEY } from "./previewGains";
 
@@ -12,8 +12,8 @@ const FADE_SECONDS = 0.02;
 const TICK_MS = 250;
 
 export interface PreviewPlayerOptions {
-  /** Session the slices belong to; null loads nothing. */
-  sessionId: string | null;
+  /** Demo session or project the slices belong to; null loads nothing. */
+  target: PreviewTarget | null;
   /** Start of the 30 s window, in seconds. */
   windowStart: number;
   /** Sources to keep decoded: `ORIGINAL_KEY` and preset ids. */
@@ -44,14 +44,14 @@ function browserContext(): AudioContext {
  * crossfades the gains with `setTargetAtTime`, so the position is kept.
  */
 export function usePreviewPlayer({
-  sessionId,
+  target,
   windowStart,
   keys,
   audible,
   gains,
   createContext = browserContext,
 }: PreviewPlayerOptions) {
-  const windowId = `${sessionId ?? ""}@${windowStart}`;
+  const windowId = `${previewTargetKey(target)}@${windowStart}`;
   const keysId = keys.join("|");
   const keyList = useMemo(() => (keysId ? keysId.split("|") : []), [keysId]);
   const gainsId = JSON.stringify(gains);
@@ -78,7 +78,7 @@ export function usePreviewPlayer({
   const servedStart = served?.windowId === windowId ? served.start : windowStart;
   const position = tick.windowId === windowId ? tick.position : 0;
   const loading =
-    Boolean(sessionId) &&
+    Boolean(target) &&
     !error &&
     keyList.some((key) => loaded.windowId !== windowId || !loaded.keys.includes(key));
 
@@ -135,7 +135,7 @@ export function usePreviewPlayer({
 
   // Load (fetch + decode) every source of the window; a new window starts over.
   useEffect(() => {
-    if (!sessionId) return;
+    if (!target) return;
     if (bufferWindow.current !== windowId) {
       for (const controller of inflight.current.values()) controller.abort();
       inflight.current.clear();
@@ -158,7 +158,7 @@ export function usePreviewPlayer({
       const controller = new AbortController();
       inflight.current.set(key, controller);
       const isOriginal = key === ORIGINAL_KEY;
-      fetchPreview(sessionId, isOriginal ? "original" : "mastered", isOriginal ? null : key, windowStart, controller.signal)
+      fetchPreview(target, isOriginal ? "original" : "mastered", isOriginal ? null : key, windowStart, controller.signal)
         .then(async (slice) => {
           const buffer = await ctx.decodeAudioData(slice.audio);
           if (controller.signal.aborted) return;
@@ -182,7 +182,7 @@ export function usePreviewPlayer({
           });
         });
     }
-  }, [sessionId, windowStart, windowId, keyList, attempt, createContext, startVoice, stopVoice, stopAll, currentPosition]);
+  }, [target, windowStart, windowId, keyList, attempt, createContext, startVoice, stopVoice, stopAll, currentPosition]);
 
   // Crossfade: only the gains move, every voice keeps its position.
   useEffect(() => {

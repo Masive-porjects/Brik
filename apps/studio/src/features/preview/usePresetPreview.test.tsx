@@ -9,6 +9,7 @@ import { DEFAULT_PARAMS, type SessionData } from "@/lib/api";
 import { FAVORITES_KEY, usePresetPreview } from "./usePresetPreview";
 
 const IDS = ["universal", "fuego", "cinta"];
+const DEMO = { mode: "demo", sessionId: "sid" } as const;
 
 function session(masters: SessionData["preset_masters"]): SessionData {
   return { session_id: "sid", preset_masters: masters } as SessionData;
@@ -18,7 +19,7 @@ function setup(readSession: () => Promise<SessionData>, enabled = true) {
   const buildParams = vi.fn((id: string) => ({ ...DEFAULT_PARAMS, compression_ratio: id.length }));
   const hook = renderHook(() =>
     usePresetPreview({
-      sessionId: "sid",
+      target: DEMO,
       enabled,
       presetIds: IDS,
       buildParams,
@@ -45,8 +46,8 @@ describe("usePresetPreview", () => {
 
     await act(() => result.current.warm());
 
-    const [sid, items] = warmPreviews.mock.calls[0];
-    expect(sid).toBe("sid");
+    const [target, items] = warmPreviews.mock.calls[0];
+    expect(target).toEqual(DEMO);
     expect(items.map((i: { preset_id: string }) => i.preset_id)).toEqual([
       "cinta",
       "universal",

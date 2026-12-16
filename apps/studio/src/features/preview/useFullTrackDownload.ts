@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fetchDownloadUrl, startBrowserDownload } from "./deliveryApi";
+import type { PreviewTarget } from "./previewApi";
 import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 
 /** Where the full-master download is (preview-30s S8): asking for the file,
@@ -10,7 +11,8 @@ import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 export type DeliveryStage = "idle" | "preparing" | "started" | "error";
 
 export interface UseFullTrackDownloadOptions {
-  sessionId: string;
+  /** Demo session or project whose full master is downloaded. */
+  target: PreviewTarget;
   /** The streamed download (`GET /download/wav`), used when the signed URL
    *  is not available (503, 404, timeout). */
   downloadBlob: (presetId: string) => Promise<Blob>;
@@ -32,7 +34,7 @@ export interface FullTrackDownload {
  * never in a stuck button.
  */
 export function useFullTrackDownload({
-  sessionId,
+  target,
   downloadBlob,
 }: UseFullTrackDownloadOptions): FullTrackDownload {
   const [stage, setStage] = useState<DeliveryStage>("idle");
@@ -51,7 +53,7 @@ export function useFullTrackDownload({
       setErrorKind(null);
       setStage("preparing");
       try {
-        const signed = await fetchDownloadUrl(sessionId, id, controller.signal);
+        const signed = await fetchDownloadUrl(target, id, controller.signal);
         if (controller.signal.aborted) return;
         startBrowserDownload(signed.url, signed.filename);
       } catch {
@@ -72,7 +74,7 @@ export function useFullTrackDownload({
       }
       setStage("started");
     },
-    [sessionId, downloadBlob],
+    [target, downloadBlob],
   );
 
   return { stage, presetId, errorKind, download };

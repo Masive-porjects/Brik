@@ -9,7 +9,7 @@ import {
   type PresetMasters,
   type PreviewStatus,
 } from "./presetPreview";
-import { warmPreviews } from "./previewApi";
+import { warmPreviews, type PreviewTarget } from "./previewApi";
 import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 
 /** Where the favorite presets are kept between visits. */
@@ -20,8 +20,8 @@ export const FAVORITES_KEY = "brik.preview.favorites";
 const MAX_FOLLOW_MS = 20 * 60_000;
 
 export interface UsePresetPreviewOptions {
-  /** Session the previews belong to; null disables the hook. */
-  sessionId: string | null;
+  /** Demo session or project the previews belong to; null disables the hook. */
+  target: PreviewTarget | null;
   /** The `preview_30s` flag (and any other reason to hide the preview). */
   enabled: boolean;
   /** Every preset of the grid, in display order. */
@@ -50,7 +50,7 @@ function loadFavorites(): string[] {
  * status, the 30 s window, and the active and previous trial.
  */
 export function usePresetPreview({
-  sessionId,
+  target,
   enabled,
   presetIds,
   buildParams,
@@ -126,14 +126,14 @@ export function usePresetPreview({
    */
   const warm = useCallback(
     async (onlyIds?: readonly string[]) => {
-      if (!enabled || !sessionId) return;
+      if (!enabled || !target) return;
       setError(null);
       setErrorKind(null);
       setWarming(true);
       const ids = onlyIds ? presetIds.filter((id) => onlyIds.includes(id)) : orderByFavorites(presetIds, favorites);
       const items = ids.map((id) => ({ preset_id: id, params: buildParams(id) }));
       try {
-        const answer = await warmPreviews(sessionId, items);
+        const answer = await warmPreviews(target, items);
         const keep = <T,>(current: ReadonlySet<T>) => (onlyIds ? [...current] : []);
         setRequested((current) => new Set([...keep(current), ...answer.queued]));
         setReadyIds((current) => new Set([...keep(current), ...answer.ready]));
@@ -153,7 +153,7 @@ export function usePresetPreview({
         setWarming(false);
       }
     },
-    [enabled, sessionId, presetIds, favorites, buildParams],
+    [enabled, target, presetIds, favorites, buildParams],
   );
 
   const toggleFavorite = useCallback((presetId: string) => {

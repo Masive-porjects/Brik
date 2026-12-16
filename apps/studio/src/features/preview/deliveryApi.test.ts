@@ -8,7 +8,9 @@ vi.mock("@/adapters/api/client", () => ({ apiRequest: (...a: unknown[]) => apiRe
 vi.mock("@/adapters/api/config", () => ({ API_BASE: "https://api.test/api" }));
 
 import { DELIVERY_TIMEOUT_MS, fetchDownloadUrl, startBrowserDownload } from "./deliveryApi";
-import { PreviewTimeoutError } from "./previewApi";
+import { PreviewTimeoutError, type PreviewTarget } from "./previewApi";
+
+const DEMO: PreviewTarget = { mode: "demo", sessionId: "sid" };
 
 beforeEach(() => apiRequest.mockReset());
 afterEach(() => {
@@ -36,7 +38,7 @@ describe("fetchDownloadUrl", () => {
   it("asks for the signed URL of the preset's full WAV master", async () => {
     apiRequest.mockResolvedValue(new Response(JSON.stringify(SIGNED)));
 
-    const signed = await fetchDownloadUrl("s id", "fuego");
+    const signed = await fetchDownloadUrl({ mode: "demo", sessionId: "s id" }, "fuego");
 
     expect(apiRequest).toHaveBeenCalledWith(
       "https://api.test/api/session/s%20id/download-url/wav?preset_id=fuego",
@@ -45,18 +47,28 @@ describe("fetchDownloadUrl", () => {
     expect(signed).toEqual(SIGNED);
   });
 
+  it("asks a project's signed URL by project (S14)", async () => {
+    apiRequest.mockResolvedValue(new Response(JSON.stringify(SIGNED)));
+
+    await fetchDownloadUrl({ mode: "project", projectId: "p-1" }, "fuego");
+
+    expect(apiRequest.mock.calls[0][0]).toBe(
+      "https://api.test/api/projects/p-1/download-url/wav?preset_id=fuego",
+    );
+  });
+
   it("passes the API error through, so the caller can fall back (503)", async () => {
     const unavailable = Object.assign(new Error("unavailable"), { status: 503 });
     apiRequest.mockRejectedValue(unavailable);
 
-    await expect(fetchDownloadUrl("sid", "fuego")).rejects.toBe(unavailable);
+    await expect(fetchDownloadUrl(DEMO, "fuego")).rejects.toBe(unavailable);
   });
 
   it("gives up after the delivery timeout with a timeout error (S8)", async () => {
     vi.useFakeTimers();
     apiRequest.mockImplementation(hangUntilAborted);
 
-    const pending = fetchDownloadUrl("sid", "fuego");
+    const pending = fetchDownloadUrl(DEMO, "fuego");
     const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
     await vi.advanceTimersByTimeAsync(DELIVERY_TIMEOUT_MS);
     await outcome;
@@ -66,7 +78,7 @@ describe("fetchDownloadUrl", () => {
     apiRequest.mockImplementation(hangUntilAborted);
     const controller = new AbortController();
 
-    const pending = fetchDownloadUrl("sid", "fuego", controller.signal);
+    const pending = fetchDownloadUrl(DEMO, "fuego", controller.signal);
     controller.abort();
 
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });

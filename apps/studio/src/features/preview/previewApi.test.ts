@@ -5,7 +5,18 @@ vi.mock("@/adapters/api/client", () => ({ apiRequest: (...a: unknown[]) => apiRe
 vi.mock("@/adapters/api/config", () => ({ API_BASE: "https://api.test/api" }));
 
 import { DEFAULT_PARAMS } from "@/lib/api";
-import { fetchPreview, PREVIEW_TIMEOUT_MS, PreviewTimeoutError, warmPreviews } from "./previewApi";
+import {
+  fetchPreview,
+  previewBase,
+  previewTargetKey,
+  PREVIEW_TIMEOUT_MS,
+  PreviewTimeoutError,
+  warmPreviews,
+  type PreviewTarget,
+} from "./previewApi";
+
+const DEMO: PreviewTarget = { mode: "demo", sessionId: "sid" };
+const PROJECT: PreviewTarget = { mode: "project", projectId: "p 1" };
 
 beforeEach(() => {
   apiRequest.mockReset();
@@ -21,6 +32,35 @@ function hangUntilAborted(_url: string, init: RequestInit): Promise<Response> {
   });
 }
 
+describe("preview targets (S14)", () => {
+  it("builds the session base for a demo and the project base for a project", () => {
+    expect(previewBase(DEMO)).toBe("https://api.test/api/session/sid");
+    expect(previewBase(PROJECT)).toBe("https://api.test/api/projects/p%201");
+  });
+
+  it("keys each target apart, and none as empty", () => {
+    expect(previewTargetKey(DEMO)).toBe("session:sid");
+    expect(previewTargetKey(PROJECT)).toBe("project:p 1");
+    expect(previewTargetKey({ mode: "project", projectId: "sid" })).not.toBe(previewTargetKey(DEMO));
+    expect(previewTargetKey(null)).toBe("");
+  });
+
+  it("asks a project's slice and warm-up by project, never by session", async () => {
+    apiRequest.mockResolvedValueOnce(new Response(new ArrayBuffer(0)));
+    apiRequest.mockResolvedValueOnce(
+      new Response(JSON.stringify({ queued: ["fuego"], ready: [] }), { status: 202 }),
+    );
+
+    await fetchPreview(PROJECT, "mastered", "fuego", 0);
+    await warmPreviews(PROJECT, [{ preset_id: "fuego", params: DEFAULT_PARAMS }]);
+
+    expect(apiRequest.mock.calls[0][0]).toBe(
+      "https://api.test/api/projects/p%201/preview/mastered?start=0&duration=30&preset_id=fuego",
+    );
+    expect(apiRequest.mock.calls[1][0]).toBe("https://api.test/api/projects/p%201/preview/warm");
+  });
+});
+
 describe("fetchPreview", () => {
   it("asks for the window of a preset master and reports the window served", async () => {
     const bytes = new Uint8Array([1, 2, 3]).buffer;
@@ -30,7 +70,7 @@ describe("fetchPreview", () => {
       }),
     );
 
-    const preview = await fetchPreview("sid", "mastered", "fuego", 42.5);
+    const preview = await fetchPreview(DEMO, "mastered", "fuego", 42.5);
 
     expect(apiRequest).toHaveBeenCalledWith(
       "https://api.test/api/session/sid/preview/mastered?start=42.5&duration=30&preset_id=fuego",
@@ -44,7 +84,7 @@ describe("fetchPreview", () => {
   it("asks for the original without a preset", async () => {
     apiRequest.mockResolvedValue(new Response(new ArrayBuffer(0)));
 
-    const preview = await fetchPreview("sid", "original", null, 0);
+    const preview = await fetchPreview(DEMO, "original", null, 0);
 
     expect(apiRequest.mock.calls[0][0]).toBe(
       "https://api.test/api/session/sid/preview/original?start=0&duration=30",
@@ -56,7 +96,7 @@ describe("fetchPreview", () => {
     vi.useFakeTimers();
     apiRequest.mockImplementation(hangUntilAborted);
 
-    const pending = fetchPreview("sid", "original", null, 0);
+    const pending = fetchPreview(DEMO, "original", null, 0);
     const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
     await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
     await outcome;
@@ -69,7 +109,7 @@ describe("fetchPreview", () => {
     apiRequest.mockImplementation(hangUntilAborted);
     const controller = new AbortController();
 
-    const pending = fetchPreview("sid", "original", null, 0, controller.signal);
+    const pending = fetchPreview(DEMO, "original", null, 0, controller.signal);
     controller.abort();
 
     await expect(pending).rejects.toHaveProperty("name", "AbortError");
@@ -86,7 +126,7 @@ describe("warmPreviews", () => {
       { preset_id: "cinta", params: DEFAULT_PARAMS },
     ];
 
-    const answer = await warmPreviews("sid", items);
+    const answer = await warmPreviews(DEMO, items);
 
     expect(apiRequest).toHaveBeenCalledWith("https://api.test/api/session/sid/preview/warm", {
       method: "POST",
@@ -101,7 +141,7 @@ describe("warmPreviews", () => {
     vi.useFakeTimers();
     apiRequest.mockImplementation(hangUntilAborted);
 
-    const pending = warmPreviews("sid", [{ preset_id: "fuego", params: DEFAULT_PARAMS }]);
+    const pending = warmPreviews(DEMO, [{ preset_id: "fuego", params: DEFAULT_PARAMS }]);
     const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
     await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
     await outcome;

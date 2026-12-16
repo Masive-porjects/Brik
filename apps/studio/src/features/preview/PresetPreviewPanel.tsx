@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, Check, FlaskConical, Loader2, Pause, Play, RotateCcw, Shuffle } from "lucide-react";
 
@@ -9,7 +9,7 @@ import { DEFAULT_PARAMS, type MasteringParameters, type SessionData } from "@/li
 import { PRESETS } from "@/presentation/components/ModulePanel";
 import FullTrackActions from "./FullTrackActions";
 import PreviewPresetCard from "./PreviewPresetCard";
-import { PREVIEW_SECONDS } from "./previewApi";
+import { PREVIEW_SECONDS, type PreviewTarget } from "./previewApi";
 import {
   ANALYZING_RETRY_MS,
   nextWindowStart,
@@ -24,7 +24,8 @@ import { usePresetPreview } from "./usePresetPreview";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
 export interface PresetPreviewPanelProps {
-  sessionId: string;
+  /** A guest's demo session or a signed-in user's project (S14). */
+  target: PreviewTarget;
   /** Length of the whole track, in seconds. */
   durationSeconds: number;
   /** Integrated LUFS of the original, for the loudness match. */
@@ -85,7 +86,7 @@ function chipStyle(on: boolean) {
  * and then its full master can be downloaded (S10).
  */
 export default function PresetPreviewPanel({
-  sessionId,
+  target: givenTarget,
   durationSeconds,
   originalLufs,
   presetParamsFor,
@@ -102,11 +103,22 @@ export default function PresetPreviewPanel({
       presetParamsFor(PRESETS.find((preset) => preset.id === presetId)?.params ?? DEFAULT_PARAMS),
     [presetParamsFor],
   );
+  // One object per demo session or project, whatever the caller rebuilds:
+  // the hooks below key their requests and their slices on it.
+  const targetMode = givenTarget.mode;
+  const targetId = givenTarget.mode === "project" ? givenTarget.projectId : givenTarget.sessionId;
+  const target = useMemo<PreviewTarget>(
+    () =>
+      targetMode === "project"
+        ? { mode: "project", projectId: targetId }
+        : { mode: "demo", sessionId: targetId },
+    [targetMode, targetId],
+  );
   const readSession = useCallback(() => studio.read(), [studio]);
   const downloadBlob = useCallback((presetId: string) => studio.download("wav", presetId), [studio]);
-  const delivery = useFullTrackDownload({ sessionId, downloadBlob });
+  const delivery = useFullTrackDownload({ target, downloadBlob });
   const preview = usePresetPreview({
-    sessionId,
+    target,
     enabled: true,
     presetIds: PRESET_IDS,
     buildParams,
@@ -136,7 +148,7 @@ export default function PresetPreviewPanel({
   const gains = previewGains({ matching, keys, originalLufs, presetLufs });
   const audible = hearOriginal || !activeReady ? ORIGINAL_KEY : activeId;
   const player = usePreviewPlayer({
-    sessionId,
+    target,
     windowStart: preview.windowStart,
     keys,
     audible,

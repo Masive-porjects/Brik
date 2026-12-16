@@ -1,6 +1,27 @@
 import { apiRequest } from "@/adapters/api/client";
 import { API_BASE } from "@/adapters/api/config";
+import type { StudioTarget } from "@/features/mastering/studioBackend";
 import type { MasteringParameters, MasterSource } from "@/lib/api";
+
+/**
+ * Who the previews belong to (preview-30s S14): a guest's demo session, by
+ * its id, or a signed-in user's project, by its id (the backend resolves the
+ * project's session from the bearer; the client never learns its id).
+ */
+export type PreviewTarget = StudioTarget;
+
+/** Base URL of the preview routes of `target`: `/session/{id}` or `/projects/{id}`. */
+export function previewBase(target: PreviewTarget): string {
+  return target.mode === "project"
+    ? `${API_BASE}/projects/${encodeURIComponent(target.projectId)}`
+    : `${API_BASE}/session/${encodeURIComponent(target.sessionId)}`;
+}
+
+/** A stable string for `target` (hook dependencies and cache keys); "" for none. */
+export function previewTargetKey(target: PreviewTarget | null): string {
+  if (!target) return "";
+  return target.mode === "project" ? `project:${target.projectId}` : `session:${target.sessionId}`;
+}
 
 /** Longest window the backend serves, in seconds. */
 export const PREVIEW_SECONDS = 30;
@@ -58,10 +79,11 @@ export interface PreviewAudio {
 
 /**
  * Exact slice of the original or of a preset's full-track master
- * (`GET /session/{id}/preview/{kind}`). Gives up after `PREVIEW_TIMEOUT_MS`.
+ * (`GET /session/{id}/preview/{kind}` or `GET /projects/{id}/preview/{kind}`).
+ * Gives up after `PREVIEW_TIMEOUT_MS`.
  */
 export async function fetchPreview(
-  sessionId: string,
+  target: PreviewTarget,
   kind: "original" | "mastered",
   presetId: string | null,
   start: number,
@@ -72,7 +94,7 @@ export async function fetchPreview(
   // The timeout covers the body too: a stalled download is as stuck as a stalled answer.
   return withTimeout(PREVIEW_TIMEOUT_MS, signal, async (timed) => {
     const res = await apiRequest(
-      `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/${kind}?${query.toString()}`,
+      `${previewBase(target)}/preview/${kind}?${query.toString()}`,
       { signal: timed },
     );
     return {
@@ -98,21 +120,18 @@ export interface WarmAnswer {
 /** Render the full-track masters behind the previews, in this order.
  *  Gives up after `PREVIEW_TIMEOUT_MS`. */
 export async function warmPreviews(
-  sessionId: string,
+  target: PreviewTarget,
   items: WarmItem[],
   source?: MasterSource,
   signal?: AbortSignal,
 ): Promise<WarmAnswer> {
   return withTimeout(PREVIEW_TIMEOUT_MS, signal, async (timed) => {
-    const res = await apiRequest(
-      `${API_BASE}/session/${encodeURIComponent(sessionId)}/preview/warm`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(source ? { items, source } : { items }),
-        signal: timed,
-      },
-    );
+    const res = await apiRequest(`${previewBase(target)}/preview/warm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(source ? { items, source } : { items }),
+      signal: timed,
+    });
     return (await res.json()) as WarmAnswer;
   });
 }

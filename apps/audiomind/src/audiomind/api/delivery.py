@@ -132,10 +132,18 @@ async def download_url(
     ``GET /session/{id}/download/wav``; the file is the same one too, so the
     30 s preview, ``/download`` and this URL deliver identical bytes.
     """
+    return await deliver_url(session, preset_id)
+
+
+async def deliver_url(session: SessionData, preset_id: str | None) -> DeliveryUrlOut:
+    """The body of every signed-URL route (session or project), timed (S13).
+
+    The route itself carries the guards; this only resolves, persists and signs.
+    """
     # S13: timed until the URL is signed (re-hydration and R2 upload
     # included); the browser's download from R2 happens after.
     with stage_metrics.stage(
-        "download.url", session_id=session_id, preset_id=preset_id
+        "download.url", session_id=session.session_id, preset_id=preset_id
     ) as timed:
         delivery = await _sign_delivery(session, preset_id)
         timed.label(size_bytes=delivery.size_bytes)

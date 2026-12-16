@@ -16,7 +16,13 @@ vi.mock("@/i18n", () => ({
 
 type PreviewState = Record<string, unknown>;
 let preview: PreviewState;
-vi.mock("./usePresetPreview", () => ({ usePresetPreview: () => preview }));
+const previewCalls: Array<Record<string, unknown>> = [];
+vi.mock("./usePresetPreview", () => ({
+  usePresetPreview: (options: Record<string, unknown>) => {
+    previewCalls.push(options);
+    return preview;
+  },
+}));
 
 const playerCalls: Array<Record<string, unknown>> = [];
 const idlePlayer = () => ({
@@ -86,12 +92,15 @@ function basePreview(): PreviewState {
   };
 }
 
+const DEMO = { mode: "demo", sessionId: "sid" } as const;
+const PROJECT = { mode: "project", projectId: "proj-1" } as const;
+
 const studioDownload = vi.fn<(format: "wav" | "mp3", presetId?: string) => Promise<Blob>>();
 
 function renderPanel(fullTrack: Partial<ComponentProps<typeof PresetPreviewPanel>> = {}) {
   return render(
     <PresetPreviewPanel
-      sessionId="sid"
+      target={DEMO}
       durationSeconds={200}
       originalLufs={-18}
       presetParamsFor={(params) => ({ ...DEFAULT_PARAMS, ...params })}
@@ -108,6 +117,7 @@ beforeEach(() => {
   preview = basePreview();
   player = idlePlayer();
   playerCalls.length = 0;
+  previewCalls.length = 0;
   studioDownload.mockReset();
   fetchDownloadUrl.mockReset();
 });
@@ -378,7 +388,7 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
 
     fireEvent.click(within(region()).getByRole("button", { name: "preview.full.download" }));
     expect(within(region()).getByText("preview.full.stage.preparing")).toBeTruthy();
-    expect(fetchDownloadUrl).toHaveBeenCalledWith("sid", "empuje", expect.any(AbortSignal));
+    expect(fetchDownloadUrl).toHaveBeenCalledWith(DEMO, "empuje", expect.any(AbortSignal));
 
     await act(async () => answer(SIGNED));
     expect(await within(region()).findByText("preview.full.stage.started")).toBeTruthy();
@@ -430,5 +440,49 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: false });
     expect(within(region()).queryByRole("button", { name: "preview.full.download" })).toBeNull();
     expect(within(region()).getByText("preview.full.downloadAdminOnly")).toBeTruthy();
+  });
+});
+
+describe("PresetPreviewPanel for a signed-in user's project (S14)", () => {
+  it("renders the grid and asks every preview and the signed URL by project", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    fetchDownloadUrl.mockResolvedValue({
+      url: "https://r2.test/masters/empuje.wav?sig=1",
+      filename: "Mi_temaMasterizado.wav",
+      expires_in: 900,
+      size_bytes: 1,
+    });
+    preview = { ...basePreview(), activeId: "empuje" };
+
+    renderPanel({
+      target: PROJECT,
+      onUseForFullTrack: vi.fn(),
+      fullTrackPresetId: "empuje",
+      canDownload: true,
+    });
+
+    expect(card("universal")).toBeTruthy();
+    expect(previewCalls.at(-1)?.target).toEqual(PROJECT);
+    expect(playerCalls.at(-1)?.target).toEqual(PROJECT);
+    const region = screen.getByRole("region", { name: "preview.full.title" });
+    fireEvent.click(within(region).getByRole("button", { name: "preview.full.download" }));
+    expect(fetchDownloadUrl).toHaveBeenCalledWith(PROJECT, "empuje", expect.any(AbortSignal));
+    expect(await within(region).findByText("preview.full.stage.started")).toBeTruthy();
+  });
+
+  it("keeps one target object across renders, so its slices are not refetched", () => {
+    const first = renderPanel({ target: { mode: "project", projectId: "proj-1" } });
+    first.rerender(
+      <PresetPreviewPanel
+        target={{ mode: "project", projectId: "proj-1" }}
+        durationSeconds={200}
+        originalLufs={-18}
+        presetParamsFor={(params) => ({ ...DEFAULT_PARAMS, ...params })}
+        studio={{ read: async () => ({}) as SessionData, download: studioDownload }}
+      />,
+    );
+
+    const targets = new Set(playerCalls.map((options) => options.target));
+    expect(targets.size).toBe(1);
   });
 });

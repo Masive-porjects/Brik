@@ -31,8 +31,20 @@ Varias de estas medidas se toman a mitad de la cadena (después de comprimir), a
 4. **La descarga entrega ese mismo archivo.** `/process` de un preset ya precalentado reutiliza la entrada (sin volver a renderizar) y `/download?preset_id=` sirve el mismo archivo.
 5. **Un solo render por preset.** El precalentamiento y `/process` comparten el mismo *flight* (`_join_preset_flight`): si el usuario elige un preset que se está precalentando, se une a ese render en lugar de iniciar otro.
 6. **El precalentamiento nunca cambia el máster activo.** Usa un token de fencing de solo entrada (`session_fencing.entry_only`): puede completar la entrada del preset y su clave en R2, pero no `mastered_path` ni `master_r2_key`. Un reset o un borrado de la sesión detiene la cola.
-7. **«Generar track completo» aplica ese mismo máster (Fase 2, S10).** En el panel de prueba, la acción llama a `POST /session/{id}/process?preset_id=` con los parámetros del preset (`handlePresetSelect`). Como el preset ya está precalentado, `/process` reutiliza su entrada (CASE 2) sin volver a renderizar.
-8. **La descarga del máster completo usa una URL firmada.** `GET /session/{id}/download-url/wav?preset_id=` tiene los mismos guardas que `/download` (sesión propia, solo administradores y licencia) y resuelve el archivo con `_resolve_master_file`. Si la entrada aún no tiene clave en R2, primero la sube con `_persist_master_to_r2` bajo un fence de solo entrada. Después responde `{url, filename, expires_in, size_bytes}`: el navegador descarga directo desde R2 y muestra su propio progreso. Sin R2, o si falla la subida o la firma, responde 503 y el studio usa la descarga de siempre (`/download/wav`), que no cambia. La ruta responde 404 mientras el flag está apagado.
+7. **«Generar track completo» aplica ese mismo máster (Fase 2, S10).** En el panel de prueba, la acción llama a `POST /session/{id}/process?preset_id=` (en un proyecto, `POST /projects/{id}/dsp/process?preset_id=`) con los parámetros del preset (`handlePresetSelect`). Como el preset ya está precalentado, `/process` reutiliza su entrada (CASE 2) sin volver a renderizar.
+8. **La descarga del máster completo usa una URL firmada.** `GET /session/{id}/download-url/wav?preset_id=` tiene los mismos guardas que `/download` (sesión propia, solo administradores y licencia) y resuelve el archivo con `_resolve_master_file`. Si la entrada aún no tiene clave en R2, primero la sube con `_persist_master_to_r2` bajo un fence de solo entrada. Después responde `{url, filename, expires_in, size_bytes}`: el navegador descarga directo desde R2 y muestra su propio progreso. Sin R2, o si falla la subida o la firma, responde 503 y el studio usa la descarga de siempre (`/download/wav`, o `/projects/{id}/dsp/download/wav` en un proyecto), que no cambia. La ruta responde 404 mientras el flag está apagado.
+
+## Sesión de invitado y proyectos
+
+El panel de prueba funciona igual para un invitado (sesión demo) y para un usuario con sesión iniciada, cuya subida es un **proyecto** (S14). En producción `/mezclas` exige iniciar sesión, así que el caso normal es el proyecto. El studio arma la URL según el destino (`previewBase` en `features/preview/previewApi.ts`) y lee el estado por preset (`preset_masters`) con `studio.read()`, que en un proyecto es `GET /projects/{id}/dsp`.
+
+| Sesión de invitado | Proyecto (sesión iniciada) |
+|---|---|
+| `GET /session/{id}/preview/{original\|mastered}` | `GET /projects/{id}/preview/{original\|mastered}` |
+| `POST /session/{id}/preview/warm` | `POST /projects/{id}/preview/warm` |
+| `GET /session/{id}/download-url/wav` | `GET /projects/{id}/download-url/wav` |
+
+Las rutas de proyecto (`api/project_preview.py`) resuelven la sesión del proyecto con la misma dependencia que las demás rutas DSP del proyecto (`owned_project_session`: un proyecto ajeno o inexistente responde 404) y ejecutan el mismo código que su par de sesión (`serve_preview`, `queue_warm`, `deliver_url`). Los guardas son los del proyecto: el precalentamiento pide licencia, como `/dsp/process`; la URL firmada pide administrador y licencia, como `/dsp/download/{fmt}`. El flag se evalúa después de la propiedad. El cliente nunca recibe el id de la sesión: el archivo de la prueba se nombra con el id del proyecto. Las rutas de sesión no cambian (S9).
 
 ## Operación e incidentes
 

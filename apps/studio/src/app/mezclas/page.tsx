@@ -114,22 +114,20 @@ function MezclasContent() {
      studio opens in its normal (manual) layout with the proposal card open.
      A saved proposal reopens with the project unless it was discarded. */
   const brikFeatures = gateBrikFeatures(useBrikFeatures(), hasFullAccess, authLoading);
-  // 30 s preset trial: demo sessions with an analysis, never while a
-  // reference match drives the master (its previews would not match).
+  // 30 s preset trial: a guest's demo session or a signed-in user's project
+  // (S14), with an analysis, never while a reference match drives the master
+  // (its previews would not match).
   const previewAnalysis = workflow.session?.analysis ?? null;
-  const previewSessionId =
-    brikFeatures.preview_30s === true &&
-    workflow.studio?.target.mode === "demo" &&
-    previewAnalysis &&
-    !workflow.referenceMatchActive
-      ? workflow.studio.target.sessionId
+  const previewTarget =
+    brikFeatures.preview_30s === true && previewAnalysis && !workflow.referenceMatchActive
+      ? (workflow.studio?.target ?? null)
       : null;
   // The same panel under the same condition on desktop and mobile.
   const previewPanel =
-    previewSessionId && previewAnalysis && workflow.studio ? (
+    previewTarget && previewAnalysis && workflow.studio ? (
       <PanelErrorBoundary panel="preview">
         <PresetPreviewPanel
-          sessionId={previewSessionId}
+          target={previewTarget}
           durationSeconds={previewAnalysis.duration_seconds}
           originalLufs={previewAnalysis.integrated_lufs ?? null}
           presetParamsFor={workflow.presetParamsFor}

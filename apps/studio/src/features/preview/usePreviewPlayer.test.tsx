@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const fetchPreview = vi.fn();
 vi.mock("./previewApi", () => ({
   PREVIEW_SECONDS: 30,
+  previewTargetKey: (target: { mode: string; sessionId?: string; projectId?: string } | null) =>
+    target ? `${target.mode}:${target.sessionId ?? target.projectId}` : "",
   fetchPreview: (...a: unknown[]) => fetchPreview(...a),
 }));
 
@@ -63,11 +65,13 @@ function fakeContext() {
   return { ctx, gains, sources };
 }
 
+const DEMO = { mode: "demo", sessionId: "sid" } as const;
+
 let audio: ReturnType<typeof fakeContext>;
 const createContext = () => audio.ctx as unknown as AudioContext;
 
 const BASE: PreviewPlayerOptions = {
-  sessionId: "sid",
+  target: DEMO,
   windowStart: 40,
   keys: [ORIGINAL_KEY, "fuego"],
   audible: "fuego",
@@ -105,15 +109,15 @@ describe("usePreviewPlayer", () => {
   it("fetches and decodes the window of every source, and refetches when the window moves (S1)", async () => {
     const hook = setup();
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
-    expect(fetchPreview).toHaveBeenCalledWith("sid", "original", null, 40, expect.anything());
-    expect(fetchPreview).toHaveBeenCalledWith("sid", "mastered", "fuego", 40, expect.anything());
+    expect(fetchPreview).toHaveBeenCalledWith(DEMO, "original", null, 40, expect.anything());
+    expect(fetchPreview).toHaveBeenCalledWith(DEMO, "mastered", "fuego", 40, expect.anything());
     expect(audio.ctx.decodeAudioData).toHaveBeenCalledTimes(2);
 
     fetchPreview.mockClear();
     hook.rerender({ ...BASE, windowStart: 90 });
     await waitFor(() => expect(fetchPreview).toHaveBeenCalledTimes(2));
-    expect(fetchPreview).toHaveBeenCalledWith("sid", "original", null, 90, expect.anything());
-    expect(fetchPreview).toHaveBeenCalledWith("sid", "mastered", "fuego", 90, expect.anything());
+    expect(fetchPreview).toHaveBeenCalledWith(DEMO, "original", null, 90, expect.anything());
+    expect(fetchPreview).toHaveBeenCalledWith(DEMO, "mastered", "fuego", 90, expect.anything());
     await waitFor(() => expect(hook.result.current.loading).toBe(false));
   });
 
