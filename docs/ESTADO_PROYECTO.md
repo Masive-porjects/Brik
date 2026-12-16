@@ -1,74 +1,77 @@
-# Estado del proyecto WaveAI / BrikMaster2027
+# Estado del proyecto WaveAI / BrikMasterStudio
 
-> **Fecha del relevamiento**: 2026-11-06 · **Base verificada**: `waveia/main` @ `20cf2d1`.
-> **Novedades (5-nov → 6-nov)**: tema claro/oscuro aplicado a TODO el sitio (landing, upload, mezclas) — commit `7fcfeec` ya desplegado en Vercel Production (success, sha `20cf2d1`); biblioteca "Mis Canciones" se refresca al abrir el modal — commit `20cf2d1`; correcciones de auth 401/Bearer/persistencia de sesión (`cea33fc`, `c0c285f`, `6d252f9`, `b32de23`); rendimiento (WaveformBars → canvas único, IntersectionObserver, `contain: layout`) (`4455a97`, `c667147`, `d81548d`); mix "anillo indeterminado" y etapa real en progreso 0 % (`c748507`). Backend AudioMind suite: **1634 passed / 0 failed**. Studio suite: **191 passed / 3 fallos preexistentes** (`logTrackEvent.test.ts`, mock carece de `.upsert()`). Build: OK · ESLint: 0 errores / 41 warnings.
-> **Operación de ramas acordada**: cambios puntuales empiezan en `main`; si el alcance requiere integración, se trabaja primero en `develop` y luego se integra a `main`. No dejar trabajo funcional únicamente en ramas locales.
-> **Alcance**: repositorio completo — los dos motores DSP vivos (Mastering, Mix), el flujo de proyectos multitenant, landing, Studio, agentes de IA, capa de inteligencia, contratos, orquestador Cloudflare, entorno, CI/CD, ramas y pendientes — más la **guía de cómo funciona el sistema de extremo a extremo (§9)**: topología, vida de una sesión, jobs, agente, mix, frontend, auth, almacenamiento y release. El Live Engine, Convex, `apps/bridge` y `simulator/` ya no existen; ver §5.
-> **Fuentes**: código (`apps/`, `packages/`, `supabase/`, `e2e/`), estado git real verificado hoy, workflow de CI leído en el árbol y suites de verificación ejecutadas (fechas citadas en cada cifra).
+> **Fecha del relevamiento**: 2026-12-16 · **Base verificada**: `main` = `develop` @ `4eb6eef` (último commit: 2026-12-15 19:23 −05:00).
+> **Novedades (14-dic → 15-dic)**: prueba de 30 s de los 8 presets, con "Generar track completo" y descarga firmada desde R2, activa en producción y en develop (`AUDIOMIND_PREVIEW_30S=true`) y visible para usuarios con sesión (`4eb6eef`) · masterizar contra un track de referencia (`e59333f`, `d8bb323`) · `ENGINEER_MIX`, `DELIVERY_QC` y `MASTER_STEREO_GUARD` activos en producción, versión `2996057f` (`b258d6e`) · métricas por etapa en `GET /api/admin/stage-metrics` y playbook de incidentes (`5c026d4`) · el studio sigue usable si la verificación de licencia tarda o falla (`a485f3e`) · contraste WCAG AA (`2fe7a58`) · página de instalación con QR (`d45477f`).
+> **Verificación (2026-12-16, sobre `4eb6eef`)**: AudioMind **3051 passed / 5 failed** (los 5 necesitan el modelo Demucs, que este entorno no pudo descargar, o fallan en numba con Python 3.13; el CI usa 3.12) · ruff 0 errores · Studio vitest **1041 passed / 3 failed** + 1 archivo sin cargar (2 fallos reales en guardas: ver #P25; 1 de entorno) · ESLint 0 errores / 37 warnings · tests puntuales de la prueba de 30 s: backend 144/144, studio 172/172 · e2e no ejecutado
+> **Operación de ramas (decisión del owner, 2026-12-08)**: todo cambio nuevo se hace en `develop` (o en una rama corta que se integra a `develop`) y se prueba en el entorno develop. `main` es producción y solo avanza por fast-forward desde `develop`. Detalle en `docs/runbooks/B4_PRODUCTION_LAUNCH_CHECKLIST.md`.
+> **Alcance**: este documento resume el estado vivo. Las secciones §3, §4.1, §4.2, §5, §8 y §9 conservan la descripción técnica del relevamiento del 2026-11-06; lo que cambió en diciembre está en §1, §2, §4.1.1, §6, §7 y §9.10.
+> **Fuentes**: historial de `main`, `apps/orchestrator/wrangler.jsonc`, runbooks de `docs/runbooks/` y suites ejecutadas el 2026-12-16. No se consultaron los dashboards de Cloudflare, Vercel ni Supabase.
 
 ---
 
 ## 1. Resumen ejecutivo
 
-| Área | Estado |
+| Área | Estado al 2026-12-15 |
 |---|---|
-| **Motor de Mastering (AudioMind)** | 🟡 Código en `main`, API productiva en Cloudflare Containers · cadena proporcional + Character Stage + métricas reales (`band_energies_dbfs`, `GET /api/session/{id}/metrics`, `ChangeReport`) · **SSE `GET /api/jobs/agent/{id}/events` ya en `main`** (pendiente de publicar en la imagen del contenedor vía `wrangler deploy`) · suite **1634 passed / 0 failed** (6-nov; 1 warning preexistente de Starlette) · ruff 0 errores, gate bloqueante en CI |
-| **Motor de Mezcla (Mix Engine)** | ✅ Pasos 01–08 (TDD estricto) + Stem Balance T1–T7 + Character Stage P3/P4 (`texture_recipe` v2 con deltas medidos) + P5 wiring async/proyecto · defecto del camino async corregido y commiteado · fix "anillo indeterminado / etapa real en progreso 0 %" (`c748507`) · queda el A/B auditivo con la sesión hip_hop del productor (su WAV no está en el repo) |
-| **Flujo de proyectos multitenant ("Moises")** | 🟡 Backend completo (WU1–WU5) + subida directa de originales a R2 verificada · **UI dormida**: `ProjectContext`/`useProject` y los stores siguen sin consumidores · falta cargar las 4 tablas y env en producción |
-| **Orquestador / API Cloudflare Containers** | ✅ **En producción**: Worker `waveai-orchestrator` enruta a `DSPContainer` `dsp-smoke` (standard-4: 4 vCPU / 12 GiB / 20 GB) con imagen v3 · `GET /api/license/status` con ACAO 200 para `www` y apex; preflight `OPTIONS /api/upload` 200 para `www` · **pendiente** redeploy del código `b462cf6` en adelante para activar SSE en el contenedor (fase 6–7) · fases 2–4 (R2 browser direct, Queues, OpenNext) siguen como roadmap |
-| **Motor en vivo (Live Engine)** | ❌ **Removido del producto** (`ba3b4a6`, 27-Sep). Queda el schema como contrato dormido |
-| **Landing page** | ✅ Nueva, en producción (Vercel) — GSAP, i18n completo, A/B demo local, SEO/JSON-LD · Tema claro/oscuro global ya aplicado (`7fcfeec`) · 3 decisiones de producto abiertas (#P3) |
-| **Frontend y Mobile (web)** | ✅ Studio + landing · sin app nativa/PWA · `AgentPanel` persiste mensajes por sesión en Zustand/localStorage y consume SSE con fallback al GET de estado · `ChangeReport` renderiza · `/mezclas` y `/voz` usan shell `100dvh` · tema claro/oscuro en todo el árbol (tokens `var(--bg-app)`, `glass-elevated`, sin hardcodeos de color en upload/mastering) |
-| **Agent de interpretación (IA)** | 🟡 Compila · `vocal_focus` en el contrato · **llamada real sin probar** (faltan credenciales Gemini) |
-| **Productor IA (bucle agéntico, Python)** | 🟡 Bucle de 4 fases + tool calling + transporte model-agnostic · `POST /api/jobs/agent/{session_id}` + SSE `GET /api/jobs/agent/{id}/events` · publica stems luego de Demucs antes de mix/master · métricas reales y `ChangeReport` · corrida real con LLM todavía no verificada por credenciales |
-| **Capa de inteligencia (RAG)** | 🟡 CLI local sobre los libros de mezcla (OCR, BM25+vector RRF, Ollama) · expuesto por `POST /api/agent/rag/search` (en el contenedor responde 503 sin índice) · el bucle agéntico **todavía no lo consume** · **aprobado como backlog**: RAG de producción "Opción A" (R2) |
-| **Voz (chat/TTS)** | 🟡 Rutas implementadas · TTS pagado off por defecto (fallback navegador) |
-| **Convex** | ❌ **Eliminado** (repo + CI) |
-| **Bridge MIDI / Simulator Python** | ❌ **Removidos** |
-| **Deploy (Vercel + Cloudflare + R2 + Supabase)** | ✅ Frontend en Vercel (sha `20cf2d1` publicado, Production, success) · API AudioMind en Cloudflare Worker + Container · R2 para audio, Supabase para auth/metadata/jobs · Railway ya no es destino operativo |
-| **Sesiones del backend** | ✅ Durables en Postgres (`sessions`, backend `auto`) con fallback a archivo · **aplicación en prod sin verificar** |
-| **Suites de verificación** | AudioMind **1634 passed / 0 failed** (6-nov) · Studio full: **191 passed, 3 fallos preexistentes** en el mock de `logTrackEvent.test.ts` (`insert` vs `.upsert()`) · build exit 0 · ESLint 0 errores / 41 warnings · i18n ES/EN 806/806 · e2e no ejecutado |
+| **Producción** | ✅ Studio en `https://www.brikmusic.online` (Vercel) · API AudioMind en el Worker `waveai-orchestrator` + un Container (`max_instances: 1`, `AUDIOMIND_MAX_CONCURRENT_DSP=1`) · R2 para audio · Supabase para auth, datos y jobs · Railway retirado (su rollback se quitó del playbook en `f321068`) |
+| **Motor de Mastering (AudioMind)** | ✅ Cadena DSP de 13 etapas · 8 presets · `platform_target` · **master contra referencia** (`reference_match_enabled`, `POST /api/projects/{id}/dsp/reference-file`) · guarda de imagen estéreo (`MASTER_STEREO_GUARD`: correlación del máster a ≤ 0,15 de la entrada) · `DELIVERY_QC` y `ENGINEER_MIX` activos en producción desde el 14-dic · género editable por el usuario para toda la cadena DSP (12-dic) · true peak real mostrado al usuario (12-dic) · subida de hasta 200 MB (12-dic) |
+| **Prueba de 30 s** | ✅ Nueva (15-dic). Compara los 8 presets en una ventana de 30 s con A/B sincronizado y volumen igualado · cada prueba es un recorte exacto del máster de la canción completa (`docs/reference/PREVIEW_30S_CONSISTENCIA.md`) · "Generar track completo" reutiliza el render del preset y descarga por URL firmada de R2, con la descarga normal como respaldo · rutas espejo para proyectos (`4eb6eef`) · flag `AUDIOMIND_PREVIEW_30S=true` en producción y develop |
+| **Motor de Mezcla (Mix Engine)** | ✅ Pasos 01–08 + Stem Balance + Character Stage · stems de proyecto guardados como assets durables (12-dic) · queda el A/B auditivo con la sesión hip_hop del productor (#P14) |
+| **Álbum** | ✅ Nuevo (12–13 dic). Se abre desde la subida · analiza cada track y comparte un género · mezcla los tracks que lo necesitan y masteriza cada uno desde su mezcla · pasos Mix y Master separados · reporte por track y comparación de oído |
+| **Acceso y roles** | ✅ Dos roles: `admin` y `user` (`1acfd72`, 10-dic). El admin tiene acceso completo (Brik IA, descargas, gestión de roles). El usuario común sube, analiza, diagnostica, masteriza y escucha; ve Brik IA y las descargas bloqueadas con un aviso · buckets de audio con lectura solo para admin (`20261213120000`) · descargas de la biblioteca firmadas en el backend solo para admin |
+| **Brik IA** | 🟡 "Brik IA recomienda, tú apruebas" activo en producción (`BRIK_AI_RECOMMEND=true`) · redacción con LLM apagada (`BRIK_AI_LLM=false`) · la corrida real con credencial LLM sigue sin verificar (#P15) |
+| **Mobile** | ✅ PWA instalable (`app/manifest.ts`, 13-dic) · shell móvil con barra inferior, entrega en la barra, player plegable · página `/instalar` con QR en la landing (14-dic) · panel de prueba de 30 s en móvil con objetivos táctiles de 44 px |
+| **Studio (UI)** | ✅ Tema claro/oscuro con tokens · contraste WCAG AA en todos los textos (15-dic) · layout ajustado a 1366×768 y tablets (12–13 dic) · correcciones QA-01, 02, 03 y 06 (14-dic) · dictado por voz apagado tras `NEXT_PUBLIC_VOICE_DICTATION` (8-dic) |
+| **Observabilidad** | ✅ Nueva (15-dic). Una línea `stage {...}` por etapa (subida, análisis, prueba, precalentamiento, render, descargas) · agregado p50/p95 y errores en `GET /api/admin/stage-metrics` (solo admin, en memoria) · `docs/runbooks/INCIDENTES_PREVIEW_30S.md` |
+| **Flujo de proyectos multitenant** | ✅ En uso: en producción `/mezclas` exige sesión y cada subida es un proyecto; prueba de 30 s, precalentamiento y descarga firmada tienen rutas de proyecto |
+| **Capa de inteligencia (RAG)** | 🟡 Sin cambios: CLI local; el bucle agéntico no lo consume (#P12) |
+| **Deploy** | ✅ Producción del Worker versión `2996057f` (14-dic, flags de calidad) · el flag de la prueba de 30 s se activó el 15-dic (`5b9cab1`, `bf64acd`) · botón de deploy a develop en GitHub Actions (`deploy-develop.yml`, solo develop) · imagen DSP en dos etapas: 3,07 GB → 2,18 GB (`5f4e6a9`) |
+| **Suites de verificación** | AudioMind 3051 passed / 5 failed por entorno · Studio 1041 passed / 3 failed (2 guardas reales, #P25) · ruff 0 · ESLint 0 errores / 37 warnings · e2e no ejecutado (2026-12-16) |
 
 ---
 
-## 2. Estado del repositorio (git, verificado 2026-11-06)
+## 2. Estado del repositorio (git, verificado 2026-12-16)
 
 ### 2.1 Ramas y remotes
 
 | Remote | URL | Rol |
 |---|---|---|
-| `waveia` | `https://github.com/Masive-porjects/Brik.git` | **Producción/staging**: `main` y `develop` viven aquí (canónico) |
-| `origin` | `https://github.com/brikpaul569-cmd/BrikMaster2027.git` | Espejo **stale**: `main` @ `1c0379b`, sin `develop`. **No tocar sin instrucción.** |
+| `waveia` | `https://github.com/Masive-porjects/Brik.git` | Canónico: `develop` (trabajo) y `main` (producción) |
+| `origin` | `https://github.com/brikpaul569-cmd/BrikMaster2027.git` | Espejo: hoy `main` y `develop` están en `4eb6eef`, igual que `waveia` |
 
 | Rama | Tip | Estado |
 |---|---|---|
-| `main` | `20cf2d1` | **== `waveia/main`** · rama activa · working tree limpio (salvo `apps/orchestrator/.wrangler/`, excluido) |
-| `develop` | `92bb917` | **== `waveia/develop`** · 25 commits detrás de `main`; no usar para cambios nuevos hasta sincronizarlo desde `main` |
-| `origin/main` | `1c0379b` | Espejo **stale**; no es fuente de trabajo |
-| `feat/ui-sse-stems-chat-layout` | `b462cf6` | Ref local redundante: mismo commit que un ancestro de `main`, ya publicado |
-| `feat/cf-orchestrator-spike` | `2219d2b` | Ref local histórica; el orquestador ya está en `main` y desplegado |
+| `develop` | `4eb6eef` | Rama de trabajo · igual a `main` |
+| `main` | `4eb6eef` | Producción · avanza solo por fast-forward desde `develop` |
 
-El remoto canónico es `waveia`; `origin` queda solo como espejo histórico. Cambios puntuales parten de `main`; para trabajo amplio, alinear `develop` desde `main`, trabajar allí y luego integrar a `main`. No dejar cambios funcionales únicamente en ramas locales.
+Hay además ramas `feat/*`, `feature/*`, `chore/*` y `backup/*` en `waveia`. Las únicas con commits que no están en `develop` son respaldos: `backup/principal-wip-20261203` (29 commits, 3-dic) y `backup/stash-0/1/2` (septiembre).
 
-### 2.2 Commits recientes en `main` (orden cronológico, más reciente primero)
+### 2.2 Commits recientes en `main` (más reciente primero)
 
 | Commit | Fecha | Qué trajo |
 |---|---|---|
-| `20cf2d1` | 6-nov | `fix(library): refresh Mis Canciones when the modal opens` — `LibraryView` reconsulta la biblioteca cada vez que se abre el modal (antes solo fetchaba una vez al cargar la página) |
-| `7fcfeec` | 6-nov | `fix(theme): make light mode apply to the whole landing` — tema claro/oscuro global en landing, upload y mezclas (tokens en `globals.css`, `layout.tsx` sin wipe de `localStorage`, `ThemeToggle` puro sin efectos en el setter) |
-| `b32de23` | 5-nov | `fix(studio): track persistence in mis canciones, button visibility, audio fallback and sse timeouts` — pusheado a `waveia/main`; Vercel + Railway desplegaron ese SHA; `www.brikmusic.online` verificado |
-| `6d252f9` | 5-nov | `fix(auth): refresh de sesión antes de redirigir en 401 + fallback de token en upload` |
-| `cea33fc` | 5-nov | `fix(auth): enviar Bearer token en upload de audio y configurar persistencia de sesión Supabase` |
-| `c0c285f` | 5-nov | `fix(auth): manejo automático de 401 en cliente de API` |
-| `d81548d` | 5-nov | `perf(layout): eliminar lecturas de geometría en eventos de alta frecuencia` (WaveformBars → canvas único, requestAnimationFrame, sin getBoundingClientRect por elemento) |
-| `c667147` | 5-nov | `perf(css): contención de estilo en contenedores independientes` (`contain: layout` en capas fixed) |
-| `4455a97` | 5-nov | `perf(waveform): migrar 32 divs a un único canvas` + cache de rects en header/Player/ABPlayer |
-| `c748507` | 5-nov | `fix(mix): anillo indeterminado y etapa real mientras progreso 0 %` |
-| `683b425` | 5-nov | `fix(ui): upload CLS y filtro de presencia de stems (falsa voz)` |
-| `3ace12d` | 5-nov | `fix(ui): mobile layout defects — auth scroll, dock, player hit areas, stems, 100dvh` |
-| `4771b80` … `88e6b15` | 4-nov | Landing refactor + theme toggle + mobile menu (ver historial completo con `git log`) |
+| `4eb6eef` | 15-dic | La prueba de 30 s aparece para usuarios con sesión: rutas espejo `/projects/{id}/preview/…`, `/preview/warm` y `/download-url/wav` con los mismos guardas |
+| `bf64acd`, `5b9cab1` | 15-dic | `AUDIOMIND_PREVIEW_30S` = `true` en producción y develop (`wrangler.jsonc`) |
+| `c1b0413` | 15-dic | La descarga firmada ya no pisa en R2 la clave de un máster más nuevo; responde 503 y el studio usa la descarga normal |
+| `f321068` | 15-dic | Quita el rollback de Railway del playbook; corrige un hook de test de `previewApi.test.ts` |
+| `7154944` | 15-dic | El Worker reenvía `AUDIOMIND_PREVIEW_30S` al Container |
+| `5c026d4` | 15-dic | Métricas por etapa + `/admin/stage-metrics` + playbook de incidentes de nivel 1 a 5 |
+| `a485f3e` | 15-dic | Verificación de licencia con timeout de 8 s y reintentos; solo una licencia inválida confirmada bloquea |
+| `05198f6` | 15-dic | "Generar track completo" y `GET /session/{id}/download-url/wav` (URL firmada de R2) |
+| `2fe7a58` | 15-dic | Contraste WCAG AA de los tokens de texto, con test que mide cada par |
+| `e4d1432`, `d7223ae`, `a97169f` | 15-dic | Panel de la prueba de 30 s: 8 presets, A/B, etapas, errores accionables, móvil |
+| `a634f39`, `83940ef`, `08ac893` | 15-dic | Backend de la prueba: recorte exacto, precalentamiento de presets, 409 mientras el track se analiza |
+| `b258d6e` | 14-dic | `ENGINEER_MIX`, `DELIVERY_QC` y `MASTER_STEREO_GUARD` activos en producción (versión `2996057f`) |
+| `d8bb323`, `e59333f` | 14-dic | Máster contra referencia y guarda de imagen estéreo |
+| `d45477f`, `d521d21` | 14-dic | Página de instalación con QR y e2e del shell móvil |
+| `890185d` | 14-dic | Correcciones QA-01, QA-02, QA-03 y QA-06 |
+| `aee6624` … `01fd9a2` | 13-dic | Shell móvil y PWA instalable |
+| `bd98c2d` … `605f197` | 12–13 dic | Módulo Álbum |
+| `4e1db25`, `cec4c9c`, `233cc7c` | 13-dic | Descargas de biblioteca firmadas en backend, solo admin; buckets de audio solo admin |
+| `1acfd72` | 10-dic | Roles `admin` / `user`; IA y descargas solo para admin |
+| `c5a0996` | 8-dic | Brik IA (recomendaciones) activa en producción, redacción LLM apagada |
 
-Untracked que **no** se comitea: `apps/orchestrator/.wrangler/` (excluido por `.git/info/exclude` junto con `odd/`, `.atl/`, `docs/proposals/` y `docs/postmortems/`).
+El historial completo sale con `git log --since=2026-12-01 main` (286 commits del 1 al 15 de diciembre).
 
 ---
 
@@ -118,7 +121,9 @@ Untracked que **no** se comitea: `apps/orchestrator/.wrangler/` (excluido por `.
 - **Pipeline por stem**: split Demucs (4 stems) → pan → EQ → comp → dimensión → bus → comp de bus → QC informativo (nunca bloquean) → 5 versiones → modo creativo. Neutral = routing exacto; Demucs es lossy (aceptado).
 - Pendientes congelados: A/B auditivo con el WAV hip_hop del productor; `build_mix()` re-separa desde el original (#P11).
 
-### 3.3 Flujo de proyectos multitenant ("Moises") — backend completo, UI dormida
+### 3.3 Flujo de proyectos multitenant ("Moises") — en uso en producción
+
+> **Actualización 2026-12-16**: en producción `/mezclas` exige sesión, así que cada subida es un proyecto. La prueba de 30 s, el precalentamiento y la descarga firmada tienen rutas de proyecto (`4eb6eef`), y los stems de proyecto se guardan como assets durables (`bc2c0ee`). Las notas de abajo sobre "UI dormida" son del 2026-11-06.
 
 - **15 rutas** en `api/projects.py` (CRUD, assets presign/patch/list/download, `project_states`, documento V1 con OCC, jobs de proyecto mix/master/separate).
 - **Auth/RLS**: `get_user_context` (Supabase JWT) → cliente scoped al token → RLS `auth.uid() = user_id`; en dev `DEV_USER_ID`.
@@ -158,9 +163,13 @@ Untracked que **no** se comitea: `apps/orchestrator/.wrangler/` (excluido por `.
 
 **Arquitectura**: `app/` rutas · `adapters/` (api/audio) · `features/` (mastering, projects, tracks, upload, auth, admin, remastering-history) · `application/hooks/` · `presentation/components/` · `shared/` · `lib/` · `i18n/`. Motion con framer-motion/GSAP; audio cliente con `tone` y `wavesurfer.js`.
 
-### 4.1.1 Mobile y responsive (web — sin app nativa)
+### 4.1.1 Mobile y responsive (PWA instalable desde el 13-dic)
 
-**0 nativo/PWA** (no hay manifest ni service worker). `/mezclas` y `/voz` usan shell de `100dvh` con overflow local. La selección mobile usa `useIsMobile` (breakpoint 768; SSR y primer paint renderizan escritorio → flash conocido, sin script pre-hidratación). Piezas mobile: `MobileMasteringView`, `MobileDrawer`, `MobilePresetStrip`; menú mobile propio de la landing. `.pt-safe/.pb-safe` y `prefers-reduced-motion`.
+- **PWA**: `app/manifest.ts` (con `manifest.test.ts`) hace instalable el studio (`aee6624`). La landing tiene la página `/instalar` con un QR (`d45477f`).
+- **Shell móvil** tras su propio flag y hook de contexto (`01fd9a2`): barra inferior en vez del dock, entrega dentro de la barra, botones de flujo apilados, player plegable y tooltips de hover solo en escritorio. Se pulió tras la primera prueba en un teléfono (`be51411`).
+- **Prueba de 30 s en móvil**: el panel se muestra con las mismas condiciones que en escritorio, con objetivos táctiles de 44 px (`e4d1432`).
+- **Layout**: sin desbordes en tablets y teléfonos en studio, subida y biblioteca (`d9f17ba`); paneles que entran en 1366×768 al 100 % (`d9a962d`).
+- **e2e**: `e2e/tests/mobile.spec.ts` cubre el shell móvil y la página de instalación (`d521d21`).
 
 ### 4.2 Landing page — en producción (Vercel)
 
@@ -202,19 +211,20 @@ Traduce lenguaje natural → `IntentProfile` (Gemini + Zod), no toca audio. `voc
 
 Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/audiomind/**`, `pyproject.toml`, `requirements*.txt`, raíz de paquetes; además `workflow_dispatch`. **Sin gate de e2e ni job de deploy de Cloudflare**; `apps/orchestrator/**` no dispara un publish automático del contenedor.
 
-### 6.2 Deploy actual (Railway ya no es el runtime activo)
+### 6.2 Deploy actual
 
-- **Frontend (Studio + landing)**: Vercel. SHA `20cf2d1` publicado en Production (success, 6-nov 16:17 UTC). El cliente usa `NEXT_PUBLIC_API_URL` apuntando al Worker de Cloudflare.
-- **Backend (AudioMind)**: Cloudflare Worker `waveai-orchestrator` → Cloudflare Container `waveai-orchestrator-dspcontainer`, clase `DSPContainer`, key única `dsp-smoke`, puerto 8000. Último despliegue confirmado: Worker `6de4cd8c-85ce-44e3-9c1f-b21fe4d90d35`, container app versión 3, imagen `sha256:84cd6f7858e3f42f143dfb810aede5cfe4a8d87f07c0564d8396c1e401dd6231`.
-- **Brecha entre código y runtime**: `waveia/main` está en `20cf2d1`; el último container confirmado se desplegó antes de `b462cf6`. Por tanto, el SSE nuevo `/api/jobs/agent/{id}/events` y la publicación temprana de stems requieren un nuevo `npx wrangler deploy` desde `apps/orchestrator`. El usuario hará ese deploy manualmente.
-- **CORS**: el código permite `https://www.brikmusic.online` y `https://brikmusic.online`. `AUDIOMIND_CORS_ORIGINS` no está definida en Cloudflare.
-- **Audio**: Cloudflare R2 (originales por presigned PUT, mezclas, masters y `reports/`). **Auth/metadata/jobs/sesiones/proyectos**: Supabase Postgres.
-- **Railway**: ya no se usa como destino operativo. Los manifiestos, ejemplos, runbooks y comentarios aún presentes se consideran legacy.
-- **Migraciones**: `supabase/migrations/` versionadas, sin Alembic (aplicación manual; deuda #P7).
+- **Studio (frontend)**: Vercel, dominio `https://www.brikmusic.online`.
+- **Backend (AudioMind)**: Worker `waveai-orchestrator` → Container `DSPContainer` (standard-4: 4 vCPU / 12 GiB / 20 GB), **una sola instancia** (`max_instances: 1`) porque las sesiones y su fencing viven en el proceso. Último despliegue registrado en git: versión `2996057f` (14-dic, `b258d6e`). Develop usa `waveai-orchestrator-develop`.
+- **Variables de producción** (`apps/orchestrator/wrangler.jsonc`, al 15-dic): `AUDIOMIND_PRERENDER_MODE=on_demand`, `AUDIOMIND_MAX_CONCURRENT_DSP=1`, `AUDIOMIND_MAX_FILE_SIZE_MB=200`, `AUDIOMIND_SESSION_TTL_MINUTES=0` (janitor apagado), `AUDIOMIND_PREVIEW_30S=true`, `AUDIOMIND_ENVIRONMENT=production`, `BRIK_AI_RECOMMEND=true`, `BRIK_AI_LLM=false`, `ENGINEER_MIX=true`, `DELIVERY_QC=true`, `MASTER_STEREO_GUARD=true`.
+- **Deploy a develop**: botón `workflow_dispatch` en `.github/workflows/deploy-develop.yml` (fijado a `--env develop`, sin camino a producción). Producción: `npm run deploy:prod` desde `apps/orchestrator`.
+- **Imagen DSP**: build en dos etapas, sin compiladores, tests de paquete ni uv: 3,07 GB → 2,18 GB (`5f4e6a9`).
+- **Audio**: R2 (`brikmaster-outputs` en producción, `brikmaster-develop` en develop). **Auth, datos, jobs y sesiones**: Supabase.
+- **Railway**: retirado. El rollback es volver a desplegar en Cloudflare el último commit bueno (`f321068`).
+- **Sin verificar en este relevamiento**: si el último commit (`4eb6eef`, rutas de la prueba de 30 s para proyectos) ya está desplegado en el Container de producción. Sin él, el flag está activo pero los usuarios con sesión no ven el panel.
 
 ### 6.3 e2e (Playwright)
 
-1 spec: `e2e/tests/demo_flow.spec.ts` (chromium, webServer dev). No ejecutado en este ciclo.
+5 specs en `e2e/tests/`: `brik`, `demo_flow`, `desktop-shell`, `library` y `mobile`. El servidor del studio arranca con `bun run dev` (`497d759`). **El CI no corre e2e**, y no se ejecutaron en este relevamiento.
 
 ### 6.4 Orquestador Cloudflare Containers — Fase 1 desplegada
 
@@ -230,32 +240,26 @@ Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/a
 
 ## 7. Pendientes y decisiones del usuario
 
+Revisado el 2026-12-16. Se quitaron los pendientes que diciembre ya cerró (sincronizar `develop`, publicar el código de noviembre en Cloudflare, espejo `origin` atrasado). Los que siguen sin evidencia de cierre en git se mantienen con su número.
+
 | # | Pendiente | Dónde | Tipo |
 |---|---|---|---|
-| **P1** | **Sincronizar `develop` antes de usarlo**: `develop` está 25 commits detrás de `main`. Cambios puntuales parten de `main`; para trabajo amplio, alinear `develop` desde `main`, trabajar allí y luego integrar a `main`. | Git | Política definida por el usuario; sincronización aún no hecha |
-| **P2** | **Publicar el último código en Cloudflare**: el container v3 activo es anterior a `b462cf6`; falta el `npx wrangler deploy` manual desde `apps/orchestrator`, esperar rollout y verificar SSE + CORS. | Deploy | **Acción del usuario — pendiente** |
-| **P3** | **Landing — 3 decisiones de producto**: `--font-sans` sin mapear, controles 27–36 px, precios placeholder (#P3) · deuda de jerarquía h4/h5 en `LandingDSPChain` | Landing | Decisión del usuario |
-| **P4** | `ChangeReport` en `AgentPanel` | Studio | ✅ Implementado; falta una corrida real del Productor IA con credencial LLM (#P15) |
-| **P5** | **Flujo de proyectos en producción**: cargar 4 tablas + env, correr `verify_prod_wiring.py`, probar `/projects/*` end-to-end · **UI dormida** de proyectos sin consumidores | Deploy/Frontend | Trabajo pendiente |
-| **P6** | Revisar el copy no crítico que aún pueda quedar hardcodeado fuera del alcance i18n; decidir si exponer `character_seed` en MixPanel | Frontend | Deuda técnica / decisión |
-| **P7** | **Sin Alembic** (o#25): migraciones a mano · progreso por etapa del job (o#21) · dedup de submits (o#20) · cola real (o#19, fuera de alcance v1) | Backend | Deuda técnica |
-| **P8** | **Credenciales R2 a rotar** — quedaron expuestas; el token viejo es el que carga producción hoy | Deploy | **Acción del usuario** |
-| **P9** | **Verificaciones de prod pendientes**: backend de sesiones `auto`, aplicación de `20261005180000`/`20261005220000`, `masters/` 4 objetos basura + aserción de cache-hit | Deploy/Backend | Acción del usuario |
-| **P10** | R2 real: falta ejercitar la **descarga** · follow-ups de subida híbrida: `deleteTrack` no borra el objeto, `expiresInSeconds` ignorado | Deploy/Studio | Prueba manual + decisión |
-| **P11** | `build_mix()` re-separa desde el original en cada corrida · remixes sobrescriben el mismo `r2_key` · huérfanos de R2 | Backend | Deuda técnica |
-| **P12** | **RAG de producción Opción A (R2)** (backlog aprobado 27-oct) · el bucle agéntico no consume el RAG | Backend/Deploy | Trabajo pendiente |
-| **P13** | **Reaper de sesiones TTL 60 min** en producción (backlog aprobado 27-oct); hoy existe el janitor de demo y `session_ttl_minutes` default `0` | Backend/Deploy | Trabajo pendiente |
-| **P14** | A/B auditivo del Mix con la sesión hip_hop del productor (requiere el WAV que no está en el repo) · E2E manual de "Mezcla de Audio" con toggle Carácter | Mix Engine | Prueba del usuario |
-| **P15** | `interpretIntent` real (credenciales Gemini) + corrida real del Productor IA (credencial LLM) para ver el DIAGNÓSTICO/RECETA y el ChangeReport en producción | IAM/Backend | Decisión del usuario |
-| **P16** | Históricos de ingeniería: push de `feat/mix-engine/01…08` · retención de `outputs/` fuera del volume · segundo libro + autotune creativo (fuera de v1) | Mix Engine | Decisión del usuario |
-| **P17** | **`DJ_LIMIT_WORKERS`**: `reset_gate()` sigue ignorándolo · stubs `measure_correlation→0.0` · golden fingerprint 1e-3 dB | Backend | Trabajo pendiente |
-| **P18** | **UI three-bugs**: T1 (modal) y T2b ("Not Found") bloqueados por falta de evidencia del navegador · `manual INSERT` de jobs sigue siendo parche operativo | Frontend | Evidencia del usuario |
-| **P19** | Receipt-driven development | Proceso | Clone-local OFF verificado; no se usó para la entrega `20cf2d1` |
-| **P20** | **Higiene de docs/config legacy**: actualizar `docs/README.md`, `AGENTS.md`, `docs/runbooks/DEPLOY_RUNBOOK.md`, `apps/orchestrator/README.md`, env examples, CORS default del hostname Railway y comentarios/manifiestos que aún presentan Railway como activo. No borrar configs sin autorización. | Docs/Deploy | Trabajo pendiente |
-| **P21** | Higiene git: cerrar/borrar la copia redundante en `waveia` de `feat/agent-metrics-contract` y el auto-close no ocurrió — **el issue #36 sigue OPEN** pese a "Closes #36" en el PR/#37 mergeado | Git/GitHub | Acción del usuario |
-| **P22** | Espejo `origin` stale (`main` @ `1c0379b`, sin `develop`); el remote canónico es `waveia`. | Git | No sincronizar ni publicar a `origin` sin instrucción |
-| **P23** | Confirmar Vercel `NEXT_PUBLIC_SITE_URL=https://www.brikmusic.online` y Supabase Auth URL Configuration (Site URL + Redirect URLs); código ya usa `getURL()`/callback dinámico, pero dashboard no se verificó. | Auth/Deploy | Verificación del usuario |
-| **P24** | Confirmación visual de que los perfiles inferiores de Mezcla/Máster quedan libres del dock con un track cargado; geometría del canvas se midió (256 px de padding vs. dock 68.7 px), pero no se renderizó un perfil real en el navegador aislado. | Studio | Prueba manual pendiente; informar captura si aún se solapa |
+| **P2** | Confirmar que `4eb6eef` está desplegado en el Worker y el Container de producción, y probar la prueba de 30 s con una cuenta de usuario real | Deploy | Verificación del owner |
+| **P3** | Landing: `--font-sans` sin mapear en el hero, controles de 27–36 px, precios placeholder | Landing | Decisión del owner |
+| **P5** | Migraciones de `supabase/pending-migrations/` que van **después** del deploy (`20261204130000`, `20261204130200`, `20261204140100`) · decisión sobre la política INSERT de `profiles` con `role = 'user'` | Supabase | Acción del owner |
+| **P7** | Sin Alembic: migraciones a mano | Backend | Deuda técnica |
+| **P8** | Rotar el token R2 que estuvo en `.env` locales y la service role de Supabase si estuvo expuesta; quitar `SUPABASE_SERVICE_ROLE_KEY` de Vercel Production (decisión del 5-dic) | Seguridad | Acción del owner |
+| **P9** | Backups de Supabase: decidir plan (Free sin backups, Pro con diarios) y hacer `supabase db dump` antes de cada salida | Datos | Decisión del owner |
+| **P11** | `build_mix()` re-separa desde el original en cada corrida · huérfanos en R2 | Backend | Deuda técnica |
+| **P12** | RAG de producción "Opción A" (R2) · el bucle agéntico no consume el RAG | Backend | Backlog aprobado |
+| **P13** | Janitor de sesiones apagado (`AUDIOMIND_SESSION_TTL_MINUTES=0`) hasta validar el fencing en develop | Backend/Deploy | Trabajo pendiente |
+| **P14** | A/B auditivo del Mix con la sesión hip_hop del productor | Mix Engine | Prueba del owner |
+| **P15** | Activar `BRIK_AI_LLM` requiere una corrida real con credencial LLM (`GEMINI_API_KEY` propia de producción, con límite de gasto) | Brik IA | Decisión del owner |
+| **P17** | Stubs dudosos (`measure_correlation → 0.0`) · `DJ_LIMIT_WORKERS` ignorado por `reset_gate()` | Backend | Deuda técnica |
+| **P20** | Higiene de docs: `docs/README.md`, `AGENTS.md` y specs `01`, `06`, `07` siguen describiendo piezas retiradas | Docs | Trabajo pendiente |
+| **P25** | **Tests del studio rotos en `main`** (corrida del 2026-12-16): `noSessionIdOutsideDemo.test.ts` marca `features/preview/PresetPreviewPanel.tsx` y `features/preview/previewApi.ts` (código del 15-dic); `dspModuleCount.test.ts` marca `presentation/components/dock/ModuleDock.tsx` (cambiado el 13-dic) | Studio | Corregir antes del próximo release |
+| **P26** | Varios commits del 15-dic declaran "Tests were written but not run yet". Sus tests puntuales pasan (144 backend, 172 studio), pero falta la "pasada final" de verificación de la prueba de 30 s que esos commits anuncian | Studio/Backend | Trabajo pendiente |
+| **P27** | Métricas por etapa y sesiones viven en memoria: un reinicio del Container las borra (ver `INCIDENTES_PREVIEW_30S.md`) | Backend | Limitación conocida |
 
 ---
 
@@ -381,11 +385,12 @@ Ingesta (CLI): OCR de los PDF de `docs/proposals/` → limpieza → chunking por
 
 ### 9.10 Deploy y ciclo de release actual
 
-- **Flujo de cambios acordado por el usuario**: cambios puntuales parten de `main`; si el alcance requiere integración, primero sincronizar `develop` desde `main`, trabajar allí y luego integrar a `main`. Hoy `develop` está 25 commits detrás, así que no usarlo hasta sincronizarlo. No dejar trabajo funcional solo en ramas locales; `waveia` es el remoto canónico y `origin` está stale.
-- **Release / CI**: GitHub Actions verifica build Studio + backend pytest/ruff; no hay gate e2e ni deploy automático del container. Push a main no sustituye `npx wrangler deploy`.
-- **Nube actual**: Vercel (frontend) · Cloudflare Worker + Containers (AudioMind API) · Cloudflare R2 + Supabase (datos). Railway no se usa. El container activo v3 antecede a `b462cf6`; el usuario hará el deploy de esa versión manualmente.
-- **Contratos estables**: `packages/contracts/live_params.schema.json` **dormido** (sólo reactivar si el engine Live vuelve) · `intent_profile.schema.json` · `project_document_v1_spec.md` · el **contrato de métricas** (dBFS/Parseval del medidor BS.1770-4).
+- **Flujo de ramas (decisión del owner, 2026-12-08)**: todo cambio nuevo va a `develop` (o a una rama corta que se integra a `develop`) y se prueba en develop (Worker `waveai-orchestrator-develop`, Supabase develop, preview de Vercel). `main` es producción y avanza solo por fast-forward: `git push waveia develop:main`.
+- **Orden de salida**: Worker y Container de producción primero (`npm run deploy:prod` desde `apps/orchestrator`), Studio después. El backend y el Studio salen del mismo commit. Detalle en `docs/runbooks/B4_PRODUCTION_LAUNCH_CHECKLIST.md`.
+- **CI**: `studio-ci.yml` corre lint + build del Studio y ruff + pytest del backend; no corre e2e. `deploy-develop.yml` despliega develop con un botón; no hay deploy automático a producción.
+- **Nube**: Vercel (Studio) · Cloudflare Worker + Container (AudioMind) · R2 (audio) · Supabase (auth, datos, jobs). Railway retirado.
+- **Incidentes**: `docs/runbooks/INCIDENTES_PREVIEW_30S.md` (niveles 1 a 5, `/__diag`, `/health`, `/api/admin/stage-metrics`, `wrangler tail`).
 
 ---
 
-*Relevamiento actualizado el 2026-11-06 desde `main` (`20cf2d1`). Método: estado Git local (sin fetch), revisión de código/configuración Cloudflare y del historial de suites; suites ejecutadas localmente (AudioMind 1634 passed, Studio 191 passed / 3 pre-existing, build OK, lint 0 errores / 41 warnings). No se leyeron secretos ni se consultó el dashboard de Vercel/Supabase. Pendientes explícitos: publicar `b462cf6` en adelante en Cloudflare, validar perfiles con un track real y confirmar configuración productiva de Auth/sesiones/migraciones.*
+*Relevamiento actualizado el 2026-12-16 desde `main` = `develop` (`4eb6eef`, 2026-12-15). Método: historial de git, `wrangler.jsonc`, runbooks y suites ejecutadas localmente (AudioMind 3051 passed / 5 failed por entorno; Studio 1041 passed / 3 failed, 2 de ellos reales en #P25; ruff 0; ESLint 0 errores / 37 warnings). No se leyeron secretos ni se consultaron los dashboards de Cloudflare, Vercel o Supabase. Pendiente principal: confirmar que `4eb6eef` está desplegado y corregir #P25.*
