@@ -135,3 +135,50 @@ export async function warmPreviews(
     return (await res.json()) as WarmAnswer;
   });
 }
+
+/** Mastering a 30 s window takes longer than serving a slice: the backend
+ *  renders the preset on the window first (and queues behind other renders). */
+export const PREVIEW_RENDER_TIMEOUT_MS = 120_000;
+
+export interface RenderedPreview extends PreviewAudio {
+  /** Integrated LUFS of the mastered window (null when not reported). */
+  lufs: number | null;
+  /** Integrated LUFS of the same window of the original. */
+  originalLufs: number | null;
+}
+
+function headerNumber(res: Response, name: string): number | null {
+  const raw = res.headers.get(name);
+  const value = raw === null ? Number.NaN : Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Master ONLY the 30 s window with one preset and get it back
+ * (`POST /session/{id}/preview/render` or `POST /projects/{id}/preview/render`).
+ * Quick, and the session's masters never move; the full song is mastered by
+ * "Generar track completo" and can sound slightly different from the window.
+ */
+export async function renderPreview(
+  target: PreviewTarget,
+  presetId: string,
+  params: MasteringParameters,
+  start: number,
+  signal?: AbortSignal,
+): Promise<RenderedPreview> {
+  return withTimeout(PREVIEW_RENDER_TIMEOUT_MS, signal, async (timed) => {
+    const res = await apiRequest(`${previewBase(target)}/preview/render`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ preset_id: presetId, params, start, duration: PREVIEW_SECONDS }),
+      signal: timed,
+    });
+    return {
+      audio: await res.arrayBuffer(),
+      start: headerNumber(res, "X-Preview-Start") ?? start,
+      duration: headerNumber(res, "X-Preview-Duration") ?? PREVIEW_SECONDS,
+      lufs: headerNumber(res, "X-Preview-Lufs"),
+      originalLufs: headerNumber(res, "X-Preview-Original-Lufs"),
+    };
+  });
+}

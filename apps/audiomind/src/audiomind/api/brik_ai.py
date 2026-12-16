@@ -24,7 +24,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
 from audiomind.analysis.genre_choice import apply_genre_choice
-from audiomind.api.admin_gate import require_full_access
 from audiomind.api.auth import UserContext, get_user_context
 from audiomind.api.project_dsp import ProjectDspState, _dsp_session, project_dsp_state
 from audiomind.api.projects import (
@@ -116,7 +115,7 @@ def _now() -> datetime:
 
 @router.post(
     "/projects/{project_id}/brik/recommendation",
-    dependencies=[Depends(_require_feature), Depends(require_full_access)],
+    dependencies=[Depends(_require_feature)],
     response_model=BrikRecommendationRecord,
     status_code=status.HTTP_201_CREATED,
 )
@@ -190,7 +189,7 @@ async def create_recommendation(
 
 @router.get(
     "/projects/{project_id}/brik/recommendation",
-    dependencies=[Depends(_require_feature), Depends(require_full_access)],
+    dependencies=[Depends(_require_feature)],
     response_model=LatestRecommendationOut,
 )
 async def latest_recommendation(
@@ -207,7 +206,7 @@ async def latest_recommendation(
 
 @router.patch(
     "/projects/{project_id}/brik/recommendation/{record_id}",
-    dependencies=[Depends(_require_feature), Depends(require_full_access)],
+    dependencies=[Depends(_require_feature)],
     response_model=BrikRecommendationRecord,
 )
 async def decide_recommendation(
@@ -269,7 +268,7 @@ def _record(document: ProjectDocument, record_id: str) -> tuple[int, BrikRecomme
 
 @router.post(
     "/projects/{project_id}/brik/recommendation/{record_id}/checkpoint",
-    dependencies=[Depends(_require_feature), Depends(require_full_access)],
+    dependencies=[Depends(_require_feature)],
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def checkpoint_recommendation(
@@ -299,7 +298,7 @@ NOT_RESTORABLE = (
 
 @router.post(
     "/projects/{project_id}/brik/recommendation/{record_id}/undo",
-    dependencies=[Depends(_require_feature), Depends(require_full_access)],
+    dependencies=[Depends(_require_feature)],
     response_model=UndoOut,
 )
 async def undo_recommendation(

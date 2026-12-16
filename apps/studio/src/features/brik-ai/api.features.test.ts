@@ -34,6 +34,6 @@ describe("fetchBrikFeatures: preview_30s", () => {
     );
 
     expect(gated.preview_30s).toBe(true);
-    expect(gated.brik_ai_recommend).toBe(false);
+    expect(gated.brik_ai_llm).toBe(false);
   });
 });

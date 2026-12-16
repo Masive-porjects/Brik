@@ -1,7 +1,8 @@
 """Full access for admins only: AI features and audio downloads.
 
-A common user uploads, gets the analysis and the diagnosis, masters and
-listens. Brik IA, the agent and every download-only route are for admins
+A common user uploads, gets the analysis, the diagnosis and the Brik IA
+recommendation (owner decision 2026-12-16), masters, tries 30 s windows and
+listens. The agent, its chat and every download-only route are for admins
 (``public.is_admin()``: role ``admin``).
 
 :func:`require_full_access` reuses :func:`~audiomind.api.ab_review.caller_is_admin`,

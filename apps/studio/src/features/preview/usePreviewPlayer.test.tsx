@@ -106,6 +106,23 @@ beforeEach(() => {
 });
 
 describe("usePreviewPlayer", () => {
+  it("loads a preset's window from fetchPresetWindow when given, the original as a slice", async () => {
+    const fetchPresetWindow = vi.fn(async (presetId: string, start: number) => ({
+      audio: new TextEncoder().encode(`render:${presetId}:${start}`).buffer,
+      start,
+      duration: 30,
+    }));
+    const hook = renderHook((props: PreviewPlayerOptions) => usePreviewPlayer(props), {
+      initialProps: { ...BASE, fetchPresetWindow },
+    });
+
+    await waitFor(() => expect(hook.result.current.loading).toBe(false));
+    expect(fetchPresetWindow).toHaveBeenCalledWith("fuego", 40, expect.any(AbortSignal));
+    expect(fetchPreview).toHaveBeenCalledWith(DEMO, "original", null, 40, expect.anything());
+    expect(fetchPreview).not.toHaveBeenCalledWith(DEMO, "mastered", "fuego", 40, expect.anything());
+    expect(hook.result.current.loadedKeys.sort()).toEqual([ORIGINAL_KEY, "fuego"].sort());
+  });
+
   it("fetches and decodes the window of every source, and refetches when the window moves (S1)", async () => {
     const hook = setup();
     await waitFor(() => expect(hook.result.current.loading).toBe(false));

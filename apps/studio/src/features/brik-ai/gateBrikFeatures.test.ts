@@ -16,9 +16,9 @@ describe("gateBrikFeatures (role gating S2)", () => {
     expect(gateBrikFeatures(on, true, false)).toBe(on);
   });
 
-  it("a common user gets every AI flag off, settled", () => {
+  it("a common user keeps the recommendation; the LLM chat and target options stay off", () => {
     expect(gateBrikFeatures(on, false, false)).toEqual({
-      brik_ai_recommend: false,
+      brik_ai_recommend: true,
       brik_ai_llm: false,
       master_genre_targets: false,
       loaded: true,
@@ -26,8 +26,8 @@ describe("gateBrikFeatures (role gating S2)", () => {
     });
   });
 
-  it("a failed read is not reported to a common user", () => {
-    expect(gateBrikFeatures({ ...on, failed: true }, false, false).failed).toBe(false);
+  it("a common user follows the backend recommendation flag", () => {
+    expect(gateBrikFeatures({ ...on, brik_ai_recommend: false }, false, false).brik_ai_recommend).toBe(false);
   });
 
   it("while the role loads nothing is offered and nothing is settled", () => {

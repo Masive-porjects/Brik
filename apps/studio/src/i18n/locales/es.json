@@ -1516,7 +1516,7 @@
   },
   "preview": {
     "title": "Prueba rápida de presets",
-    "subtitle": "Escuchas un tramo de 30 s de tu canción. El máster completo solo cambia cuando eliges «Generar track completo».",
+    "subtitle": "Elige un preset y escucha cómo suena un tramo de 30 s de tu canción. El máster completo solo se genera cuando eliges «Generar track completo».",
     "badge": "Prueba de 30 s · {range}",
     "window": "Tramo: {range}",
     "windowLabel": "Inicio del tramo de 30 s",
@@ -1525,7 +1525,7 @@
     "loading": "Cargando el tramo…",
     "sourceOriginal": "Original 30 s",
     "sourcePreset": "{name} 30 s",
-    "sourcePresetEmpty": "Elige un preset listo",
+    "sourcePresetEmpty": "Elige un preset",
     "loudnessMatch": "Igualar volumen",
     "loudnessMatchHint": "Compara al mismo volumen para que el preset más fuerte no parezca mejor solo por sonar más alto.",
     "active": "Activo: {name}",
@@ -1552,7 +1552,8 @@
       "trial": "Preparando el tramo de 30 s…",
       "ready": "Listo para escuchar",
       "count": "{ready} de {total} listos",
-      "estimate": "Cada preset tarda unos 40 s en una canción de 3 a 4 min; las canciones más largas tardan más. Puedes escuchar los que ya estén listos."
+      "estimate": "Cada preset tarda unos 40 s en una canción de 3 a 4 min; las canciones más largas tardan más. Puedes escuchar los que ya estén listos.",
+      "window": "Masterizando 30 s con {name}…"
     },
     "errors": {
       "warmTitle": "No se pudieron preparar las pruebas.",
@@ -1566,8 +1567,8 @@
     "full": {
       "title": "Track completo",
       "badge": "Máster completo · canción entera",
-      "pickPreset": "Elige un preset listo para generar el track completo.",
-      "hint": "Aplica {name} a toda la canción: es el mismo máster que escuchaste en la prueba.",
+      "pickPreset": "Elige un preset y escucha su prueba para generar el track completo.",
+      "hint": "Aplica {name} a toda la canción. El máster completo puede sonar un poco distinto a la prueba de 30 s.",
       "generate": "Generar track completo",
       "rendering": "Preparando el track completo…",
       "ready": "Máster completo listo con {name}.",
@@ -1578,6 +1579,8 @@
         "preparing": "Preparando descarga…",
         "started": "Descarga iniciada. Revisa las descargas de tu navegador."
       }
-    }
+    },
+    "pickLabel": "Preset para probar",
+    "pickPlaceholder": "Elige un preset…"
   }
 }

@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { safeCloseAudioContext } from "@/lib/audioContext";
-import { fetchPreview, PREVIEW_SECONDS, previewTargetKey, type PreviewTarget } from "./previewApi";
+import {
+  fetchPreview,
+  PREVIEW_SECONDS,
+  previewTargetKey,
+  type PreviewAudio,
+  type PreviewTarget,
+} from "./previewApi";
 import { classifyPreviewError, type PreviewErrorKind } from "./previewErrors";
 import { ORIGINAL_KEY } from "./previewGains";
 
@@ -24,6 +30,8 @@ export interface PreviewPlayerOptions {
   gains: Record<string, number>;
   /** Injected in tests; the browser AudioContext otherwise. */
   createContext?: () => AudioContext;
+  /** Loads a preset's window. Default: the slice of its full-track master. */
+  fetchPresetWindow?: (presetId: string, start: number, signal: AbortSignal) => Promise<PreviewAudio>;
 }
 
 interface Voice {
@@ -50,6 +58,7 @@ export function usePreviewPlayer({
   audible,
   gains,
   createContext = browserContext,
+  fetchPresetWindow,
 }: PreviewPlayerOptions) {
   const windowId = `${previewTargetKey(target)}@${windowStart}`;
   const keysId = keys.join("|");
@@ -158,7 +167,11 @@ export function usePreviewPlayer({
       const controller = new AbortController();
       inflight.current.set(key, controller);
       const isOriginal = key === ORIGINAL_KEY;
-      fetchPreview(target, isOriginal ? "original" : "mastered", isOriginal ? null : key, windowStart, controller.signal)
+      const request =
+        !isOriginal && fetchPresetWindow
+          ? fetchPresetWindow(key, windowStart, controller.signal)
+          : fetchPreview(target, isOriginal ? "original" : "mastered", isOriginal ? null : key, windowStart, controller.signal);
+      request
         .then(async (slice) => {
           const buffer = await ctx.decodeAudioData(slice.audio);
           if (controller.signal.aborted) return;
@@ -182,7 +195,7 @@ export function usePreviewPlayer({
           });
         });
     }
-  }, [target, windowStart, windowId, keyList, attempt, createContext, startVoice, stopVoice, stopAll, currentPosition]);
+  }, [target, windowStart, windowId, keyList, attempt, createContext, fetchPresetWindow, startVoice, stopVoice, stopAll, currentPosition]);
 
   // Crossfade: only the gains move, every voice keeps its position.
   useEffect(() => {
@@ -248,5 +261,7 @@ export function usePreviewPlayer({
     setAttempt((n) => n + 1);
   }, []);
 
-  return { playing, loading, error, errorKind, position, duration, servedStart, toggle, retry };
+  const loadedKeys = loaded.windowId === windowId ? loaded.keys : [];
+
+  return { playing, loading, loadedKeys, error, errorKind, position, duration, servedStart, toggle, retry };
 }

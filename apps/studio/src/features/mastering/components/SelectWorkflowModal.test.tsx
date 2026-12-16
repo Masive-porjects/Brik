@@ -11,7 +11,7 @@ const flags = vi.hoisted(() => ({ brik_ai_recommend: false, brik_ai_llm: false, 
 vi.mock("@/features/brik-ai/useBrikFeatures", () => ({ useBrikFeatures: () => flags }));
 const auth = vi.hoisted(() => ({ user: { id: "u-1" } as { id: string } | null }));
 vi.mock("@/features/auth", () => ({ useAuth: () => auth }));
-// Brik IA is for admins (role gating S2); every case below is an admin unless it says otherwise.
+// The role no longer changes the Brik IA option; it is mocked to show that.
 const access = vi.hoisted(() => ({ full: true }));
 vi.mock("@/features/auth/hooks/useHasFullAccess", () => ({ useHasFullAccess: () => access.full }));
 vi.mock("@/i18n/useTranslation", () => ({
@@ -81,27 +81,19 @@ describe("SelectWorkflowModal", () => {
     expect(onConfirm).toHaveBeenCalledWith("manual");
   });
 
-  it("keeps Brik IA visible but locked for a signed-in common user (role gating S2)", () => {
+  it("offers Brik IA te recomienda to a signed-in common user too", () => {
     flags.brik_ai_recommend = true;
     access.full = false;
     const onConfirm = vi.fn();
     render(<SelectWorkflowModal isOpen onConfirm={onConfirm} />);
 
-    // The entry point stays discoverable…
-    expect(screen.getByText("workflow.brikTitle")).toBeTruthy();
-    expect(screen.getByText("workflow.brikAdminBadge")).toBeTruthy();
-    expect(screen.getByText("workflow.statusAdminOnly")).toBeTruthy();
-    expect(screen.getByText("access.aiAdminOnly")).toBeTruthy();
-    // …but it can never be selected.
-    expect(screen.queryByText("workflow.continueBrik")).toBeNull();
-    expect(screen.queryByText("workflow.brikBadge")).toBeNull();
+    expect(screen.getByText("workflow.brikBadge")).toBeTruthy();
+    expect(screen.queryByText("workflow.brikAdminBadge")).toBeNull();
 
-    // Tapping the locked card surfaces the reason as an announced notice.
     fireEvent.click(screen.getByText("workflow.brikTitle"));
-    expect(screen.getByRole("alert").textContent).toContain("access.aiAdminOnly");
+    fireEvent.click(screen.getByText("workflow.continueBrik"));
 
-    fireEvent.click(screen.getByText("workflow.continueManual"));
-    expect(onConfirm).toHaveBeenCalledWith("manual");
+    expect(onConfirm).toHaveBeenCalledWith("ai");
   });
 
   it.each([

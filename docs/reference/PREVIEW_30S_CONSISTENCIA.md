@@ -1,5 +1,7 @@
 # Prueba de 30 s: consistencia con el máster completo
 
+> **Cambio del 2026-12-16 (decisión del owner):** el studio ya no precalienta los 8 presets sobre la canción completa. El usuario elige **un preset a la vez** de una lista, y `POST /session/{id}/preview/render` (o `POST /projects/{id}/preview/render`) masteriza **solo la ventana de 30 s** con los parámetros de ese preset. Es más rápido, pero la ventana mide su propio pico, EQ y loudness, así que el máster completo («Generar track completo», `/process`) puede sonar un poco distinto a la prueba. El render de ventana nunca toca los másters de la sesión y se guarda en caché por entrada, ventana y parámetros (`outputs/previews/{session_id}/`, 12 por sesión). Las rutas de recorte y precalentamiento descritas abajo siguen en el backend, pero el studio ya no las usa para los presets.
+
 Estado: Fase 1 (backend) · Flag: `AUDIOMIND_PREVIEW_30S` (apagado por defecto) · Feature: `odd/tasks/preview-30s.md`, spec S4.
 
 ## Regla

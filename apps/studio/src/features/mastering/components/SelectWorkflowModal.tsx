@@ -16,7 +16,6 @@ import { GhostIcon } from "@/presentation/components/ThemeToggle";
 import { MusicNote } from "@/presentation/components/Player";
 import { useBrikFeatures } from "@/features/brik-ai/useBrikFeatures";
 import { useAuth } from "@/features/auth";
-import { useHasFullAccess } from "@/features/auth/hooks/useHasFullAccess";
 
 interface SelectWorkflowModalProps {
   isOpen: boolean;
@@ -58,47 +57,36 @@ export default function SelectWorkflowModal({
     : !brikFeatures.loaded
       ? "workflow.brikLoadingBadge"
       : "workflow.brikUnavailableBadge";
-  // Brik IA is for admins only (role gating S2): a signed-in common user is
-  // not offered the second option at all.
-  const hasFullAccess = useHasFullAccess();
-  const aiHiddenForRole = Boolean(user) && !hasFullAccess;
-  const aiModeDisabled = !brikEnabled || !user || aiHiddenForRole;
+  // The Brik IA recommendation is for every signed-in user (owner decision
+  // 2026-12-16); only the agent chat and downloads stay admin-only.
+  const aiModeDisabled = !brikEnabled || !user;
 
   // Título para el botón de confirmación según el estado del usuario
-  const buttonTitle = aiModeDisabled && !aiHiddenForRole
+  const buttonTitle = aiModeDisabled
     ? t("workflow.aiTitle", "Asistente IA Autónomo") + " - " + t("workflow.lockedNoticeMessage", "Módulo actualmente apagado: La red de inferencia acústica se integrará en la fase de Agentes Inteligentes.")
     : t("workflow.continueManual", "Continuar al Estudio en Modo Manual");
 
-  // Locked card copy: the card stays VISIBLE for a signed-in common user
-  // (aiHiddenForRole) so the AI entry point is discoverable, and explains that
-  // it needs an admin account instead of disappearing.
-  const lockedBadge = aiHiddenForRole
-    ? t("workflow.brikAdminBadge", "Solo administradores")
-    : brikCopy
+  // Locked card copy: a guest is asked to sign in; while the flags load or
+  // fail, the card still names Brik IA.
+  const lockedBadge = brikCopy
       ? t(lockedBadgeKey)
       : t("workflow.lockedBadge", "Próximamente • Fase 6");
-  const lockedTitle = aiHiddenForRole
-    ? t("workflow.brikTitle", "Brik IA te recomienda")
-    : brikCopy
+  const lockedTitle = brikCopy
       ? t("workflow.brikTitle")
       : t("workflow.aiTitle", "Asistente IA Autónomo");
   const lockedDescription =
-    aiHiddenForRole || brikCopy
+    brikCopy
       ? t("workflow.brikDescription")
       : t(
           "workflow.aiDescription",
           "Un agente neural analiza el espectro sonoro, densidad armónica y rango dinámico para aplicar sugerencias de ecualización y loudness LUFS de forma automatizada.",
         );
-  const lockedNoticeTitle = aiHiddenForRole
-    ? t("workflow.brikAdminTitle", "Función para administradores")
-    : needsAccount
+  const lockedNoticeTitle = needsAccount
       ? t("workflow.brikAccountTitle")
       : brikPending
         ? t("workflow.brikPendingTitle")
         : t("workflow.lockedNoticeTitle", "Módulo actualmente apagado:");
-  const lockedNoticeBody = aiHiddenForRole
-    ? t("access.aiAdminOnly")
-    : needsAccount
+  const lockedNoticeBody = needsAccount
       ? t("workflow.brikAccountMessage")
       : brikPending
         ? t(brikFeatures.failed ? "brik.unavailable" : "workflow.brikLoadingMessage")
@@ -106,9 +94,7 @@ export default function SelectWorkflowModal({
             "workflow.lockedNoticeMessage",
             "La red de inferencia acústica se integrará en la fase de Agentes Inteligentes. Todo el flujo actual opera con precisión analógica en Modo Manual.",
           );
-  const lockedStatus = aiHiddenForRole
-    ? t("workflow.statusAdminOnly", "Requiere cuenta de administrador")
-    : needsAccount
+  const lockedStatus = needsAccount
       ? t("workflow.brikAccountStatus")
       : brikPending
         ? t("workflow.brikPendingStatus")

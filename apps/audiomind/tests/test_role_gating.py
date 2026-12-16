@@ -1,7 +1,7 @@
 """Role gating (S2, S3): AI features and audio downloads are for admins only.
 
-A common user uploads, gets the analysis and the diagnosis, masters and
-listens. Every AI route and every download-only route answers 403
+A common user uploads, gets the analysis, the diagnosis and the Brik IA
+recommendation, masters, tries 30 s windows and listens. Every AI route and every download-only route answers 403
 ``admin_required`` to a signed-in non-admin; an admin keeps today's answer.
 Playback routes and mix polling stay open to every owner.
 """
@@ -41,12 +41,6 @@ ADMIN_REQUIRED = {
 
 #: Every route that only an admin reaches, as ``"METHOD /template"``.
 GATED_ROUTES = {
-    # S2: Brik IA recommendation (``GET /api/brik/features`` stays open).
-    "POST /api/projects/{project_id}/brik/recommendation",
-    "GET /api/projects/{project_id}/brik/recommendation",
-    "PATCH /api/projects/{project_id}/brik/recommendation/{record_id}",
-    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/checkpoint",
-    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/undo",
     # S2: agent chat and RAG search.
     "POST /api/agent/chat",
     "POST /api/agent/rag/search",
@@ -74,16 +68,6 @@ GATED_ROUTES = {
 
 #: One concrete request per gated route: ``(key, method, path, json body)``.
 REQUESTS: list[tuple[str, str, str, Any]] = [
-    ("POST /api/projects/{project_id}/brik/recommendation", "POST",
-     f"/api/projects/{PID}/brik/recommendation", None),
-    ("GET /api/projects/{project_id}/brik/recommendation", "GET",
-     f"/api/projects/{PID}/brik/recommendation", None),
-    ("PATCH /api/projects/{project_id}/brik/recommendation/{record_id}", "PATCH",
-     f"/api/projects/{PID}/brik/recommendation/{REC}", {"decision": "approved"}),
-    ("POST /api/projects/{project_id}/brik/recommendation/{record_id}/checkpoint", "POST",
-     f"/api/projects/{PID}/brik/recommendation/{REC}/checkpoint", None),
-    ("POST /api/projects/{project_id}/brik/recommendation/{record_id}/undo", "POST",
-     f"/api/projects/{PID}/brik/recommendation/{REC}/undo", None),
     ("POST /api/agent/chat", "POST", "/api/agent/chat", {"session_id": SID, "message": "hola"}),
     ("POST /api/agent/rag/search", "POST", "/api/agent/rag/search",
      {"query": "compresion de voces", "mode": "bm25"}),
@@ -114,9 +98,18 @@ REQUESTS: list[tuple[str, str, str, Any]] = [
      "/api/library/masters/download?path=u/t/m.wav&filename=m.wav", None),
 ]
 
-#: Routes that must stay open to every owner (playback, mastering, mix).
+#: Routes that must stay open to every owner (playback, mastering, mix, and
+#: the Brik IA recommendation: owner decision 2026-12-16, every user gets the
+#: proposal after the analysis; the agent, its chat and downloads stay gated).
 OPEN_ROUTES = {
     "GET /api/brik/features",
+    "POST /api/projects/{project_id}/brik/recommendation",
+    "GET /api/projects/{project_id}/brik/recommendation",
+    "PATCH /api/projects/{project_id}/brik/recommendation/{record_id}",
+    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/checkpoint",
+    "POST /api/projects/{project_id}/brik/recommendation/{record_id}/undo",
+    "POST /api/session/{session_id}/preview/render",
+    "POST /api/projects/{project_id}/preview/render",
     "GET /api/projects/{project_id}/media",
     "GET /api/projects/{project_id}/album/media/{asset_id}",
     "POST /api/projects/{project_id}/masters",

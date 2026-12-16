@@ -235,7 +235,7 @@ export default function ModuleDock({
            48px size. The old `scale-[0.62]` squeezed ~614px into 381px, which
            still overflowed every viewport ≤375px and left ~30px tap targets.
            Telemetry tiles need room: from md, or from lg when the analysis
-           panel takes 320px on the right; the 8 modules alone (~430px) fit. */
+           panel takes 320px on the right; the module tiles alone (~430px) fit. */
         className="glass-elevated pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-neutral-700 px-3 py-2 backdrop-blur-md sm:flex-nowrap"
         style={{
           boxShadow: "var(--shadow-heavy)",

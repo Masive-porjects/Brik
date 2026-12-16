@@ -1,7 +1,8 @@
 /**
- * The 30 s preset preview panel (preview-30s T3b): window selector (S1),
- * loudness-matched A/B (S3), preset grid with per-preset status (S5), the
- * "30 s trial" label (S6) and the active / previous trial (S7).
+ * The 30 s trial panel, one preset at a time (owner decision 2026-12-16):
+ * window selector (S1), a list of presets where only the chosen one is
+ * rendered on the window, loudness-matched A/B (S3), the "30 s trial" label
+ * (S6), the active / previous trial (S7), errors (S8) and the full track (S10).
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,32 +15,38 @@ vi.mock("@/i18n", () => ({
   }),
 }));
 
-type PreviewState = Record<string, unknown>;
-let preview: PreviewState;
-const previewCalls: Array<Record<string, unknown>> = [];
-vi.mock("./usePresetPreview", () => ({
-  usePresetPreview: (options: Record<string, unknown>) => {
-    previewCalls.push(options);
-    return preview;
-  },
-}));
-
-const playerCalls: Array<Record<string, unknown>> = [];
+type PlayerOptions = Record<string, unknown> & {
+  keys: string[];
+  windowStart: number;
+  audible: string | null;
+  gains: Record<string, number>;
+  fetchPresetWindow: (id: string, start: number, signal: AbortSignal) => Promise<unknown>;
+};
+const playerCalls: PlayerOptions[] = [];
 const idlePlayer = () => ({
   playing: false,
   loading: false,
+  loadedKeys: ["original"] as string[],
   error: null as string | null,
   errorKind: null as string | null,
   position: 0,
+  duration: 30,
+  servedStart: null as number | null,
   toggle: vi.fn(),
   retry: vi.fn(),
 });
 let player = idlePlayer();
 vi.mock("./usePreviewPlayer", () => ({
-  usePreviewPlayer: (options: Record<string, unknown>) => {
+  usePreviewPlayer: (options: PlayerOptions) => {
     playerCalls.push(options);
     return player;
   },
+}));
+
+const renderPreview = vi.fn();
+vi.mock("./previewApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./previewApi")>()),
+  renderPreview: (...a: unknown[]) => renderPreview(...a),
 }));
 
 const fetchDownloadUrl = vi.fn();
@@ -53,44 +60,9 @@ import { ApiError } from "@/adapters/api/client";
 import en from "@/i18n/locales/en.json";
 import es from "@/i18n/locales/es.json";
 import { DEFAULT_PARAMS, type SessionData } from "@/lib/api";
+import { PRESETS } from "@/presentation/components/ModulePanel";
 import PresetPreviewPanel from "./PresetPreviewPanel";
 import { ORIGINAL_KEY } from "./previewGains";
-
-function master(lufs: number, status = "completed", progress = 1) {
-  return { preset_id: "x", status, progress, master_result: { integrated_lufs: lufs } };
-}
-
-function basePreview(): PreviewState {
-  return {
-    favorites: [],
-    toggleFavorite: vi.fn(),
-    statuses: {
-      universal: "ready",
-      fuego: "processing",
-      claridad: "queued",
-      cinta: "idle",
-      natural: "error",
-      espacial: "idle",
-      cinematico: "idle",
-      empuje: "ready",
-    },
-    presetMasters: {
-      universal: master(-14),
-      fuego: master(-9, "processing", 0.42),
-      empuje: master(-9),
-    },
-    warm: vi.fn(),
-    warming: false,
-    error: null,
-    errorKind: null,
-    windowStart: 40,
-    setWindowStart: vi.fn(),
-    activeId: null,
-    previousId: null,
-    select: vi.fn(),
-    restorePrevious: vi.fn(),
-  };
-}
 
 const DEMO = { mode: "demo", sessionId: "sid" } as const;
 const PROJECT = { mode: "project", projectId: "proj-1" } as const;
@@ -103,21 +75,41 @@ function renderPanel(fullTrack: Partial<ComponentProps<typeof PresetPreviewPanel
       target={DEMO}
       durationSeconds={200}
       originalLufs={-18}
-      presetParamsFor={(params) => ({ ...DEFAULT_PARAMS, ...params })}
+      presetParamsFor={(params) => ({ ...DEFAULT_PARAMS, ...params, target_lufs_db: -11 })}
       studio={{ read: async () => ({}) as SessionData, download: studioDownload }}
       {...fullTrack}
     />,
   );
 }
 
-const card = (id: string) =>
-  screen.getByRole("group", { name: `mastering.presets.${id}.name` });
+const lastPlayer = () => playerCalls[playerCalls.length - 1];
+const picker = () => screen.getByRole("combobox", { name: "preview.pickLabel" });
+
+/** Picks a preset from the list (the window is not rendered yet). */
+function pick(id: string) {
+  fireEvent.change(picker(), { target: { value: id } });
+}
+
+/** Picks a preset and lets its window render and load, as the player would. */
+async function pickReady(id: string, lufs = -9, originalLufs = -18) {
+  pick(id);
+  renderPreview.mockResolvedValueOnce({
+    audio: new ArrayBuffer(8),
+    start: lastPlayer().windowStart,
+    duration: 30,
+    lufs,
+    originalLufs,
+  });
+  player = { ...player, loadedKeys: [ORIGINAL_KEY, id] };
+  await act(async () => {
+    await lastPlayer().fetchPresetWindow(id, lastPlayer().windowStart, new AbortController().signal);
+  });
+}
 
 beforeEach(() => {
-  preview = basePreview();
   player = idlePlayer();
   playerCalls.length = 0;
-  previewCalls.length = 0;
+  renderPreview.mockReset();
   studioDownload.mockReset();
   fetchDownloadUrl.mockReset();
 });
@@ -134,169 +126,126 @@ describe("PresetPreviewPanel", () => {
     renderPanel();
     const slider = screen.getByRole("slider", { name: "preview.windowLabel" });
     expect(slider).toHaveProperty("max", "170");
-    expect(screen.getByText("preview.window 0:40 – 1:10")).toBeTruthy();
+    expect(screen.getByText("preview.window 0:00 – 0:30")).toBeTruthy();
 
     fireEvent.change(slider, { target: { value: "95" } });
     expect(screen.getByText("preview.window 1:35 – 2:05")).toBeTruthy();
-    act(() => vi.advanceTimersByTime(400));
-    expect(preview.setWindowStart).toHaveBeenCalledWith(95);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(lastPlayer().windowStart).toBe(95);
   });
 
-  it("shows each preset's status and lets ready presets play while others render (S5)", () => {
+  it("lists the 8 presets to pick one at a time, with no grid and nothing rendered yet", () => {
     renderPanel();
-    expect(within(card("universal")).getByText("preview.status.ready")).toBeTruthy();
-    expect(within(card("fuego")).getByText("preview.status.processing 42")).toBeTruthy();
-    expect(within(card("claridad")).getByText("preview.status.queued")).toBeTruthy();
-    expect(within(card("cinta")).getByText("preview.status.idle")).toBeTruthy();
-    expect(within(card("natural")).getByText("preview.status.error")).toBeTruthy();
 
-    const fuego = within(card("fuego")).getByRole("button", { name: /mastering.presets.fuego.name/ });
-    expect(fuego).toHaveProperty("disabled", true);
-    fireEvent.click(within(card("empuje")).getByRole("button", { name: /mastering.presets.empuje.name/ }));
-    expect(preview.select).toHaveBeenCalledWith("empuje");
+    const options = within(picker()).getAllByRole("option");
+    expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(["", ...PRESETS.map((p) => p.id)]);
+    expect(screen.queryByRole("list", { name: "preview.grid" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "preview.prepare" })).toBeNull();
+    expect(lastPlayer().keys).toEqual([ORIGINAL_KEY]);
+    expect(renderPreview).not.toHaveBeenCalled();
   });
 
-  it("toggles a preset as favorite from its star (S5)", () => {
-    preview.favorites = ["cinta"];
+  it("renders only the chosen preset on the window, with the parameters /process would get", async () => {
     renderPanel();
-    const cintaStar = within(card("cinta")).getByRole("button", { name: "preview.favorite" });
-    expect(cintaStar.getAttribute("aria-pressed")).toBe("true");
-    const fuegoStar = within(card("fuego")).getByRole("button", { name: "preview.favorite" });
-    expect(fuegoStar.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(fuegoStar);
-    expect(preview.toggleFavorite).toHaveBeenCalledWith("fuego");
+    pick("empuje");
+
+    expect(lastPlayer().keys).toEqual([ORIGINAL_KEY, "empuje"]);
+    renderPreview.mockResolvedValueOnce({ audio: new ArrayBuffer(8), start: 0, duration: 30, lufs: -9, originalLufs: -18 });
+    await act(async () => {
+      await lastPlayer().fetchPresetWindow("empuje", 0, new AbortController().signal);
+    });
+
+    const empuje = PRESETS.find((p) => p.id === "empuje")!;
+    expect(renderPreview).toHaveBeenCalledWith(
+      DEMO,
+      "empuje",
+      { ...DEFAULT_PARAMS, ...empuje.params, target_lufs_db: -11 },
+      0,
+      expect.any(AbortSignal),
+    );
   });
 
-  it("prepares the previews and offers a retry when the warm-up fails (S5)", () => {
-    const first = renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "preview.prepare" }));
-    expect(preview.warm).toHaveBeenCalledTimes(1);
-    first.unmount();
-
-    preview = { ...basePreview(), error: "boom" };
+  it("says the 30 s window is being mastered, then that it is ready", async () => {
     renderPanel();
-    const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("preview.errors.warmTitle")).toBeTruthy();
-    expect(within(alert).getByText("preview.errors.generic")).toBeTruthy();
-    fireEvent.click(within(alert).getByRole("button", { name: "preview.retry" }));
-    expect(preview.warm).toHaveBeenCalledTimes(1);
+    player = { ...player, loading: true };
+    pick("fuego");
+    expect(screen.getByRole("status").textContent).toContain("preview.stage.window mastering.presets.fuego.name");
+
+    player = { ...player, loading: false };
+    await pickReady("fuego");
+    expect(screen.getByRole("status").textContent).toContain("preview.stage.ready");
   });
 
   it("always says the player is a 30 s trial, with the window times (S6)", () => {
     renderPanel();
-    expect(screen.getByText("preview.badge 0:40 – 1:10")).toBeTruthy();
+    expect(screen.getByText("preview.badge 0:00 – 0:30")).toBeTruthy();
   });
 
-  it("shows the active preset and enables 'back to previous' only when there is one (S7)", () => {
-    const first = renderPanel();
-    expect(screen.getByText("preview.noneActive")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "preview.restorePrevious" })).toHaveProperty("disabled", true);
-    first.unmount();
-
-    preview = { ...basePreview(), activeId: "empuje", previousId: "universal" };
+  it("compares the original and the active preset loudness-matched on the window, with a toggle (S3)", async () => {
     renderPanel();
-    expect(screen.getByText("preview.active mastering.presets.empuje.name")).toBeTruthy();
-    const restore = screen.getByRole("button", { name: "preview.restorePrevious" });
-    expect(restore).toHaveProperty("disabled", false);
-    fireEvent.click(restore);
-    expect(preview.restorePrevious).toHaveBeenCalledTimes(1);
-  });
+    await pickReady("empuje", -9, -18);
 
-  it("compares the original and the active preset loudness-matched by default, with a toggle (S3)", () => {
-    preview = { ...basePreview(), activeId: "empuje", previousId: "universal" };
-    renderPanel();
-    let last = playerCalls[playerCalls.length - 1];
-    expect(last.audible).toBe("empuje");
-    expect(last.keys).toEqual([ORIGINAL_KEY, "empuje", "universal"]);
-    const gains = last.gains as Record<string, number>;
-    expect(20 * Math.log10(gains.empuje)).toBeCloseTo(-9, 6);
-    expect(20 * Math.log10(gains.universal)).toBeCloseTo(-4, 6);
+    expect(lastPlayer().audible).toBe("empuje");
+    const matched = lastPlayer().gains;
+    expect(matched[ORIGINAL_KEY] < 1 || matched.empuje < 1).toBe(true);
+
+    fireEvent.click(screen.getByRole("switch", { name: "preview.loudnessMatch" }));
+    expect(lastPlayer().gains).toEqual({ [ORIGINAL_KEY]: 1, empuje: 1 });
 
     fireEvent.click(screen.getByRole("button", { name: "preview.sourceOriginal" }));
-    last = playerCalls[playerCalls.length - 1];
-    expect(last.audible).toBe(ORIGINAL_KEY);
-
-    const matching = screen.getByRole("switch", { name: "preview.loudnessMatch" });
-    expect(matching.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(matching);
-    last = playerCalls[playerCalls.length - 1];
-    expect(Object.values(last.gains as Record<string, number>)).toEqual([1, 1, 1]);
-  });
-});
-
-describe("PresetPreviewPanel staged progress and errors (S8)", () => {
-  it("shows the stage being waited on, with the render percent and an approximate wait", () => {
-    renderPanel();
-    const status = screen.getByRole("status");
-    expect(within(status).getByText("preview.stage.rendering mastering.presets.fuego.name 42")).toBeTruthy();
-    expect(within(status).getByText("preview.stage.count 2 5")).toBeTruthy();
-    expect(within(status).getByText("preview.stage.estimate")).toBeTruthy();
+    expect(lastPlayer().audible).toBe(ORIGINAL_KEY);
   });
 
-  it("says the request is on its way, then the trial is loading, then it is ready", () => {
-    preview = { ...basePreview(), warming: true };
-    const first = renderPanel();
-    expect(within(screen.getByRole("status")).getByText("preview.stage.requesting")).toBeTruthy();
-    first.unmount();
-
-    const settled = { universal: "ready", fuego: "ready", claridad: "idle", cinta: "idle", natural: "idle", espacial: "idle", cinematico: "idle", empuje: "idle" };
-    preview = { ...basePreview(), statuses: settled };
-    player.loading = true;
-    const second = renderPanel();
-    expect(within(screen.getByRole("status")).getByText("preview.stage.trial")).toBeTruthy();
-    expect(screen.queryByText("preview.stage.estimate")).toBeNull();
-    second.unmount();
-
-    player.loading = false;
+  it("plays the original until the chosen preset's window has rendered", () => {
     renderPanel();
-    expect(within(screen.getByRole("status")).getByText("preview.stage.ready")).toBeTruthy();
+    pick("empuje");
+    expect(lastPlayer().audible).toBe(ORIGINAL_KEY);
+    expect(screen.getByRole("button", { name: "preview.sourcePreset mastering.presets.empuje.name" })).toHaveProperty("disabled", true);
   });
 
-  it("offers a retry and another 30 s window when the slice failed, and keeps play enabled", () => {
-    player.error = "slow";
-    player.errorKind = "timeout";
+  it("shows the active preset and goes back to the previous one (S7)", async () => {
     renderPanel();
+    expect(screen.getByText("preview.noneActive")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "preview.restorePrevious" })).toHaveProperty("disabled", true);
+
+    pick("universal");
+    pick("cinta");
+    expect(await screen.findByText("preview.active mastering.presets.cinta.name")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "preview.restorePrevious" }));
+    expect(await screen.findByText("preview.active mastering.presets.universal.name")).toBeTruthy();
+    expect((picker() as HTMLSelectElement).value).toBe("universal");
+  });
+
+  it("offers a retry and another 30 s window when the window failed", () => {
+    vi.useFakeTimers();
+    player = { ...idlePlayer(), error: "boom", errorKind: "timeout" };
+    renderPanel();
+
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("preview.errors.windowTitle")).toBeTruthy();
     expect(within(alert).getByText("preview.errors.timeout")).toBeTruthy();
-
     fireEvent.click(within(alert).getByRole("button", { name: "preview.retry" }));
-    expect(player.retry).toHaveBeenCalledTimes(1);
+    expect(player.retry).toHaveBeenCalled();
 
     fireEvent.click(within(alert).getByRole("button", { name: "preview.anotherWindow" }));
-    expect(preview.setWindowStart).toHaveBeenCalledWith(70);
-
-    const play = screen.getByRole("button", { name: "preview.play" });
-    expect(play).toHaveProperty("disabled", false);
-    fireEvent.click(play);
-    expect(player.retry).toHaveBeenCalledTimes(2);
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(lastPlayer().windowStart).toBe(30);
   });
 
-  it("explains a lost session plainly and suggests uploading again, with nothing to retry", () => {
-    preview = { ...basePreview(), error: "Session not found", errorKind: "sessionLost" };
-    renderPanel();
-    const alert = screen.getByRole("alert");
-    expect(within(alert).getByText("preview.errors.sessionLost")).toBeTruthy();
-    expect(within(alert).queryByRole("button")).toBeNull();
-    expect(screen.getByRole("button", { name: "preview.prepare" })).toHaveProperty("disabled", false);
-  });
-
-  it("retries the warm-up on its own while the track is still analyzed", () => {
+  it("retries the window on its own while the track is still analyzed", () => {
     vi.useFakeTimers();
-    preview = { ...basePreview(), error: "still analyzing", errorKind: "analyzing" };
+    player = { ...idlePlayer(), error: "busy", errorKind: "analyzing" };
     renderPanel();
-    expect(within(screen.getByRole("alert")).getByText("preview.errors.analyzing")).toBeTruthy();
-    expect(preview.warm).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(preview.warm).toHaveBeenCalledTimes(1);
-    expect(preview.warm).toHaveBeenCalledWith();
-  });
 
-  it("retries a failed preset on its own from its card", () => {
-    renderPanel();
-    fireEvent.click(within(card("natural")).getByRole("button", { name: "preview.retryPreset" }));
-    expect(preview.warm).toHaveBeenCalledWith(["natural"]);
-    expect(within(card("fuego")).queryByRole("button", { name: "preview.retryPreset" })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(5_100);
+    });
+    expect(player.retry).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -334,7 +283,7 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     expect(screen.queryByRole("region", { name: "preview.full.title" })).toBeNull();
   });
 
-  it("applies the active ready preset as the full master from 'Generate full track'", () => {
+  it("applies the active ready preset as the full master from 'Generate full track'", async () => {
     const onUseForFullTrack = vi.fn();
     const first = renderPanel({ onUseForFullTrack });
     expect(
@@ -343,16 +292,16 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     expect(within(region()).getByText("preview.full.pickPreset")).toBeTruthy();
     first.unmount();
 
-    preview = { ...basePreview(), activeId: "empuje" };
     renderPanel({ onUseForFullTrack });
-    expect(within(region()).getByText("preview.full.hint mastering.presets.empuje.name")).toBeTruthy();
+    await pickReady("empuje");
+    expect(await within(region()).findByText("preview.full.hint mastering.presets.empuje.name")).toBeTruthy();
     fireEvent.click(within(region()).getByRole("button", { name: "preview.full.generate" }));
     expect(onUseForFullTrack).toHaveBeenCalledWith("empuje");
   });
 
-  it("says the full track is rendering and keeps the action disabled meanwhile", () => {
-    preview = { ...basePreview(), activeId: "empuje" };
+  it("says the full track is rendering and keeps the action disabled meanwhile", async () => {
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", fullTrackBusy: true });
+    await pickReady("empuje");
     expect(within(region()).getByText("preview.full.rendering")).toBeTruthy();
     expect(
       within(region()).getByRole("button", { name: "preview.full.generate" }),
@@ -360,13 +309,13 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     expect(within(region()).queryByRole("button", { name: "preview.full.download" })).toBeNull();
   });
 
-  it("labels the full master apart from the 30 s trial (S6)", () => {
-    preview = { ...basePreview(), activeId: "empuje" };
+  it("labels the full master apart from the 30 s trial (S6)", async () => {
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: true });
+    await pickReady("empuje");
     expect(within(region()).getByText("preview.full.badge")).toBeTruthy();
     expect(within(region()).getByRole("button", { name: "preview.full.download" })).toBeTruthy();
     expect(within(region()).queryByText(/^preview\.badge/)).toBeNull();
-    expect(screen.getByText("preview.badge 0:40 – 1:10")).toBeTruthy();
+    expect(screen.getByText("preview.badge 0:00 – 0:30")).toBeTruthy();
 
     for (const locale of [es, en]) {
       const { badge, full } = locale.preview;
@@ -383,8 +332,8 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     const hrefs = captureLinkClicks();
     let answer!: (value: typeof SIGNED) => void;
     fetchDownloadUrl.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    preview = { ...basePreview(), activeId: "empuje" };
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: true });
+    await pickReady("empuje");
 
     fireEvent.click(within(region()).getByRole("button", { name: "preview.full.download" }));
     expect(within(region()).getByText("preview.full.stage.preparing")).toBeTruthy();
@@ -401,8 +350,8 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     const urls = stubObjectUrls();
     fetchDownloadUrl.mockRejectedValue(new ApiError("unavailable", 503));
     studioDownload.mockResolvedValue(new Blob(["RIFF"], { type: "audio/wav" }));
-    preview = { ...basePreview(), activeId: "empuje" };
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: true });
+    await pickReady("empuje");
 
     fireEvent.click(within(region()).getByRole("button", { name: "preview.full.download" }));
 
@@ -417,8 +366,8 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     captureLinkClicks();
     fetchDownloadUrl.mockRejectedValue(new ApiError("unavailable", 503));
     studioDownload.mockRejectedValue(new TypeError("Failed to fetch"));
-    preview = { ...basePreview(), activeId: "empuje" };
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: true });
+    await pickReady("empuje");
 
     fireEvent.click(within(region()).getByRole("button", { name: "preview.full.download" }));
 
@@ -435,16 +384,16 @@ describe("PresetPreviewPanel full track and delivery (S6, S8, S10)", () => {
     expect(fetchDownloadUrl).toHaveBeenCalledTimes(2);
   });
 
-  it("offers no download to a user who may not download (role gating S3)", () => {
-    preview = { ...basePreview(), activeId: "empuje" };
+  it("offers no download to a user who may not download (role gating S3)", async () => {
     renderPanel({ onUseForFullTrack: vi.fn(), fullTrackPresetId: "empuje", canDownload: false });
+    await pickReady("empuje");
     expect(within(region()).queryByRole("button", { name: "preview.full.download" })).toBeNull();
     expect(within(region()).getByText("preview.full.downloadAdminOnly")).toBeTruthy();
   });
 });
 
 describe("PresetPreviewPanel for a signed-in user's project (S14)", () => {
-  it("renders the grid and asks every preview and the signed URL by project", async () => {
+  it("renders the windows and asks the signed URL by project", async () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     fetchDownloadUrl.mockResolvedValue({
       url: "https://r2.test/masters/empuje.wav?sig=1",
@@ -452,17 +401,15 @@ describe("PresetPreviewPanel for a signed-in user's project (S14)", () => {
       expires_in: 900,
       size_bytes: 1,
     });
-    preview = { ...basePreview(), activeId: "empuje" };
-
     renderPanel({
       target: PROJECT,
       onUseForFullTrack: vi.fn(),
       fullTrackPresetId: "empuje",
       canDownload: true,
     });
+    await pickReady("empuje");
 
-    expect(card("universal")).toBeTruthy();
-    expect(previewCalls.at(-1)?.target).toEqual(PROJECT);
+    expect(renderPreview).toHaveBeenCalledWith(PROJECT, "empuje", expect.any(Object), 0, expect.any(AbortSignal));
     expect(playerCalls.at(-1)?.target).toEqual(PROJECT);
     const region = screen.getByRole("region", { name: "preview.full.title" });
     fireEvent.click(within(region).getByRole("button", { name: "preview.full.download" }));

@@ -69,6 +69,7 @@ STAGES: tuple[str, ...] = (
     "upload",
     "analysis",
     "preview.slice",
+    "preview.render",
     "preview.warm",
     "master.render",
     "download.stream",

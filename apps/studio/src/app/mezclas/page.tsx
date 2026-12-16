@@ -132,8 +132,8 @@ function MezclasContent() {
           originalLufs={previewAnalysis.integrated_lufs ?? null}
           presetParamsFor={workflow.presetParamsFor}
           studio={workflow.studio}
-          // S10: the validated preset becomes the session's full master. A
-          // warmed preset is served from its file, with no new render.
+          // S10: the chosen preset masters the whole song as the session's
+          // full master (the 30 s trial only rendered its window).
           onUseForFullTrack={(presetId) =>
             workflow.handlePresetSelect(
               PRESETS.find((preset) => preset.id === presetId)?.params ?? DEFAULT_PARAMS,
@@ -148,11 +148,6 @@ function MezclasContent() {
         />
       </PanelErrorBoundary>
     ) : null;
-  // A common user never enters Brik IA: `?mode=ai` falls back to the manual
-  // studio once the role is known.
-  if (!authLoading && !hasFullAccess && masteringMode === "ai") {
-    setMasteringMode("manual");
-  }
   const { brikOn, brikOpen, setBrikOpen, showUnavailable, showComingSoon, showManual } = useBrikEntry(
     masteringMode,
     setMasteringMode,
@@ -877,7 +872,8 @@ function MezclasContent() {
                 onCorrect={(body) => void brik.refresh(body)}
                 onConfirmHeard={() => void brik.confirmHeard()}
                 onUndo={() => void brik.undo()}
-                onDownload={() => void workflow.handleDownload("wav")}
+                // Downloads are for admins only; a common user is told so.
+                onDownload={hasFullAccess ? () => void workflow.handleDownload("wav") : undefined}
                 mixAnalysis={workflow.session?.mix_analysis ?? null}
                 mixSkipped={brik.mixSkipped}
                 targetOptions={brikFeatures.master_genre_targets === true}

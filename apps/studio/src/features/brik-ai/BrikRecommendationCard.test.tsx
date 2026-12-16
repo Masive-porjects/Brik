@@ -309,6 +309,26 @@ describe("BrikRecommendationCard", () => {
       expect(h.onDownload).toHaveBeenCalledOnce();
     });
 
+    it("tells a user who may not download that the download is for admins", () => {
+      const h = renderCard(brikRecord({ decision: "approved", result: RESULT }), "done");
+      cleanup();
+      render(
+        <BrikRecommendationCard
+          record={brikRecord({ decision: "approved", result: RESULT })}
+          phase="done"
+          progress={40}
+          error={null}
+          {...h}
+          onDownload={undefined}
+        />,
+      );
+
+      expect(screen.getByTestId("brik-download-locked").textContent).toBe(
+        "preview.full.downloadAdminOnly",
+      );
+      expect(screen.queryByText("brik.next.downloadAction")).toBeNull();
+    });
+
     it("shows each engineer decision of the mix with its reason (Bloque 6 Q2)", () => {
       const mixAnalysis = {
         engineer_decisions: [

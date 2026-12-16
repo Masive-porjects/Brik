@@ -14,12 +14,22 @@ background, one preset after another in the order the studio asks
 listening to never moves. Each entry records the parameters it was rendered
 with, and ``/process`` of a warmed preset serves that same file.
 
-Both routes are dark (404) while ``settings.preview_30s`` is off.
+``POST /session/{id}/preview/render`` is the light trial of one preset: it
+masters ONLY the 30 s window of the selected input (mix or original) with the
+parameters the studio sends, and serves it. It is quick, and it never touches
+the session's masters, but a window mastered alone measures its own peak, EQ
+energies and loudness, so the full master can sound slightly different. The
+full song is mastered only by ``/process`` ("Generar track completo").
+
+Every route is dark (404) while ``settings.preview_30s`` is off.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import io
+import json
 from pathlib import Path
 
 import soundfile as sf
@@ -42,6 +52,7 @@ from audiomind.models.audio import (
     ProcessingStatus,
     SessionData,
 )
+from audiomind.processing.loudness import measure_lufs
 from audiomind.processing.presets import PRESET_CHAINS
 from audiomind.services import demo_guard, session_fencing, stage_metrics
 from audiomind.services.session_fencing import FenceToken
@@ -155,6 +166,203 @@ async def serve_preview(
             "Content-Disposition": f'inline; filename="{file_prefix}_{label}_preview.wav"',
         },
     )
+
+
+# ── Window render: one preset on the 30 s window only ─────────────────
+
+#: Window renders kept per session (oldest removed first).
+WINDOW_RENDERS_KEPT = 12
+
+
+class RenderRequest(BaseModel):
+    """One preset to try on a window, with the parameters ``/process`` would get."""
+
+    preset_id: str
+    params: MasteringParameters = Field(default_factory=MasteringParameters)
+    start: float = Field(default=0.0, ge=0.0)
+    duration: float = Field(default=PREVIEW_MAX_SECONDS, gt=0.0, le=PREVIEW_MAX_SECONDS)
+    #: Same meaning as ``/process?source=``; omitted = the same smart choice.
+    source: MasterSource | None = None
+
+
+def _window_key(body: RenderRequest, input_path: Path, source: str) -> str:
+    """Cache key: same input file, source, window and parameters = same render."""
+    stat = input_path.stat()
+    payload = json.dumps(
+        {
+            "preset": body.preset_id,
+            "params": body.params.model_dump(mode="json"),
+            "source": source,
+            "input": [str(input_path), stat.st_size, stat.st_mtime_ns],
+            "start": round(body.start, 3),
+            "duration": round(body.duration, 3),
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()[:24]
+
+
+def _prune_window_renders(folder: Path, keep: int = WINDOW_RENDERS_KEPT) -> None:
+    """Keep the ``keep`` newest renders of a session; never raises."""
+    try:
+        renders = sorted(folder.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in renders[keep:]:
+            old.unlink(missing_ok=True)
+            old.with_suffix(".json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _render_window_file(
+    input_path: Path,
+    output: Path,
+    params: MasteringParameters,
+    analysis: object,
+    start_s: float,
+    duration_s: float,
+) -> dict[str, float]:
+    """Master the window ``[start, start + duration)`` of ``input_path`` alone.
+
+    Writes ``output`` (float WAV) and returns the real window and the loudness
+    of the original window and of its master, for the studio's level match.
+    """
+    from audiomind.processing.engine import process_audio  # heavy: lazy
+
+    with sf.SoundFile(str(input_path)) as source:
+        sample_rate = source.samplerate
+        start, length = window_frames(source.frames, sample_rate, start_s, duration_s)
+        source.seek(start)
+        excerpt = source.read(length, dtype="float32", always_2d=True)
+
+    work = output.with_name(f"{output.stem}.in.wav")
+    temp = output.with_name(f"{output.stem}.tmp.wav")
+    try:
+        sf.write(str(work), excerpt, sample_rate, subtype="FLOAT")
+        process_audio(
+            input_path=work,
+            output_path=temp,
+            params=params,
+            analysis_result=analysis,  # type: ignore[arg-type]
+        )
+        mastered, mastered_sr = sf.read(str(temp), dtype="float32", always_2d=True)
+        temp.replace(output)
+    finally:
+        work.unlink(missing_ok=True)
+        temp.unlink(missing_ok=True)
+
+    return {
+        "start": start / sample_rate,
+        "duration": length / sample_rate,
+        "original_lufs": float(measure_lufs(excerpt.T, sample_rate)),
+        "lufs": float(measure_lufs(mastered.T, mastered_sr)),
+    }
+
+
+async def render_window(
+    session: SessionData, body: RenderRequest, *, file_prefix: str
+) -> Response:
+    """The body of every window render route (session or project).
+
+    Refused like warm-up: an unknown preset or a reference match is a 422, a
+    track still being analyzed a 409, a missing input a 400, a strict-mode
+    input QC rejection a 422. The render is cached per session by input,
+    window and parameters, so asking again plays at once.
+    """
+    if body.preset_id not in PRESET_CHAINS:
+        raise HTTPException(status_code=422, detail=f"Unknown preset: {body.preset_id}")
+    if body.params.reference_match_enabled:
+        raise HTTPException(
+            status_code=422, detail="Reference match masters cannot be previewed"
+        )
+    if session.status == ProcessingStatus.ANALYZING:
+        raise HTTPException(
+            status_code=409, detail="The track is still being analyzed. Try again shortly."
+        )
+
+    master_input = await _resolve_master_input(session, body.source)
+    if not master_input.input_path or not Path(master_input.input_path).exists():
+        raise HTTPException(status_code=400, detail="No audio file found for this session")
+    input_path = Path(master_input.input_path)
+    # ``session.analysis`` describes the uploaded original only (see /process).
+    analysis = session.analysis if master_input.source == "original" else None
+
+    folder = settings.output_dir / "previews" / session.session_id
+    key = _window_key(body, input_path, master_input.source)
+    output = folder / f"{key}.wav"
+    meta_path = output.with_suffix(".json")
+
+    with stage_metrics.stage(
+        "preview.render",
+        session_id=session.session_id,
+        preset_id=body.preset_id,
+        source=master_input.source,
+    ) as timed:
+        meta: dict[str, float] | None = None
+        if output.exists() and meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text())
+                output.touch()
+            except (OSError, ValueError):
+                meta = None
+        if meta is None:
+            folder.mkdir(parents=True, exist_ok=True)
+
+            def _run() -> dict[str, float]:
+                with demo_guard.gate():
+                    return _render_window_file(
+                        input_path, output, body.params, analysis, body.start, body.duration
+                    )
+
+            try:
+                meta = await asyncio.get_running_loop().run_in_executor(
+                    demo_guard.DSP_THREAD_POOL, _run
+                )
+            except Exception as e:
+                from audiomind.processing.engine import InputQcError
+
+                if isinstance(e, InputQcError):
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                raise HTTPException(
+                    status_code=500, detail=f"Preview render failed: {e}"
+                ) from e
+            try:
+                meta_path.write_text(json.dumps(meta))
+            except OSError:
+                pass
+            _prune_window_renders(folder)
+
+        content, _, _ = slice_wav(output, 0.0, PREVIEW_MAX_SECONDS)
+        timed.label(size_bytes=len(content))
+
+    return Response(
+        content=content,
+        media_type="audio/wav",
+        headers={
+            "X-Preview-Start": f"{meta['start']:.3f}",
+            "X-Preview-Duration": f"{meta['duration']:.3f}",
+            "X-Preview-Lufs": f"{meta['lufs']:.2f}",
+            "X-Preview-Original-Lufs": f"{meta['original_lufs']:.2f}",
+            "Content-Disposition": (
+                f'inline; filename="{file_prefix}_{body.preset_id}_preview.wav"'
+            ),
+        },
+    )
+
+
+@router.post("/session/{session_id}/preview/render")
+async def render_preview(
+    session_id: str,
+    body: RenderRequest,
+    session: OwnedSession,
+    _feature: None = Depends(require_preview_feature),
+    _: object = Depends(require_license),
+) -> Response:
+    """Master only the 30 s window with one preset and serve it (WAV).
+
+    ``X-Preview-Lufs`` and ``X-Preview-Original-Lufs`` give the loudness of
+    the mastered and the original window, for the studio's level match.
+    """
+    return await render_window(session, body, file_prefix=session_id)
 
 
 class WarmItem(BaseModel):

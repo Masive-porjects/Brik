@@ -11,6 +11,7 @@ import {
   previewTargetKey,
   PREVIEW_TIMEOUT_MS,
   PreviewTimeoutError,
+  renderPreview,
   warmPreviews,
   type PreviewTarget,
 } from "./previewApi";
@@ -145,5 +146,43 @@ describe("warmPreviews", () => {
     const outcome = expect(pending).rejects.toBeInstanceOf(PreviewTimeoutError);
     await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
     await outcome;
+  });
+});
+
+describe("renderPreview (one preset on the 30 s window)", () => {
+  it("posts the preset, its parameters and the window, and reads the loudness headers", async () => {
+    apiRequest.mockResolvedValueOnce(
+      new Response(new ArrayBuffer(4), {
+        headers: {
+          "X-Preview-Start": "12.000",
+          "X-Preview-Duration": "30.000",
+          "X-Preview-Lufs": "-9.40",
+          "X-Preview-Original-Lufs": "-17.10",
+        },
+      }),
+    );
+
+    const rendered = await renderPreview(PROJECT, "fuego", DEFAULT_PARAMS, 12);
+
+    const [url, init] = apiRequest.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.test/api/projects/p%201/preview/render");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      preset_id: "fuego",
+      params: DEFAULT_PARAMS,
+      start: 12,
+      duration: 30,
+    });
+    expect(rendered).toMatchObject({ start: 12, duration: 30, lufs: -9.4, originalLufs: -17.1 });
+  });
+
+  it("reports no loudness when the headers are missing", async () => {
+    apiRequest.mockResolvedValueOnce(new Response(new ArrayBuffer(4)));
+
+    const rendered = await renderPreview(DEMO, "fuego", DEFAULT_PARAMS, 0);
+
+    expect(apiRequest.mock.calls[0][0]).toBe("https://api.test/api/session/sid/preview/render");
+    expect(rendered.lufs).toBeNull();
+    expect(rendered.originalLufs).toBeNull();
   });
 });

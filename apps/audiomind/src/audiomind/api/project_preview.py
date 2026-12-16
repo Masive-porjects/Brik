@@ -7,6 +7,7 @@ twins of the session routes in :mod:`audiomind.api.preview` and
 
 * ``GET  /projects/{id}/preview/{original|mastered}`` = ``GET /session/{id}/preview/...``
 * ``POST /projects/{id}/preview/warm`` = ``POST /session/{id}/preview/warm``
+* ``POST /projects/{id}/preview/render`` = ``POST /session/{id}/preview/render``
 * ``GET  /projects/{id}/download-url/wav`` = ``GET /session/{id}/download-url/wav``
 
 Each one reaches the caller's project session with the same dependency as
@@ -29,9 +30,11 @@ from audiomind.api.delivery import DeliveryUrlOut, deliver_url
 from audiomind.api.license import require_license
 from audiomind.api.preview import (
     PREVIEW_MAX_SECONDS,
+    RenderRequest,
     WarmRequest,
     WarmResponse,
     queue_warm,
+    render_window,
     require_preview_feature,
     serve_preview,
 )
@@ -74,6 +77,21 @@ async def warm_project_previews(
 ) -> WarmResponse:
     """Queue the full-track masters behind the project's previews."""
     return await queue_warm(session, session.session_id, body, background)
+
+
+@router.post("/{project_id}/preview/render")
+async def render_project_preview(
+    project_id: str,
+    body: RenderRequest,
+    session: ProjectSession,
+    _feature: None = Depends(require_preview_feature),
+    _: object = Depends(require_license),
+) -> Response:
+    """Master only the 30 s window of the project's audio with one preset.
+
+    The inline file is named after the project, never the session.
+    """
+    return await render_window(session, body, file_prefix=project_id)
 
 
 @router.get(

@@ -480,6 +480,11 @@ export default function BrikRecommendationCard({
                     ? t("brik.next.compare", { gap: num(next.params.gap) })
                     : t(`brik.next.${next.key}`)}
                 </p>
+                {next.key === "download" && !onDownload ? (
+                  <p data-testid="brik-download-locked" className="text-[var(--text-secondary)]">
+                    {t("preview.full.downloadAdminOnly")}
+                  </p>
+                ) : (
                 <button
                   type="button"
                   onClick={next.key === "download" ? onDownload : next.key === "compare" ? onCompare : onRefresh}
@@ -487,6 +492,7 @@ export default function BrikRecommendationCard({
                 >
                   {t(`brik.next.${next.key}Action`)}
                 </button>
+                )}
               </div>
             )}
 

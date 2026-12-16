@@ -17,6 +17,8 @@ const DEMO_FILES: Record<string, string> = {
   "adapters/api/client.ts": "the demo session routes (/session/{id}/...)",
   "adapters/api/album.ts": "a guest's album by demo sessions",
   "features/mastering/studioBackend.ts": "chooses demo or project; the demo target holds the session id",
+  "features/preview/previewApi.ts": "the demo target's preview routes (/session/{id}/preview/...)",
+  "features/preview/PresetPreviewPanel.tsx": "rebuilds the demo target from its session id",
   "features/mastering/hooks/useMasteringWorkflow.ts": "a guest's demo session and its restore pointer",
   "features/mastering/hooks/useProcessingProgress.ts": "the demo session's progress (a project polls by project)",
   "features/mastering/components/AgentStemStack.tsx": "a demo stem downloads with the bearer by session",

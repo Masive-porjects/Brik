@@ -277,6 +277,50 @@ def test_the_signed_url_has_the_guards_of_the_project_download(
     assert licensed.status_code == 200, licensed.text
 
 
+def test_the_owner_renders_a_window_named_after_the_project(
+    db: _FakeClient, r2: _R2, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """The light trial masters only the window of the project's audio."""
+    from audiomind.processing import engine
+
+    session = _open(db, r2)
+    seen: list[int] = []
+
+    def half_gain(input_path: Any, output_path: Any, params: Any, **_: Any) -> dict:
+        audio, sr = sf.read(str(input_path), dtype="float32", always_2d=True)
+        seen.append(audio.shape[0])
+        sf.write(str(output_path), audio * 0.5, sr, subtype="FLOAT")
+        return {}
+
+    monkeypatch.setattr(engine, "process_audio", half_gain)
+
+    resp = client.post(
+        f"{BASE}/preview/render",
+        json={"preset_id": PRESET, "params": {}, "start": 0, "duration": 30},
+        headers=_auth("tok_a"),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert PROJECT in resp.headers["content-disposition"]
+    assert session.session_id not in resp.headers["content-disposition"]
+    assert seen and seen[0] <= 30 * _SR
+    assert session.preset_masters == {}
+
+
+def test_another_user_cannot_render_the_project_window(
+    db: _FakeClient, r2: _R2  # noqa: F811
+) -> None:
+    _open(db, r2)
+
+    resp = client.post(
+        f"{BASE}/preview/render",
+        json={"preset_id": PRESET, "params": {}},
+        headers=_auth("tok_b"),
+    )
+
+    assert resp.status_code == 404
+
+
 def test_warm_needs_the_license(
     db: _FakeClient, r2: _R2, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:
