@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
@@ -33,6 +33,19 @@ def vercel_preview_origin_regex(project: str, team: str) -> str:
     """Origins of ``project``'s previews in ``team`` (matched with fullmatch)."""
     p, t = re.escape(project), re.escape(team)
     return rf"https://{p}-(?:[a-z0-9]{{9}}|git-[a-z0-9]+(?:-[a-z0-9]+)*)-{t}\.vercel\.app"
+
+
+class DocsUrls(TypedDict):
+    openapi_url: str | None
+    docs_url: str | None
+    redoc_url: str | None
+
+
+def docs_urls(environment: str) -> DocsUrls:
+    """FastAPI docs routes: the interactive docs and schema are not public in production."""
+    if environment == "production":
+        return {"openapi_url": None, "docs_url": None, "redoc_url": None}
+    return {"openapi_url": "/openapi.json", "docs_url": "/docs", "redoc_url": "/redoc"}
 
 
 class Settings(BaseSettings):

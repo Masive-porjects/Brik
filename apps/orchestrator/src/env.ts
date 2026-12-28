@@ -1,3 +1,5 @@
+import type { RateLimitEnv } from "./rateLimit";
+
 /**
  * Bindings and secrets the orchestrator Worker sees.
  *
@@ -5,7 +7,7 @@
  * NOT inherited by container instances: `Container.envVars` defaults to `{}`,
  * so `src/container.ts` forwards every key below explicitly at start time.
  */
-export interface Env {
+export interface Env extends RateLimitEnv {
   DSP: DurableObjectNamespace;
 
   // Supabase (service role: the DSP worker writes sessions/jobs server-side).

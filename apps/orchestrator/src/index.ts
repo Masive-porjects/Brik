@@ -1,5 +1,6 @@
 import { DSPContainer } from "./container";
 import type { Env } from "./env";
+import { enforceRateLimit } from "./rateLimit";
 
 export type { Env };
 
@@ -26,6 +27,9 @@ export default {
         hint: "/__diag orchestrator healthcare; everything else proxies the DSP container",
       });
     }
+
+    const limited = await enforceRateLimit(request, env);
+    if (limited) return limited;
 
     // Phase 1 smoke: proxy everything to the single "dsp-smoke" instance.
     // Phase 3 keys instances per job id once Queues land.

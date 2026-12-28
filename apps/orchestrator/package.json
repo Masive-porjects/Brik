@@ -7,7 +7,8 @@
     "deploy": "node scripts/deploy-guard.mjs bare",
     "deploy:develop": "wrangler deploy --env develop",
     "deploy:prod": "node scripts/deploy-guard.mjs prod && wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/rateLimit.test.mjs"
   },
   "devDependencies": {
     "@cloudflare/containers": "^0.1.0",

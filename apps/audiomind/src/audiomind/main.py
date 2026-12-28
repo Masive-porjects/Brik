@@ -30,7 +30,7 @@ from audiomind.api.projects import router as projects_router
 from audiomind.api.songstarter import router as songstarter_router
 from audiomind.api.splitter import router as splitter_router
 from audiomind.api.upload import router as upload_router
-from audiomind.config import settings
+from audiomind.config import docs_urls, settings
 from audiomind.middleware.body_limit import BodySizeLimitMiddleware
 from audiomind.services import demo_guard
 
@@ -61,6 +61,7 @@ app = FastAPI(
     description="AI-powered audio mastering studio",
     version="0.1.0",
     lifespan=lifespan,
+    **docs_urls(settings.environment),
 )
 
 # Reject oversized upload bodies before FastAPI buffers the whole multipart

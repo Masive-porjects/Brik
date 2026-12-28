@@ -32,6 +32,12 @@
     "DELIVERY_QC": "true",
     "MASTER_STEREO_GUARD": "true"
   },
+  // Per client address and minute (src/rateLimit.ts). Bindings are not
+  // inherited by env.develop, and each environment needs its own ids.
+  "ratelimits": [
+    { "name": "RATE_LIMIT_GENERAL", "namespace_id": "1001", "simple": { "limit": 900, "period": 60 } },
+    { "name": "RATE_LIMIT_HEAVY", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
+  ],
   "containers": [
     {
       "class_name": "DSPContainer",
@@ -94,6 +100,12 @@
         "DELIVERY_QC": "true",
         "MASTER_STEREO_GUARD": "true"
       },
+      // Per client address and minute (src/rateLimit.ts). Bindings are not
+      // inherited by env.develop, and each environment needs its own ids.
+      "ratelimits": [
+        { "name": "RATE_LIMIT_GENERAL", "namespace_id": "2001", "simple": { "limit": 900, "period": 60 } },
+        { "name": "RATE_LIMIT_HEAVY", "namespace_id": "2002", "simple": { "limit": 60, "period": 60 } }
+      ],
       "containers": [
         {
           "name": "waveai-orchestrator-develop-dspcontainer",
