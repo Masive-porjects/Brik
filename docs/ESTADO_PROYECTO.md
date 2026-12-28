@@ -2,6 +2,7 @@
 
 > **Fecha del relevamiento**: 2026-12-16 · **Base verificada**: `main` = `develop` @ `4eb6eef` (último commit: 2026-12-15 19:23 −05:00).
 > **Novedades (14-dic → 15-dic)**: prueba de 30 s de los 8 presets, con "Generar track completo" y descarga firmada desde R2, activa en producción y en develop (`AUDIOMIND_PREVIEW_30S=true`) y visible para usuarios con sesión (`4eb6eef`) · masterizar contra un track de referencia (`e59333f`, `d8bb323`) · `ENGINEER_MIX`, `DELIVERY_QC` y `MASTER_STEREO_GUARD` activos en producción, versión `2996057f` (`b258d6e`) · métricas por etapa en `GET /api/admin/stage-metrics` y playbook de incidentes (`5c026d4`) · el studio sigue usable si la verificación de licencia tarda o falla (`a485f3e`) · contraste WCAG AA (`2fe7a58`) · página de instalación con QR (`d45477f`).
+> **Actualización parcial (2026-12-28, sobre `fd16ab5`)**: Next.js 16.5.3 y Vitest 4 (`bun audit`: de 57 avisos a 4, ninguno crítico, todos en herramientas de desarrollo) · Studio vitest 1065 tests en verde · ESLint 0 errores / 39 warnings · los tests del Studio y del orquestador corren en el CI · ver §6.1, §6.2 y §6.2.1. AudioMind: solo tests puntuales; el resto del documento sigue siendo del 2026-12-16.
 > **Verificación (2026-12-16, sobre `4eb6eef`)**: AudioMind **3051 passed / 5 failed** (los 5 necesitan el modelo Demucs, que este entorno no pudo descargar, o fallan en numba con Python 3.13; el CI usa 3.12) · ruff 0 errores · Studio vitest **1041 passed / 3 failed** + 1 archivo sin cargar (2 fallos reales en guardas: ver #P25; 1 de entorno) · ESLint 0 errores / 37 warnings · tests puntuales de la prueba de 30 s: backend 144/144, studio 172/172 · e2e no ejecutado
 > **Operación de ramas (decisión del owner, 2026-12-08)**: todo cambio nuevo se hace en `develop` (o en una rama corta que se integra a `develop`) y se prueba en el entorno develop. `main` es producción y solo avanza por fast-forward desde `develop`. Detalle en `docs/runbooks/B4_PRODUCTION_LAUNCH_CHECKLIST.md`.
 > **Alcance**: este documento resume el estado vivo. Las secciones §3, §4.1, §4.2, §5, §8 y §9 conservan la descripción técnica del relevamiento del 2026-11-06; lo que cambió en diciembre está en §1, §2, §4.1.1, §6, §7 y §9.10.
@@ -26,7 +27,7 @@
 | **Flujo de proyectos multitenant** | ✅ En uso: en producción `/mezclas` exige sesión y cada subida es un proyecto; prueba de 30 s, precalentamiento y descarga firmada tienen rutas de proyecto |
 | **Capa de inteligencia (RAG)** | 🟡 Sin cambios: CLI local; el bucle agéntico no lo consume (#P12) |
 | **Deploy** | ✅ Producción del Worker versión `2996057f` (14-dic, flags de calidad) · el flag de la prueba de 30 s se activó el 15-dic (`5b9cab1`, `bf64acd`) · botón de deploy a develop en GitHub Actions (`deploy-develop.yml`, solo develop) · imagen DSP en dos etapas: 3,07 GB → 2,18 GB (`5f4e6a9`) |
-| **Suites de verificación** | AudioMind 3051 passed / 5 failed por entorno · Studio 1041 passed / 3 failed (2 guardas reales, #P25) · ruff 0 · ESLint 0 errores / 37 warnings · e2e no ejecutado (2026-12-16) |
+| **Suites de verificación** | Studio 1065 tests en verde, ESLint 0 errores / 39 warnings (2026-12-28) · AudioMind 3051 passed / 5 failed por entorno, ruff 0 (2026-12-16) · e2e no ejecutado |
 
 ---
 
@@ -206,10 +207,11 @@ Traduce lenguaje natural → `IntentProfile` (Gemini + Zod), no toca audio. `voc
 
 | Job | Qué hace |
 |---|---|
-| `build` (Studio) | Checkout → Node 22 → bun install `--frozen-lockfile` → `bun run lint` (bloqueante) → `bun run build` |
+| `build` (Studio) | Checkout → Node 22 → bun install `--frozen-lockfile` → `bun run lint` → `bun run build` → `tsc --noEmit` → `bun run test` (vitest); todos bloqueantes |
 | `backend` | Checkout → **Python 3.12** (pinnea `test_runtime_python_contract.py`) → deps de sistema **apt con `--no-install-recommends` + retries + timeout 15 min + cache de `.debs`** → `pip install -e ".[dev]"` → **`ruff check .` bloqueante** → `python scripts/generate_samples.py` → `pytest tests/ -q` con env de demo |
+| `orchestrator` | Checkout → Node 24 → bun install `--frozen-lockfile` → typecheck → tests del límite de peticiones |
 
-Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/audiomind/**`, `pyproject.toml`, `requirements*.txt`, raíz de paquetes; además `workflow_dispatch`. **Sin gate de e2e ni job de deploy de Cloudflare**; `apps/orchestrator/**` no dispara un publish automático del contenedor.
+Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/audiomind/**`, `apps/orchestrator/**`, `apps/agent/**`, `pyproject.toml`, `requirements*.txt`, `package.json`, `bun.lock` o el propio workflow; además `workflow_dispatch`. **Sin gate de e2e ni job de deploy de Cloudflare**: un cambio en `apps/orchestrator/**` no publica el contenedor.
 
 ### 6.2 Deploy actual
 
@@ -220,7 +222,16 @@ Triggers: PRs y push a `develop`/`main` con cambios en `apps/studio/**`, `apps/a
 - **Imagen DSP**: build en dos etapas, sin compiladores, tests de paquete ni uv: 3,07 GB → 2,18 GB (`5f4e6a9`).
 - **Audio**: R2 (`brikmaster-outputs` en producción, `brikmaster-develop` en develop). **Auth, datos, jobs y sesiones**: Supabase.
 - **Railway**: retirado. El rollback es volver a desplegar en Cloudflare el último commit bueno (`f321068`).
-- **Sin verificar en este relevamiento**: si el último commit (`4eb6eef`, rutas de la prueba de 30 s para proyectos) ya está desplegado en el Container de producción. Sin él, el flag está activo pero los usuarios con sesión no ven el panel.
+- **Verificado el 2026-12-28**: Vercel Production sirve `fd16ab5` y la API de producción expone `/preview/render`, la ruta que agregó `a97d89b` (último commit de backend).
+- **Develop caído (2026-12-28)**: `waveai-orchestrator-develop` responde 500 porque el contenedor no arranca. Causa probable: su proyecto Supabase no resuelve en DNS (pausado o borrado); ver #P28.
+
+### 6.2.1 Protecciones de la API y la web
+
+- **Límite de peticiones** (`apps/orchestrator/src/rateLimit.ts`): por IP y minuto, 900 en total y 60 en las rutas que suben audio o inician DSP/LLM. Responde 429 con `Retry-After`. Cloudflare cuenta por ubicación y de forma aproximada.
+- **Docs de la API**: `/docs`, `/redoc` y `/openapi.json` responden 404 cuando `AUDIOMIND_ENVIRONMENT=production`.
+- **Cabeceras de la web** (`apps/studio/next.config.ts`): CSP con `frame-ancestors`, `object-src` y `base-uri`, `X-Frame-Options`, `nosniff`, `Referrer-Policy` y `Permissions-Policy`. La CSP no restringe scripts: Next.js emite scripts inline y exigiría nonces por petición.
+
+Rigen en producción desde el siguiente despliegue de cada pieza.
 
 ### 6.3 e2e (Playwright)
 
@@ -244,7 +255,7 @@ Revisado el 2026-12-16. Se quitaron los pendientes que diciembre ya cerró (sinc
 
 | # | Pendiente | Dónde | Tipo |
 |---|---|---|---|
-| **P2** | Confirmar que `4eb6eef` está desplegado en el Worker y el Container de producción, y probar la prueba de 30 s con una cuenta de usuario real | Deploy | Verificación del owner |
+| **P2** | Probar la prueba de 30 s con una cuenta de usuario real (el despliegue ya se confirmó el 2026-12-28) | Studio | Verificación del owner |
 | **P3** | Landing: `--font-sans` sin mapear en el hero, controles de 27–36 px, precios placeholder | Landing | Decisión del owner |
 | **P5** | Migraciones de `supabase/pending-migrations/` que van **después** del deploy (`20261204130000`, `20261204130200`, `20261204140100`) · decisión sobre la política INSERT de `profiles` con `role = 'user'` | Supabase | Acción del owner |
 | **P7** | Sin Alembic: migraciones a mano | Backend | Deuda técnica |
@@ -257,9 +268,10 @@ Revisado el 2026-12-16. Se quitaron los pendientes que diciembre ya cerró (sinc
 | **P15** | Activar `BRIK_AI_LLM` requiere una corrida real con credencial LLM (`GEMINI_API_KEY` propia de producción, con límite de gasto) | Brik IA | Decisión del owner |
 | **P17** | Stubs dudosos (`measure_correlation → 0.0`) · `DJ_LIMIT_WORKERS` ignorado por `reset_gate()` | Backend | Deuda técnica |
 | **P20** | Higiene de docs: `docs/README.md`, `AGENTS.md` y specs `01`, `06`, `07` siguen describiendo piezas retiradas | Docs | Trabajo pendiente |
-| **P25** | **Tests del studio rotos en `main`** (corrida del 2026-12-16): `noSessionIdOutsideDemo.test.ts` marca `features/preview/PresetPreviewPanel.tsx` y `features/preview/previewApi.ts` (código del 15-dic); `dspModuleCount.test.ts` marca `presentation/components/dock/ModuleDock.tsx` (cambiado el 13-dic) | Studio | Corregir antes del próximo release |
 | **P26** | Varios commits del 15-dic declaran "Tests were written but not run yet". Sus tests puntuales pasan (144 backend, 172 studio), pero falta la "pasada final" de verificación de la prueba de 30 s que esos commits anuncian | Studio/Backend | Trabajo pendiente |
 | **P27** | Métricas por etapa y sesiones viven en memoria: un reinicio del Container las borra (ver `INCIDENTES_PREVIEW_30S.md`) | Backend | Limitación conocida |
+| **P28** | Entorno develop caído: reactivar o recrear el proyecto Supabase develop y volver a desplegar | Supabase/Deploy | Acción del owner |
+| **P29** | Los repositorios `waveia` y `origin` son públicos: confirmar si es intencional | GitHub | Decisión del owner |
 
 ---
 

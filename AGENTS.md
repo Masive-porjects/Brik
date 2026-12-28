@@ -22,6 +22,8 @@ Pipeline: `Audio → AudioMind (FastAPI) → Master / Mix → Studio (UI + Web A
 |---|---|---|
 | `apps/studio/` | Next.js 16 + React 19 + TS + Tailwind 4 | Mastering UI + Mezcla (Web Audio) |
 | `apps/audiomind/` | Python/FastAPI, librosa, pedalboard | MSP de mastering (análisis + cadena de 13 etapas) + Mix Engine (mezcla IA+DSP) |
+| `apps/orchestrator/` | Cloudflare Worker + Containers | Puerta de entrada de la API: límite de peticiones por IP y proxy al contenedor de AudioMind |
+| `apps/agent/` | TypeScript, Gemini + Zod | Traduce lenguaje natural a `IntentProfile` |
 | `packages/contracts/` | JSON Schema + generador | `live_params.schema.json` = contrato **dormido** (ver nota) |
 | `e2e/` | Playwright | flujo master → mezcla |
 
@@ -32,7 +34,7 @@ Pipeline: `Audio → AudioMind (FastAPI) → Master / Mix → Studio (UI + Web A
 - **`packages/contracts/live_params.schema.json` es la fuente de verdad** del protocolo. Si cambia, regenera tipos con `packages/contracts/scripts/gen_types.sh` (TS → `packages/contracts/liveParams.gen.ts`). Nunca edites los tipos generados a mano. Como el Live Engine está eliminado, este contrato está **dormido**: no lo consumas ni lo regeneres sin una reactivación explícita.
 - **Neutral = bypass**: en el backend, parámetro neutral = audio idéntico (bypass bit-exacto). Presérvalo en TODAS las rutas.
 - **Todo cambio de parámetro Web Audio con `setTargetAtTime(value, ctx.currentTime, 0.02)` — NUNCA asignación directa** (anti-zipper). Aplica a cualquier nodo Web Audio con parámetros. Hoy hay dos usos vivos: el análisis estéreo de `src/application/hooks/useStereoField.ts` (solo lee) y el reproductor A/B de la landing `src/presentation/components/landing/LandingABPlayer.tsx` (sí escribe `filter.frequency` y `gain.gain` con `setTargetAtTime`).
-- **Sesiones del backend en memoria** (dict + `SessionCache`) — se pierden al reiniciar el backend. `ProcessingStatus`: `uploaded → analyzing → processing → completed | error`.
+- **Sesiones del backend**: se leen de un dict en el proceso (`SessionCache`) con escritura diferida a Postgres (Supabase) o a archivo como respaldo (`services/session_backend.py`). El fencing vive en memoria, así que el backend corre con **un solo proceso y una sola instancia**. `ProcessingStatus`: `uploaded → analyzing → processing → completed | error`.
 - **El limiter es 8× oversampling** (si tocas MasteringGuide escribe 8×, no 4×).
 - **Microcopy y Multiidioma Obligatorio (i18n)**:
   - **Toda nueva integración, componente o pantalla DEBE integrarse con el sistema multiidioma** usando el hook `useTranslation()`.
