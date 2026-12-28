@@ -7,7 +7,9 @@ vi.mock("@/adapters/api/config", () => ({ API_BASE: "https://api.test/api" }));
 import { fetchBrikFeatures } from "./api";
 import { gateBrikFeatures } from "./gateBrikFeatures";
 
-beforeEach(() => apiRequest.mockReset());
+beforeEach(() => {
+  apiRequest.mockReset();
+});
 
 describe("fetchBrikFeatures: preview_30s", () => {
   it("reports the 30 s preview flag the backend sends", async () => {

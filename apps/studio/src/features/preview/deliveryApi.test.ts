@@ -12,7 +12,9 @@ import { PreviewTimeoutError, type PreviewTarget } from "./previewApi";
 
 const DEMO: PreviewTarget = { mode: "demo", sessionId: "sid" };
 
-beforeEach(() => apiRequest.mockReset());
+beforeEach(() => {
+  apiRequest.mockReset();
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
