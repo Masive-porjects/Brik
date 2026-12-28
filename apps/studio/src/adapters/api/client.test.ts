@@ -1860,7 +1860,8 @@ describe('SongStarter auth headers', () => {
     );
     const blob = await fetchBeatAudioBlob(SID, BEAT_ID);
     expect(blob.type).toBe('audio/wav');
-    expect(await blob.text()).toBe('audio-bytes');
+    // Not blob.text(): jsdom's Blob, used on some Node versions, lacks it.
+    expect(blob.size).toBe('audio-bytes'.length);
     expect(fetchMock).toHaveBeenCalledWith(
       `${API}/session/${SID}/beat/${BEAT_ID}/audio`,
       expect.objectContaining({
