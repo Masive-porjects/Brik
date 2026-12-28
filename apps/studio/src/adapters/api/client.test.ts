@@ -1853,12 +1853,14 @@ describe('SongStarter auth headers', () => {
 
   it('fetchBeatAudioBlob envía Authorization y devuelve un Blob', async () => {
     const fetchMock = stubFetch(
-      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), {
+      new Response('audio-bytes', {
         status: 200,
+        headers: { 'content-type': 'audio/wav' },
       }),
     );
     const blob = await fetchBeatAudioBlob(SID, BEAT_ID);
-    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.type).toBe('audio/wav');
+    expect(await blob.text()).toBe('audio-bytes');
     expect(fetchMock).toHaveBeenCalledWith(
       `${API}/session/${SID}/beat/${BEAT_ID}/audio`,
       expect.objectContaining({
