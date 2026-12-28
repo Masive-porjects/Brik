@@ -1,14 +1,16 @@
 name: studio-ci
 
 on:
-  # Permite probar el gate a mano: los triggers de abajo solo matchean apps/studio/**,
-  # así que un commit que solo toque la CI no la dispara.
+  # Permite probar el gate a mano aunque el commit no toque los paths de abajo.
   workflow_dispatch:
   pull_request:
     paths:
       - "apps/studio/**"
       - "package.json"
-      - "package-lock.json"
+      - "bun.lock"
+      - "apps/orchestrator/**"
+      - "apps/agent/**"
+      - ".github/workflows/studio-ci.yml"
       - "apps/audiomind/**"
       - "pyproject.toml"
       - "requirements*.txt"
@@ -16,6 +18,11 @@ on:
     branches: [develop, main]
     paths:
       - "apps/studio/**"
+      - "package.json"
+      - "bun.lock"
+      - "apps/orchestrator/**"
+      - "apps/agent/**"
+      - ".github/workflows/studio-ci.yml"
       - "apps/audiomind/**"
       - "pyproject.toml"
       - "requirements*.txt"
@@ -41,6 +48,27 @@ jobs:
       # 2 react-hooks/refs) esta pagada, así que `continue-on-error` ya no aplica.
       - run: bun run lint
       - run: bun run build
+      # After the build: it compiles @midimastering/agent, which the type check
+      # and some tests import.
+      - run: bunx tsc --noEmit
+      - run: bun run test
+
+  orchestrator:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/orchestrator
+    steps:
+      - uses: actions/checkout@v4
+      # The tests import TypeScript directly (type stripping, Node >= 22.18).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: .
+      - run: bun run typecheck
+      - run: bun run test
 
   backend:
     runs-on: ubuntu-latest
